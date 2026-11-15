@@ -1,0 +1,218 @@
+import React, { useState } from 'react';
+import { useNavigate } from 'react-router';
+import { useSmartLabStore } from '../../store/useSmartLabStore';
+import { Button, Input } from '../../components/ui/ui';
+import {
+  Card,
+  CardHeader,
+  CardTitle,
+  CardDescription,
+  CardContent,
+  CardFooter,
+} from '@/components/ui/card';
+import { Alert, AlertDescription } from '@/components/ui/alert';
+import { Badge } from '@/components/ui/badge';
+import { Separator } from '@/components/ui/separator';
+import { Cpu, ShieldCheck, UserCheck, Terminal, ArrowRight, Radio, AlertCircle } from 'lucide-react';
+
+export const LoginPage: React.FC = () => {
+  const navigate = useNavigate();
+  const { state, setCurrentUser } = useSmartLabStore();
+
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [error, setError] = useState('');
+
+  const handleStandardLogin = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!email || !password) {
+      setError('Please provide your university email and password.');
+      return;
+    }
+
+    const matchedUser = state.users.find(
+      (u) => u.email.toLowerCase() === email.trim().toLowerCase(),
+    );
+
+    if (matchedUser) {
+      setCurrentUser(matchedUser);
+      if (matchedUser.role === 'STUDENT') navigate('/student');
+      else if (matchedUser.role === 'INSTRUCTOR') navigate('/instructor');
+      else if (matchedUser.role === 'CUSTODIAN') navigate('/custodian');
+    } else {
+      setError('Invalid credentials. Use one of the Demo Persona shortcuts below.');
+    }
+  };
+
+  const handleDemoLogin = (userId: string) => {
+    const user = state.users.find((u) => u.id === userId);
+    if (!user) return;
+    setCurrentUser(user);
+    if (user.role === 'STUDENT') navigate('/student');
+    else if (user.role === 'INSTRUCTOR') navigate('/instructor');
+    else if (user.role === 'CUSTODIAN') navigate('/custodian');
+  };
+
+  return (
+    <div className="min-h-screen bg-canvas flex flex-col justify-between p-4 sm:p-6 lg:p-8 font-sans">
+      {/* Top Bar */}
+      <header className="max-w-6xl w-full mx-auto flex items-center justify-between pb-6 border-b border-hairline">
+        <div className="flex items-center gap-2.5">
+          <div className="size-8 rounded-lg bg-navy flex items-center justify-center text-white shadow-xs">
+            <Cpu className="size-4 text-action" />
+          </div>
+          <div>
+            <h1 className="font-display font-bold text-lg text-ink tracking-tight">SmartLab</h1>
+            <p className="text-[11px] text-ink-muted -mt-0.5">Laboratory Access & Accountability</p>
+          </div>
+        </div>
+
+        <a
+          href="/simulator"
+          target="_blank"
+          rel="noopener noreferrer"
+          className="inline-flex items-center gap-1.5 text-xs font-mono font-medium text-action hover:text-action-hover bg-status-blue-bg/80 border border-status-blue-dot/30 px-3 py-1.5 rounded-lg transition-colors shadow-xs"
+        >
+          <Terminal className="size-3.5" />
+          <span>Launch /simulator tab</span>
+          <ArrowRight className="size-3" />
+        </a>
+      </header>
+
+      {/* Main Login Frame */}
+      <main className="max-w-md w-full mx-auto my-8 space-y-6">
+        <div className="text-center space-y-1.5">
+          <h2 className="font-display font-bold text-2xl sm:text-3xl text-ink tracking-tight">
+            Laboratory Portal
+          </h2>
+          <p className="text-xs text-ink-secondary">
+            Sign in to access your attendance, workstation claiming, or laboratory console.
+          </p>
+        </div>
+
+        {/* Credentials Card */}
+        <Card className="border border-hairline shadow-md ring-0 py-0 gap-0 overflow-hidden">
+          <CardHeader className="p-6 pb-2">
+            <CardTitle className="text-base text-ink font-display font-semibold">User Credentials</CardTitle>
+            <CardDescription className="text-xs text-ink-muted">Sign in with your university account</CardDescription>
+          </CardHeader>
+          <CardContent className="p-6 pt-2 space-y-4">
+            <form onSubmit={handleStandardLogin} className="space-y-3.5">
+              <Input
+                label="University Email"
+                type="email"
+                placeholder="name@university.edu"
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                autoComplete="email"
+              />
+
+              <Input
+                label="Password"
+                type="password"
+                placeholder="••••••••••••"
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                autoComplete="current-password"
+              />
+
+              {error && (
+                <Alert variant="destructive" className="py-2.5 px-3">
+                  <AlertCircle className="size-4 shrink-0" />
+                  <AlertDescription className="text-xs leading-relaxed">{error}</AlertDescription>
+                </Alert>
+              )}
+
+              <Button type="submit" variant="primary" size="lg" className="w-full mt-2">
+                Sign In to SmartLab
+              </Button>
+            </form>
+          </CardContent>
+          <Separator className="bg-hairline" />
+          <CardFooter className="p-4 bg-surface-low/50 text-center justify-center">
+            <span className="text-[11px] text-ink-muted">
+              Standard Philippine Data Privacy Act (RA 10173) Compliant
+            </span>
+          </CardFooter>
+        </Card>
+
+        {/* Quick Demo Personas Selector */}
+        <div className="space-y-3">
+          <div className="flex items-center justify-between text-xs text-ink-muted">
+            <span className="font-medium uppercase tracking-wider text-[10px]">
+              Demo Quick-Switch Personas
+            </span>
+            <span className="font-mono text-[10px] text-action">1-Click Sign-in</span>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+            {/* Student */}
+            <button
+              type="button"
+              onClick={() => handleDemoLogin('usr-student-1')}
+              className="p-3 text-left bg-surface hover:bg-surface-low border border-outline hover:border-action rounded-xl transition-all duration-150 cursor-pointer shadow-xs group"
+            >
+              <div className="flex items-center justify-between mb-1.5">
+                <Badge
+                  variant="outline"
+                  className="text-[10px] font-mono font-medium px-1.5 py-0 h-4 bg-status-blue-bg text-status-blue-text border-status-blue-dot/30"
+                >
+                  STUDENT
+                </Badge>
+                <Radio className="size-3.5 text-ink-muted group-hover:text-action transition-colors" />
+              </div>
+              <div className="font-semibold text-xs text-ink truncate">Kurt Velasco</div>
+              <div className="text-[10px] font-mono text-ink-muted">ID: 2022-00142</div>
+            </button>
+
+            {/* Instructor */}
+            <button
+              type="button"
+              onClick={() => handleDemoLogin('usr-instructor-1')}
+              className="p-3 text-left bg-surface hover:bg-surface-low border border-outline hover:border-action rounded-xl transition-all duration-150 cursor-pointer shadow-xs group"
+            >
+              <div className="flex items-center justify-between mb-1.5">
+                <Badge
+                  variant="outline"
+                  className="text-[10px] font-mono font-medium px-1.5 py-0 h-4 bg-status-amber-bg text-status-amber-text border-status-amber-dot/30"
+                >
+                  INSTRUCTOR
+                </Badge>
+                <UserCheck className="size-3.5 text-ink-muted group-hover:text-action transition-colors" />
+              </div>
+              <div className="font-semibold text-xs text-ink truncate">Prof. Alan Turing</div>
+              <div className="text-[10px] font-mono text-ink-muted">CS & Software Dev</div>
+            </button>
+
+            {/* Custodian */}
+            <button
+              type="button"
+              onClick={() => handleDemoLogin('usr-custodian-1')}
+              className="p-3 text-left bg-surface hover:bg-surface-low border border-outline hover:border-action rounded-xl transition-all duration-150 cursor-pointer shadow-xs group"
+            >
+              <div className="flex items-center justify-between mb-1.5">
+                <Badge
+                  variant="outline"
+                  className="text-[10px] font-mono font-medium px-1.5 py-0 h-4 bg-status-teal-bg text-status-teal-text border-status-teal-dot/30"
+                >
+                  CUSTODIAN
+                </Badge>
+                <ShieldCheck className="size-3.5 text-ink-muted group-hover:text-action transition-colors" />
+              </div>
+              <div className="font-semibold text-xs text-ink truncate">Engr. Carlos Garcia</div>
+              <div className="text-[10px] font-mono text-ink-muted">Hardware Admin</div>
+            </button>
+          </div>
+        </div>
+      </main>
+
+      {/* Footer */}
+      <footer className="max-w-6xl w-full mx-auto pt-6 border-t border-hairline flex flex-col sm:flex-row items-center justify-between gap-2 text-xs text-ink-muted">
+        <div>SmartLab Autonomous Laboratory Ingestion & Anomaly Detection</div>
+        <div className="flex items-center gap-4">
+          <span className="font-mono text-[11px]">V1.0 • React 19 • Go 1.26 • ESP32</span>
+        </div>
+      </footer>
+    </div>
+  );
+};
