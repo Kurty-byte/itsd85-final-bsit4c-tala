@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { useNavigate } from 'react-router';
 import { useSmartLabStore } from '../../store/useSmartLabStore';
 import { Button, Input } from '../../components/ui/ui';
+import { isDemo } from '../../lib/utils';
 import {
   Card,
   CardHeader,
@@ -13,10 +14,11 @@ import {
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Badge } from '@/components/ui/badge';
 import { Separator } from '@/components/ui/separator';
-import { Cpu, ShieldCheck, UserCheck, Terminal, ArrowRight, Radio, AlertCircle } from 'lucide-react';
+import { ShieldCheck, UserCheck, Terminal, ArrowRight, Radio, AlertCircle } from 'lucide-react';
 
 export const LoginPage: React.FC = () => {
   const navigate = useNavigate();
+  const demo = isDemo();
   const { state, setCurrentUser } = useSmartLabStore();
 
   const [email, setEmail] = useState('');
@@ -40,7 +42,7 @@ export const LoginPage: React.FC = () => {
       else if (matchedUser.role === 'INSTRUCTOR') navigate('/instructor');
       else if (matchedUser.role === 'CUSTODIAN') navigate('/custodian');
     } else {
-      setError('Invalid credentials. Use one of the Demo Persona shortcuts below.');
+      setError(demo ? 'Invalid credentials. Use one of the Demo Persona shortcuts below.' : 'Email or password is incorrect.');
     }
   };
 
@@ -54,20 +56,19 @@ export const LoginPage: React.FC = () => {
   };
 
   return (
-    <div className="min-h-screen bg-canvas flex flex-col justify-between p-4 sm:p-6 lg:p-8 font-sans">
+    <div className="min-h-screen bg-canvas flex flex-col p-4 sm:p-6 lg:p-8 font-sans">
       {/* Top Bar */}
       <header className="max-w-6xl w-full mx-auto flex items-center justify-between pb-6 border-b border-hairline">
         <div className="flex items-center gap-2.5">
-          <div className="size-8 rounded-lg bg-navy flex items-center justify-center text-white shadow-xs">
-            <Cpu className="size-4 text-action" />
-          </div>
+          <img src="/logo.png" alt="SmartLab logo" className="size-8 rounded-lg object-contain shadow-xs" />
+
           <div>
             <h1 className="font-display font-bold text-lg text-ink tracking-tight">SmartLab</h1>
-            <p className="text-[11px] text-ink-muted -mt-0.5">Laboratory Access & Accountability</p>
+            <p className="text-xs text-ink-muted -mt-0.5">Laboratory Access & Accountability</p>
           </div>
         </div>
 
-        <a
+        {demo && <a
           href="/simulator"
           target="_blank"
           rel="noopener noreferrer"
@@ -76,11 +77,11 @@ export const LoginPage: React.FC = () => {
           <Terminal className="size-3.5" />
           <span>Launch /simulator tab</span>
           <ArrowRight className="size-3" />
-        </a>
+        </a>}
       </header>
 
       {/* Main Login Frame */}
-      <main className="max-w-md w-full mx-auto my-8 space-y-6">
+      <main className="max-w-md w-full mx-auto my-8 sm:my-auto space-y-6">
         <div className="text-center space-y-1.5">
           <h2 className="font-display font-bold text-2xl sm:text-3xl text-ink tracking-tight">
             Laboratory Portal
@@ -110,7 +111,7 @@ export const LoginPage: React.FC = () => {
               <Input
                 label="Password"
                 type="password"
-                placeholder="••••••••••••"
+                placeholder="Enter your password"
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
                 autoComplete="current-password"
@@ -130,19 +131,19 @@ export const LoginPage: React.FC = () => {
           </CardContent>
           <Separator className="bg-hairline" />
           <CardFooter className="p-4 bg-surface-low/50 text-center justify-center">
-            <span className="text-[11px] text-ink-muted">
+            <span className="text-xs text-ink-muted">
               Standard Philippine Data Privacy Act (RA 10173) Compliant
             </span>
           </CardFooter>
         </Card>
 
         {/* Quick Demo Personas Selector */}
-        <div className="space-y-3">
+        {demo && <div className="space-y-3">
           <div className="flex items-center justify-between text-xs text-ink-muted">
-            <span className="font-medium uppercase tracking-wider text-[10px]">
+            <span className="font-medium uppercase tracking-wider text-xs">
               Demo Quick-Switch Personas
             </span>
-            <span className="font-mono text-[10px] text-action">1-Click Sign-in</span>
+            <span className="font-mono text-xs text-action">1-Click Sign-in</span>
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
@@ -155,14 +156,18 @@ export const LoginPage: React.FC = () => {
               <div className="flex items-center justify-between mb-1.5">
                 <Badge
                   variant="outline"
-                  className="text-[10px] font-mono font-medium px-1.5 py-0 h-4 bg-status-blue-bg text-status-blue-text border-status-blue-dot/30"
+                  className="text-xs font-mono font-medium px-1.5 py-0 h-4 bg-status-blue-bg text-status-blue-text border-status-blue-dot/30"
                 >
                   STUDENT
                 </Badge>
                 <Radio className="size-3.5 text-ink-muted group-hover:text-action transition-colors" />
               </div>
-              <div className="font-semibold text-xs text-ink truncate">Kurt Velasco</div>
-              <div className="text-[10px] font-mono text-ink-muted">ID: 2022-00142</div>
+              <div className="font-semibold text-xs text-ink truncate">
+                {state.users.find((u) => u.id === 'usr-student-1')?.full_name || 'Student'}
+              </div>
+              <div className="text-xs font-mono text-ink-muted">
+                ID: {state.users.find((u) => u.id === 'usr-student-1')?.student_id || '202600001'}
+              </div>
             </button>
 
             {/* Instructor */}
@@ -174,14 +179,14 @@ export const LoginPage: React.FC = () => {
               <div className="flex items-center justify-between mb-1.5">
                 <Badge
                   variant="outline"
-                  className="text-[10px] font-mono font-medium px-1.5 py-0 h-4 bg-status-amber-bg text-status-amber-text border-status-amber-dot/30"
+                  className="text-xs font-mono font-medium px-1.5 py-0 h-4 bg-status-amber-bg text-status-amber-text border-status-amber-dot/30"
                 >
                   INSTRUCTOR
                 </Badge>
                 <UserCheck className="size-3.5 text-ink-muted group-hover:text-action transition-colors" />
               </div>
-              <div className="font-semibold text-xs text-ink truncate">Prof. Alan Turing</div>
-              <div className="text-[10px] font-mono text-ink-muted">CS & Software Dev</div>
+              <div className="font-semibold text-xs text-ink truncate">Ken Tabianan</div>
+              <div className="text-xs font-mono text-ink-muted">CISC - Lab25</div>
             </button>
 
             {/* Custodian */}
@@ -193,25 +198,22 @@ export const LoginPage: React.FC = () => {
               <div className="flex items-center justify-between mb-1.5">
                 <Badge
                   variant="outline"
-                  className="text-[10px] font-mono font-medium px-1.5 py-0 h-4 bg-status-teal-bg text-status-teal-text border-status-teal-dot/30"
+                  className="text-xs font-mono font-medium px-1.5 py-0 h-4 bg-status-teal-bg text-status-teal-text border-status-teal-dot/30"
                 >
                   CUSTODIAN
                 </Badge>
                 <ShieldCheck className="size-3.5 text-ink-muted group-hover:text-action transition-colors" />
               </div>
-              <div className="font-semibold text-xs text-ink truncate">Engr. Carlos Garcia</div>
-              <div className="text-[10px] font-mono text-ink-muted">Hardware Admin</div>
+              <div className="font-semibold text-xs text-ink truncate">Yuri Salise</div>
+              <div className="text-xs font-mono text-ink-muted">Laboratory Custodian</div>
             </button>
           </div>
-        </div>
+        </div>}
       </main>
 
       {/* Footer */}
-      <footer className="max-w-6xl w-full mx-auto pt-6 border-t border-hairline flex flex-col sm:flex-row items-center justify-between gap-2 text-xs text-ink-muted">
+      <footer className="max-w-6xl w-full mx-auto mt-auto pt-6 border-t border-hairline flex flex-col sm:flex-row items-center justify-between gap-2 text-xs text-ink-muted">
         <div>SmartLab Autonomous Laboratory Ingestion & Anomaly Detection</div>
-        <div className="flex items-center gap-4">
-          <span className="font-mono text-[11px]">V1.0 • React 19 • Go 1.26 • ESP32</span>
-        </div>
       </footer>
     </div>
   );

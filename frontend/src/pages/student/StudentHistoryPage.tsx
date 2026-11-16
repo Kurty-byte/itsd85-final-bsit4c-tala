@@ -9,7 +9,7 @@ import {
   EmptyDescription,
 } from '@/components/ui/empty';
 import { Separator } from '@/components/ui/separator';
-import { History, Monitor, Calendar, MapPin, Zap } from 'lucide-react';
+import { History, Monitor, Calendar, Zap } from 'lucide-react';
 
 export const StudentHistoryPage: React.FC = () => {
   const { currentUser, state } = useSmartLabStore();
@@ -62,15 +62,15 @@ export const StudentHistoryPage: React.FC = () => {
                     <div className="font-semibold text-xs text-ink">
                       {session.subject_code || 'Laboratory Period'}
                     </div>
-                    <div className="text-[11px] text-ink-muted font-mono">{session.room_name}</div>
+                    <div className="text-xs text-ink-muted">{session.room_name}</div>
                   </div>
-                  <StatusBadge status={session.status} size="sm" />
+                  <StatusBadge status={session.status} size="sm" className="font-sans text-xs h-5 shrink-0" />
                 </div>
 
                 <Separator className="bg-hairline/60 my-1" />
 
                 {/* Details Grid */}
-                <div className="grid grid-cols-2 gap-2 text-xs font-mono pt-0.5">
+                <div className="grid grid-cols-2 gap-2 text-xs pt-0.5">
                   <div className="flex items-center gap-1.5 text-ink-secondary">
                     <Monitor className="size-3.5 text-action" />
                     <span>
@@ -89,17 +89,19 @@ export const StudentHistoryPage: React.FC = () => {
                 </div>
 
                 {/* Time Range */}
-                <div className="text-[11px] font-mono text-ink-muted flex items-center justify-between">
+                <div className="text-xs text-ink-muted flex items-center justify-between">
                   <span>
-                    In: {timeInDate.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                    In: {timeInDate.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}
                   </span>
                   <span>
                     Out:{' '}
                     {timeOutDate
-                      ? timeOutDate.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+                      ? timeOutDate.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
                       : session.status === 'OCCUPIED' || session.status === 'PENDING_SEAT'
-                      ? 'In Progress'
-                      : 'None'}
+                      ? 'In progress'
+                      : session.status === 'AWAITING_TIMEOUT'
+                      ? 'Awaiting exit'
+                      : '—'}
                   </span>
                 </div>
 
@@ -107,26 +109,12 @@ export const StudentHistoryPage: React.FC = () => {
                 {session.is_flagged && (
                   <>
                     <Separator className="bg-hairline/60 my-1" />
-                    <div className="flex flex-wrap items-center justify-between gap-1 text-[10px] font-mono">
+                    <div className="flex flex-wrap items-center justify-between gap-1 text-xs">
                       <div className="flex items-center gap-1 text-status-amber-text">
                         <Zap className="size-3 text-status-amber-dot" />
-                        <span>{session.flag_reason || 'Anomaly Detected'}</span>
+                        <span>Under instructor review</span>
                       </div>
-
-                      <div className="flex items-center gap-1">
-                        {session.cadence_delta_ms && (
-                          <span className="text-ink-muted bg-surface-low px-1 py-0.2 rounded">
-                            Δt: {session.cadence_delta_ms}ms
-                          </span>
-                        )}
-                        {session.distance_m && (
-                          <span className="text-ink-muted bg-surface-low px-1 py-0.2 rounded flex items-center gap-0.5">
-                            <MapPin className="size-2.5" />
-                            {session.distance_m}m
-                          </span>
-                        )}
-                        <StatusBadge status={session.review_status} size="sm" />
-                      </div>
+                      <StatusBadge status={session.review_status} size="sm" className="font-sans text-xs h-5" />
                     </div>
                   </>
                 )}

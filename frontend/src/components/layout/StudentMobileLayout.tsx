@@ -1,18 +1,22 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { NavLink, Outlet, useNavigate } from 'react-router';
 import { useSmartLabStore } from '../../store/useSmartLabStore';
-import { Cpu, QrCode, History, LogOut, Radio } from 'lucide-react';
+import { QrCode, History, LogOut, Radio } from 'lucide-react';
 import { cn } from '../../lib/utils';
 import { Button } from '@/components/ui/button';
 import {
-  Tooltip,
-  TooltipTrigger,
-  TooltipContent,
-} from '@/components/ui/tooltip';
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog';
 
 export const StudentMobileLayout: React.FC = () => {
   const { currentUser, activeStudentSession, setCurrentUser } = useSmartLabStore();
   const navigate = useNavigate();
+  const [confirmLogout, setConfirmLogout] = useState(false);
 
   const handleLogout = () => {
     setCurrentUser(null);
@@ -29,52 +33,40 @@ export const StudentMobileLayout: React.FC = () => {
       {/* Mobile container centered on desktop */}
       <div className="w-full max-w-md mx-auto bg-surface sm:rounded-2xl sm:border sm:border-hairline sm:shadow-lg flex-1 flex flex-col overflow-hidden relative">
         {/* Compact Top Bar */}
-        <header className="bg-navy text-white px-4 py-3 flex items-center justify-between shadow-xs sticky top-0 z-30">
+        <header className="bg-navy text-white px-4 pb-3 pt-[calc(0.75rem+env(safe-area-inset-top))] flex items-center justify-between shadow-xs sticky top-0 z-30">
           <div className="flex items-center gap-2.5">
-            <div className="w-7 h-7 rounded-lg bg-navy-container flex items-center justify-center text-action shadow-xs">
-              <Cpu className="w-4 h-4 text-action" />
-            </div>
+            <img src="/logo.png" alt="SmartLab logo" className="w-7 h-7 rounded-lg bg-white p-0.5 object-contain shadow-xs" />
             <div>
               <h1 className="font-display font-bold text-sm tracking-tight leading-none text-white">
                 SmartLab Student
               </h1>
-              <p className="text-[10px] text-white/70 font-mono mt-0.5">
+              <p className="text-xs text-white/70 mt-0.5">
                 {currentUser?.student_id ? `ID: ${currentUser.student_id}` : 'Student Portal'}
               </p>
             </div>
           </div>
 
           <div className="flex items-center gap-2">
-            <div className="text-right hidden xs:block">
-              <div className="text-xs font-medium text-white truncate max-w-[120px]">
-                {currentUser?.full_name}
-              </div>
-            </div>
-            <Tooltip>
-              <TooltipTrigger
-                render={
-                  <Button
-                    variant="ghost"
-                    size="icon-sm"
-                    onClick={handleLogout}
-                    className="text-white/70 hover:text-white hover:bg-white/10 rounded-lg cursor-pointer"
-                  />
-                }
-              >
-                <LogOut className="size-4" />
-              </TooltipTrigger>
-              <TooltipContent>Sign Out</TooltipContent>
-            </Tooltip>
+            {/* No tooltip: it sticks after a tap on touch screens. */}
+            <Button
+              variant="ghost"
+              size="icon"
+              aria-label="Sign out"
+              onClick={() => setConfirmLogout(true)}
+              className="size-10 text-white/70 hover:text-white hover:bg-white/10 rounded-lg cursor-pointer"
+            >
+              <LogOut className="size-5" />
+            </Button>
           </div>
         </header>
 
         {/* Dynamic Page Outlet with scroll */}
-        <main className="flex-1 overflow-y-auto pb-20">
+        <main className="flex-1 overflow-y-auto pb-[calc(5rem+env(safe-area-inset-bottom))]">
           <Outlet />
         </main>
 
         {/* Fixed Mobile Bottom Navigation Bar (48-56px touch targets) */}
-        <nav className="fixed bottom-0 left-0 right-0 sm:absolute sm:bottom-0 bg-surface/95 backdrop-blur-md border-t border-hairline py-1 px-4 z-40 shadow-lg max-w-md mx-auto">
+        <nav className="fixed bottom-0 left-0 right-0 sm:absolute sm:bottom-0 bg-surface/95 backdrop-blur-md border-t border-hairline pt-1 pb-[calc(0.25rem+env(safe-area-inset-bottom))] px-4 z-40 shadow-lg max-w-md mx-auto">
           <div className="flex items-center justify-around h-14">
             {/* Tab 1: Active Session */}
             <NavLink
@@ -131,6 +123,23 @@ export const StudentMobileLayout: React.FC = () => {
           </div>
         </nav>
       </div>
+
+      <Dialog open={confirmLogout} onOpenChange={setConfirmLogout}>
+        <DialogContent showCloseButton={false}>
+          <DialogHeader>
+            <DialogTitle>Sign out?</DialogTitle>
+            <DialogDescription>
+              Your active session stays recorded. You can sign in again anytime.
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setConfirmLogout(false)}>
+              Cancel
+            </Button>
+            <Button onClick={handleLogout}>Sign out</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 };
