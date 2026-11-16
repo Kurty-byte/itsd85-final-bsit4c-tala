@@ -244,7 +244,13 @@ export const InstructorAnomaliesPage: React.FC = () => {
                       Distance: {session.distance_m} m (&gt; {currentLab.geofence_radius_m}m limit)
                     </span>
                   ) : (
-                    <span className="text-ink-muted">Grace Expired Exit</span>
+                    <span className="text-ink-muted">
+                      {session.flag_reason === 'NOT_ON_ROSTER'
+                        ? 'Checked in, but not on this class roster'
+                        : session.flag_reason === 'UNCLAIMED_SEAT_EXIT'
+                        ? 'Left without claiming a PC'
+                        : 'Grace Expired Exit'}
+                    </span>
                   )}
                 </div>
 

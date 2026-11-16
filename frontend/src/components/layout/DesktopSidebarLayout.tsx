@@ -9,6 +9,7 @@ import {
   FileSpreadsheet,
   Layers,
   Users,
+  BookOpen,
   Settings,
   ExternalLink,
 } from 'lucide-react';
@@ -282,6 +283,11 @@ export const InstructorLayout: React.FC = () => {
       to: '/instructor/logs',
       label: 'Attendance & CSV Export',
       icon: FileSpreadsheet,
+    },
+    {
+      to: '/instructor/classes',
+      label: 'My Classes',
+      icon: BookOpen,
     },
   ];
 

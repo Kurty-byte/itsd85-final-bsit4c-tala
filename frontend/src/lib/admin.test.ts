@@ -5,6 +5,7 @@ import {
   isActive,
   labDeleteBlock,
   lastActiveLabBlock,
+  rosterEditBlock,
   userDeleteBlock,
   validateLab,
   validateRfidUid,
@@ -145,5 +146,21 @@ describe('validateRoster', () => {
     expect(validateRoster(['s2'], users)).toMatch(/inactive/);
     expect(validateRoster(['i1'], users)).toMatch(/Only students/);
     expect(validateRoster(['ghost'], users)).toMatch(/Only students/);
+  });
+});
+
+describe('rosterEditBlock', () => {
+  const sched = { id: 's', instructor_id: 'i1' } as ClassSchedule;
+  it('custodians can edit any roster', () => {
+    expect(rosterEditBlock(user('c', { role: 'CUSTODIAN' }), sched)).toBeNull();
+  });
+  it('instructors can edit only their own classes', () => {
+    expect(rosterEditBlock(user('i1', { role: 'INSTRUCTOR' }), sched)).toBeNull();
+    expect(rosterEditBlock(user('i2', { role: 'INSTRUCTOR' }), sched)).toMatch(/your own classes/);
+  });
+  it('students and signed-out users cannot, and a missing schedule is reported', () => {
+    expect(rosterEditBlock(user('s1'), sched)).toMatch(/your own classes/);
+    expect(rosterEditBlock(null, sched)).toMatch(/your own classes/);
+    expect(rosterEditBlock(user('c', { role: 'CUSTODIAN' }), undefined)).toMatch(/not found/);
   });
 });

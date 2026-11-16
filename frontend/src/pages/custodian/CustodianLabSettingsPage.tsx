@@ -18,6 +18,8 @@ import {
 } from '@/components/ui/select';
 import { Modal } from '@/components/app/modal';
 import { LaboratoriesPanel } from './LaboratoriesPanel';
+import { RosterDrawer } from '@/components/app/roster-drawer';
+import { rosterOf } from '../../lib/admin';
 import { findActiveSchedule, type ScheduleInput } from '../../lib/schedule';
 import { useNow } from '../../lib/useNow';
 import {
@@ -43,6 +45,7 @@ import {
   Plus,
   Pencil,
   Trash2,
+  Users,
 } from 'lucide-react';
 
 // Custom Self-Contained Leaflet Marker Icon to avoid asset bundle path bugs
@@ -297,6 +300,7 @@ export const CustodianLabSettingsPage: React.FC = () => {
   };
   const [form, setForm] = useState<{ id: string | null; input: ScheduleInput } | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
+  const [rosterTarget, setRosterTarget] = useState<ClassSchedule | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<ClassSchedule | null>(null);
   const [deleteError, setDeleteError] = useState<string | null>(null);
 
@@ -418,6 +422,10 @@ export const CustodianLabSettingsPage: React.FC = () => {
 
                   <TableCell className="py-3 px-4">
                     <div className="flex justify-end gap-1">
+                      <Button variant="subtle" size="sm" className="text-xs gap-1.5" onClick={() => setRosterTarget(sched)}>
+                        <Users className="w-3 h-3 text-action" />
+                        Roster ({rosterOf(state.enrollments, sched.id).length})
+                      </Button>
                       <Button
                         variant="ghost"
                         size="icon-sm"
@@ -445,6 +453,8 @@ export const CustodianLabSettingsPage: React.FC = () => {
           </Table>
         </Card>
       </div>
+
+      <RosterDrawer schedule={rosterTarget && state.schedules.find((x) => x.id === rosterTarget.id) ? rosterTarget : null} onClose={() => setRosterTarget(null)} />
 
       <Modal
         isOpen={form !== null}

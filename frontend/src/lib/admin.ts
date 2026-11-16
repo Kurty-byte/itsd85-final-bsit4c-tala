@@ -122,3 +122,11 @@ export function validateRoster(userIds: string[], users: User[]): string | null 
 
 export const rosterOf = (enrollments: ClassEnrollment[], scheduleId: string): string[] =>
   enrollments.filter((e) => e.schedule_id === scheduleId).map((e) => e.user_id);
+
+// Roster edits: custodians any schedule, instructors only their own classes (mirrors the API's RBAC).
+export function rosterEditBlock(me: User | null, schedule: ClassSchedule | undefined): string | null {
+  if (!schedule) return 'Schedule not found.';
+  if (me?.role === 'CUSTODIAN') return null;
+  if (me?.role === 'INSTRUCTOR' && schedule.instructor_id === me.id) return null;
+  return 'You can only edit rosters of your own classes.';
+}

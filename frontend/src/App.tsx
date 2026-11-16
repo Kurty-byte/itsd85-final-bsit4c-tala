@@ -18,6 +18,7 @@ import { InstructorLayout, CustodianLayout } from './components/layout/DesktopSi
 import { InstructorLiveMapPage } from './pages/instructor/InstructorLiveMapPage';
 import { InstructorAnomaliesPage } from './pages/instructor/InstructorAnomaliesPage';
 import { InstructorLogsPage } from './pages/instructor/InstructorLogsPage';
+import { InstructorClassesPage } from './pages/instructor/InstructorClassesPage';
 
 // Custodian Views
 import { CustodianWorkstationsPage } from './pages/custodian/CustodianWorkstationsPage';
@@ -62,6 +63,7 @@ export default function App() {
             <Route index element={<InstructorLiveMapPage />} />
             <Route path="anomalies" element={<InstructorAnomaliesPage />} />
             <Route path="logs" element={<InstructorLogsPage />} />
+            <Route path="classes" element={<InstructorClassesPage />} />
           </Route>
 
           {/* Custodian Desktop Dashboard Routes */}

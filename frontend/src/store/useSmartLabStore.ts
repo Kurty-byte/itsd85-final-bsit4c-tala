@@ -28,6 +28,9 @@ import {
   lastActiveLabBlock,
   validateUser,
   userDeleteBlock,
+  validateRoster,
+  rosterEditBlock,
+  rosterOf,
   type LabInput,
   type UserInput,
 } from '../lib/admin';
@@ -626,7 +629,11 @@ function useSmartLabStoreValue() {
       guarded((prev) => {
         const block = scheduleDeleteBlock(scheduleId, prev.sessions);
         if (block) return block;
-        return { ...prev, schedules: prev.schedules.filter((s) => s.id !== scheduleId) };
+        return {
+          ...prev,
+          schedules: prev.schedules.filter((s) => s.id !== scheduleId),
+          enrollments: prev.enrollments.filter((e) => e.schedule_id !== scheduleId),
+        };
       }),
     [guarded],
   );
@@ -821,6 +828,40 @@ function useSmartLabStoreValue() {
     [guarded],
   );
 
+  const setRoster = useCallback(
+    (scheduleId: string, userIds: string[]): ActionResult =>
+      guarded((prev) => {
+        const denied = rosterEditBlock(prev.currentUser, prev.schedules.find((x) => x.id === scheduleId));
+        if (denied) return denied;
+        const err = validateRoster(userIds, prev.users);
+        if (err) return err;
+        const keep = new Map(prev.enrollments.filter((e) => e.schedule_id === scheduleId).map((e) => [e.user_id, e.enrolled_at]));
+        const now = new Date().toISOString();
+        const rows = [...new Set(userIds)].map((user_id) => ({ schedule_id: scheduleId, user_id, enrolled_at: keep.get(user_id) ?? now }));
+        return { ...prev, enrollments: [...prev.enrollments.filter((e) => e.schedule_id !== scheduleId), ...rows] };
+      }),
+    [guarded],
+  );
+
+  // Adds the source roster's active students to the target; existing members stay.
+  const copyRoster = useCallback(
+    (fromId: string, toId: string): ActionResult =>
+      guarded((prev) => {
+        const denied = rosterEditBlock(prev.currentUser, prev.schedules.find((x) => x.id === toId));
+        if (denied) return denied;
+        if (!prev.schedules.some((x) => x.id === fromId)) return 'Schedule not found.';
+        const merged = [...new Set([...rosterOf(prev.enrollments, toId), ...rosterOf(prev.enrollments, fromId)])].filter((id) => {
+          const u = prev.users.find((x) => x.id === id);
+          return u && isActive(u);
+        });
+        const keep = new Map(prev.enrollments.filter((e) => e.schedule_id === toId).map((e) => [e.user_id, e.enrolled_at]));
+        const now = new Date().toISOString();
+        const rows = merged.map((user_id) => ({ schedule_id: toId, user_id, enrolled_at: keep.get(user_id) ?? now }));
+        return { ...prev, enrollments: [...prev.enrollments.filter((e) => e.schedule_id !== toId), ...rows] };
+      }),
+    [guarded],
+  );
+
   const enrollStudentRfid = useCallback(
     (userId: string, rfidUid: string): ActionResult =>
       guarded((prev) => {
@@ -930,6 +971,8 @@ function useSmartLabStoreValue() {
     deleteSchedule,
     enrollStudentRfid,
     unenrollRfid,
+    setRoster,
+    copyRoster,
     addUser,
     updateUser,
     setUserActive,
