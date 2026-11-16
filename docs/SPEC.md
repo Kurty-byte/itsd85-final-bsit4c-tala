@@ -138,7 +138,7 @@ CREATE TABLE telemetry_logs (
 - **Class rosters:** `GET/PUT /api/v1/class-schedules/{id}/roster` with `{ "user_ids": ["uuid"] }`. Allowed for `CUSTODIAN`, or for the `INSTRUCTOR` who owns the schedule. Only active students.
 - **Users (CUSTODIAN):** `GET/POST /api/v1/users`, `PATCH/DELETE /api/v1/users/{id}`.
   Body: `{ "full_name", "email", "role": "STUDENT" | "INSTRUCTOR", "student_id", "rfid_uid", "is_active" }`. `POST` returns `{ "user": {...}, "temporary_password": "..." }` once.
-- **`POST /api/v1/users/import`** Student CSV (`full_name,email,student_id[,rfid_uid]`), all-or-nothing: `201` when every row is valid, otherwise `422` with `{ "errors": [{ "row": 3, "field": "email", "message": "..." }] }` and nothing imported.
+- **`POST /api/v1/users/import`** Student CSV (`full_name,email,student_id[,rfid_uid]`), all-or-nothing: `201` with `{ "created": [{ "email", "temporary_password" }] }` (shown once) when every row is valid, otherwise `422` with `{ "errors": [{ "row": 3, "field": "email", "message": "..." }] }` and nothing imported.
 - **`POST /api/v1/auth/change-password`** `{ "current_password", "new_password" }` (any authenticated role); clears `must_change_password`.
 - **Deletes:** a laboratory, workstation, schedule or user referenced by `attendance_sessions` returns `409 Conflict` (use `is_active = false` for users and laboratories). Deleting a laboratory with no sessions cascades its workstations, schedules and enrollments.
 - **`GET /api/v1/attendance-sessions`** also accepts `from` and `to` (ISO dates, inclusive) to filter by `time_in` (FR-08).

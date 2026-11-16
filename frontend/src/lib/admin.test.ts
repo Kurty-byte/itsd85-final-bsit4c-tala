@@ -1,6 +1,18 @@
 import { describe, expect, it } from 'vitest';
-import type { AttendanceSession, Laboratory, User } from '../types/domain';
-import { inDateRange, isActive, labDeleteBlock, lastActiveLabBlock, validateLab, validateRfidUid, type LabInput } from './admin';
+import type { AttendanceSession, ClassSchedule, Laboratory, User } from '../types/domain';
+import {
+  inDateRange,
+  isActive,
+  labDeleteBlock,
+  lastActiveLabBlock,
+  userDeleteBlock,
+  validateLab,
+  validateRfidUid,
+  validateRoster,
+  validateUser,
+  type LabInput,
+  type UserInput,
+} from './admin';
 
 const user = (id: string, over: Partial<User> = {}): User => ({
   id, full_name: `Name ${id}`, email: `${id}@x.edu`, role: 'STUDENT', student_id: id, created_at: '2026-01-01T00:00:00Z', ...over,
@@ -82,5 +94,56 @@ describe('lab delete and deactivate rules', () => {
     expect(lastActiveLabBlock('a', [mk('a')])).toMatch(/At least one/);
     expect(lastActiveLabBlock('a', [mk('a'), mk('b', { is_active: false })])).toMatch(/At least one/);
     expect(lastActiveLabBlock('a', [mk('a'), mk('b')])).toBeNull();
+  });
+});
+
+describe('validateUser', () => {
+  const users = [user('a', { email: 'A@x.edu', student_id: '100', rfid_uid_hash: '04A1B2C1' })];
+  const ok: UserInput = { full_name: 'New Student', email: 'new@x.edu', role: 'STUDENT', student_id: '200', rfid_uid: '' };
+  it('accepts a valid student and instructor', () => {
+    expect(validateUser(ok, users)).toBeNull();
+    expect(validateUser({ ...ok, role: 'INSTRUCTOR', student_id: '' }, users)).toBeNull();
+  });
+  it('requires name, valid email and (for students) a student ID', () => {
+    expect(validateUser({ ...ok, full_name: ' ' }, users)).toMatch(/Full name/);
+    expect(validateUser({ ...ok, full_name: 'x'.repeat(151) }, users)).toMatch(/150/);
+    expect(validateUser({ ...ok, email: 'nope' }, users)).toMatch(/valid email/);
+    expect(validateUser({ ...ok, student_id: '' }, users)).toMatch(/Student ID is required/);
+  });
+  it('email and student ID are unique, ignoring case, except for the account being edited', () => {
+    expect(validateUser({ ...ok, email: 'a@X.EDU' }, users)).toMatch(/already in use/);
+    expect(validateUser({ ...ok, student_id: '100' }, users)).toMatch(/already in use/);
+    expect(validateUser({ ...ok, email: 'a@x.edu', student_id: '100' }, users, 'a')).toBeNull();
+  });
+  it('checks the optional card for duplicates', () => {
+    expect(validateUser({ ...ok, rfid_uid: '04a1b2c1' }, users)).toMatch(/already bound/);
+    expect(validateUser({ ...ok, rfid_uid: '04FF0001' }, users)).toBeNull();
+  });
+  it('instructors cannot have a student ID or card', () => {
+    expect(validateUser({ ...ok, role: 'INSTRUCTOR' }, users)).toMatch(/do not have/);
+    expect(validateUser({ ...ok, role: 'INSTRUCTOR', student_id: '', rfid_uid: '04FF0001' }, users)).toMatch(/do not have/);
+  });
+});
+
+describe('userDeleteBlock', () => {
+  const sessions = [{ user_id: 's1' }] as AttendanceSession[];
+  const schedules = [{ instructor_id: 'i1' }] as ClassSchedule[];
+  it('history blocks students', () => {
+    expect(userDeleteBlock(user('s1'), sessions, schedules)).toMatch(/attendance history/);
+    expect(userDeleteBlock(user('s2'), sessions, schedules)).toBeNull();
+  });
+  it('an instructor with schedules is blocked until they are reassigned', () => {
+    expect(userDeleteBlock(user('i1', { role: 'INSTRUCTOR' }), [], schedules)).toMatch(/class schedules/);
+    expect(userDeleteBlock(user('i2', { role: 'INSTRUCTOR' }), [], schedules)).toBeNull();
+  });
+});
+
+describe('validateRoster', () => {
+  const users = [user('s1'), user('s2', { is_active: false }), user('i1', { role: 'INSTRUCTOR' })];
+  it('accepts active students only', () => {
+    expect(validateRoster(['s1', 's1'], users)).toBeNull();
+    expect(validateRoster(['s2'], users)).toMatch(/inactive/);
+    expect(validateRoster(['i1'], users)).toMatch(/Only students/);
+    expect(validateRoster(['ghost'], users)).toMatch(/Only students/);
   });
 });

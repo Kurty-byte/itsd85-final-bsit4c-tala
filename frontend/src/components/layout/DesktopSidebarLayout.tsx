@@ -8,7 +8,7 @@ import {
   ShieldAlert,
   FileSpreadsheet,
   Layers,
-  CreditCard,
+  Users,
   Settings,
   ExternalLink,
 } from 'lucide-react';
@@ -302,9 +302,9 @@ export const CustodianLayout: React.FC = () => {
       icon: FileSpreadsheet,
     },
     {
-      to: '/custodian/rfid',
-      label: 'Student RFID Enrollment',
-      icon: CreditCard,
+      to: '/custodian/people',
+      label: 'People & RFID Cards',
+      icon: Users,
     },
     {
       to: '/custodian/labs',

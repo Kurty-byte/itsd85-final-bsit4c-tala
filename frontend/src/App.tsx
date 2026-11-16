@@ -22,7 +22,7 @@ import { InstructorLogsPage } from './pages/instructor/InstructorLogsPage';
 // Custodian Views
 import { CustodianWorkstationsPage } from './pages/custodian/CustodianWorkstationsPage';
 import { CustodianAuditLogsPage } from './pages/custodian/CustodianAuditLogsPage';
-import { CustodianRfidPage } from './pages/custodian/CustodianRfidPage';
+import { CustodianPeoplePage } from './pages/custodian/CustodianPeoplePage';
 import { CustodianLabSettingsPage } from './pages/custodian/CustodianLabSettingsPage';
 
 const HOME: Record<UserRole, string> = {
@@ -34,6 +34,8 @@ const HOME: Record<UserRole, string> = {
 function RequireRole({ role, children }: { role: UserRole; children: ReactElement }) {
   const { currentUser } = useSmartLabStore();
   if (!currentUser) return <Navigate to="/login" replace />;
+  // Forced first-login password change happens on the login page.
+  if (currentUser.must_change_password) return <Navigate to="/login" replace />;
   if (currentUser.role !== role) return <Navigate to={HOME[currentUser.role]} replace />;
   return children;
 }
@@ -66,7 +68,8 @@ export default function App() {
           <Route path="/custodian" element={<RequireRole role="CUSTODIAN"><CustodianLayout /></RequireRole>}>
             <Route index element={<CustodianWorkstationsPage />} />
             <Route path="audit" element={<CustodianAuditLogsPage />} />
-            <Route path="rfid" element={<CustodianRfidPage />} />
+            <Route path="people" element={<CustodianPeoplePage />} />
+            <Route path="rfid" element={<Navigate to="/custodian/people" replace />} />
             <Route path="labs" element={<CustodianLabSettingsPage />} />
           </Route>
 

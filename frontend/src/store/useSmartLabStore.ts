@@ -20,7 +20,18 @@ import type {
   SmartLabState,
 } from '../types/domain';
 import { normalizeRfidUid } from '../lib/crypto';
-import { isActive, validateRfidUid, validateLab, labDeleteBlock, lastActiveLabBlock, type LabInput } from '../lib/admin';
+import {
+  isActive,
+  validateRfidUid,
+  validateLab,
+  labDeleteBlock,
+  lastActiveLabBlock,
+  validateUser,
+  userDeleteBlock,
+  type LabInput,
+  type UserInput,
+} from '../lib/admin';
+import { validateImport, type ImportRow, type ImportError } from '../lib/csv';
 import { applyTap, applyClaim, applyRemoteTimeout, applyReview, applyTicker, type TickerAction } from '../lib/machine';
 import {
   validateSchedule,
@@ -280,6 +291,13 @@ function getInitialState(): SmartLabState {
 
   return seedState();
 }
+
+// Unambiguous characters only (no 0/O, 1/l/I) so a password read aloud or off a slip is not misread.
+const TEMP_PW_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789';
+const newTempPassword = () =>
+  Array.from(crypto.getRandomValues(new Uint8Array(10)), (b) => TEMP_PW_CHARS[b % TEMP_PW_CHARS.length]).join('');
+const newUserId = () => `usr-${Date.now()}-${Math.random().toString(36).substring(2, 7)}`;
+const normUid = (uid: string) => (uid ? normalizeRfidUid(uid) : undefined);
 
 const newQrToken = () => `smartlab-qr-${Date.now()}-${Math.random().toString(36).substring(2, 9)}`;
 
@@ -691,6 +709,118 @@ function useSmartLabStoreValue() {
     [guarded],
   );
 
+  // Accounts get a one-time temporary password and must change it at first login. The mock never stores it.
+  const addUser = useCallback(
+    (input: UserInput): ActionResult & { user?: User; temporary_password?: string } => {
+      const user: User = {
+        id: newUserId(),
+        full_name: input.full_name.trim(),
+        email: input.email.trim(),
+        role: input.role,
+        student_id: input.role === 'STUDENT' ? input.student_id.trim() : undefined,
+        rfid_uid_hash: input.role === 'STUDENT' ? normUid(input.rfid_uid.trim()) : undefined,
+        is_active: true,
+        must_change_password: true,
+        created_at: new Date().toISOString(),
+      };
+      const result = guarded((prev) => validateUser(input, prev.users) ?? { ...prev, users: [...prev.users, user] });
+      return result.ok ? { ok: true, user, temporary_password: newTempPassword() } : result;
+    },
+    [guarded],
+  );
+
+  // Role and card are not edited here: the card has its own bind/unbind flow.
+  const updateUser = useCallback(
+    (userId: string, input: Pick<UserInput, 'full_name' | 'email' | 'student_id'>): ActionResult =>
+      guarded((prev) => {
+        const user = prev.users.find((u) => u.id === userId);
+        if (!user || (user.role !== 'STUDENT' && user.role !== 'INSTRUCTOR')) return 'Account not found.';
+        const err = validateUser({ ...input, role: user.role, rfid_uid: '' }, prev.users, userId);
+        if (err) return err;
+        const next = {
+          ...user,
+          full_name: input.full_name.trim(),
+          email: input.email.trim(),
+          student_id: user.role === 'STUDENT' ? input.student_id.trim() : undefined,
+        };
+        const name = next.full_name;
+        return {
+          ...prev,
+          users: prev.users.map((u) => (u.id === userId ? next : u)),
+          sessions: prev.sessions.map((s) => (s.user_id === userId ? { ...s, user_name: name, student_id: next.student_id } : s)),
+        };
+      }),
+    [guarded],
+  );
+
+  const setUserActive = useCallback(
+    (userId: string, active: boolean): ActionResult =>
+      guarded((prev) => {
+        if (!prev.users.some((u) => u.id === userId)) return 'Account not found.';
+        return { ...prev, users: prev.users.map((u) => (u.id === userId ? { ...u, is_active: active } : u)) };
+      }),
+    [guarded],
+  );
+
+  const deleteUser = useCallback(
+    (userId: string): ActionResult =>
+      guarded((prev) => {
+        const user = prev.users.find((u) => u.id === userId);
+        if (!user) return 'Account not found.';
+        const block = userDeleteBlock(user, prev.sessions, prev.schedules);
+        if (block) return block;
+        return {
+          ...prev,
+          users: prev.users.filter((u) => u.id !== userId),
+          enrollments: prev.enrollments.filter((e) => e.user_id !== userId),
+        };
+      }),
+    [guarded],
+  );
+
+  // All-or-nothing: the rows are re-validated against the latest state inside the updater.
+  const importStudents = useCallback(
+    (text: string): { ok: true; created: { email: string; temporary_password: string }[] } | { ok: false; errors: ImportError[] } => {
+      let errors: ImportError[] = [];
+      let created: { email: string; temporary_password: string }[] = [];
+      updateStateAndBroadcast((prev) => {
+        const result = validateImport(text, prev.users);
+        if (result.errors.length > 0) {
+          errors = result.errors;
+          return prev;
+        }
+        const now = new Date().toISOString();
+        const users: User[] = result.rows.map((r: ImportRow) => ({
+          id: newUserId(),
+          full_name: r.full_name,
+          email: r.email,
+          role: 'STUDENT' as const,
+          student_id: r.student_id,
+          rfid_uid_hash: normUid(r.rfid_uid),
+          is_active: true,
+          must_change_password: true,
+          created_at: now,
+        }));
+        created = users.map((u) => ({ email: u.email, temporary_password: newTempPassword() }));
+        return { ...prev, users: [...prev.users, ...users] };
+      });
+      return errors.length > 0 ? { ok: false, errors } : { ok: true, created };
+    },
+    [updateStateAndBroadcast],
+  );
+
+  // The mock has no password store: this just checks the new password and clears the forced-change flag.
+  const changePassword = useCallback(
+    (newPassword: string): ActionResult =>
+      guarded((prev) => {
+        if (newPassword.length < 8) return 'Use at least 8 characters.';
+        const id = prev.currentUser?.id;
+        if (!id) return 'Sign in first.';
+        return { ...prev, users: prev.users.map((u) => (u.id === id ? { ...u, must_change_password: false } : u)) };
+      }),
+    [guarded],
+  );
+
   const enrollStudentRfid = useCallback(
     (userId: string, rfidUid: string): ActionResult =>
       guarded((prev) => {
@@ -800,6 +930,12 @@ function useSmartLabStoreValue() {
     deleteSchedule,
     enrollStudentRfid,
     unenrollRfid,
+    addUser,
+    updateUser,
+    setUserActive,
+    deleteUser,
+    importStudents,
+    changePassword,
     addLab,
     updateLab,
     setLabActive,

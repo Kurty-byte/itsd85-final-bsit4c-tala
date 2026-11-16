@@ -5,6 +5,8 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Field, FieldLabel } from '@/components/ui/field';
 import { isDemo } from '../../lib/utils';
+import { isActive } from '../../lib/admin';
+import type { User } from '../../types/domain';
 import {
   Card,
   CardHeader,
@@ -19,11 +21,43 @@ import { ShieldCheck, UserCheck, Terminal, ArrowRight, Radio, AlertCircle } from
 export const LoginPage: React.FC = () => {
   const navigate = useNavigate();
   const demo = isDemo();
-  const { state, setCurrentUser } = useSmartLabStore();
+  const { state, currentUser, setCurrentUser, changePassword } = useSmartLabStore();
 
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
+  const [newPassword, setNewPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+
+  // A freshly created account must set its own password before going anywhere.
+  const needsPassword = Boolean(currentUser?.must_change_password);
+
+  const goHome = (role: User['role']) => {
+    navigate(role === 'STUDENT' ? '/student' : role === 'INSTRUCTOR' ? '/instructor' : '/custodian');
+  };
+
+  const signIn = (user: User) => {
+    if (!isActive(user)) {
+      setError('This account is disabled. Contact the lab custodian.');
+      return;
+    }
+    setCurrentUser(user);
+    if (!user.must_change_password) goHome(user.role);
+  };
+
+  const handleSetPassword = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (newPassword !== confirmPassword) {
+      setError('The two passwords do not match.');
+      return;
+    }
+    const result = changePassword(newPassword);
+    if (!result.ok) {
+      setError(result.error);
+      return;
+    }
+    if (currentUser) goHome(currentUser.role);
+  };
 
   const handleStandardLogin = (e: React.FormEvent) => {
     e.preventDefault();
@@ -37,10 +71,7 @@ export const LoginPage: React.FC = () => {
     );
 
     if (matchedUser) {
-      setCurrentUser(matchedUser);
-      if (matchedUser.role === 'STUDENT') navigate('/student');
-      else if (matchedUser.role === 'INSTRUCTOR') navigate('/instructor');
-      else if (matchedUser.role === 'CUSTODIAN') navigate('/custodian');
+      signIn(matchedUser);
     } else {
       setError(demo ? 'Invalid credentials. Use one of the Demo Persona shortcuts below.' : 'Email or password is incorrect.');
     }
@@ -49,10 +80,7 @@ export const LoginPage: React.FC = () => {
   const handleDemoLogin = (userId: string) => {
     const user = state.users.find((u) => u.id === userId);
     if (!user) return;
-    setCurrentUser(user);
-    if (user.role === 'STUDENT') navigate('/student');
-    else if (user.role === 'INSTRUCTOR') navigate('/instructor');
-    else if (user.role === 'CUSTODIAN') navigate('/custodian');
+    signIn(user);
   };
 
   return (
@@ -91,8 +119,52 @@ export const LoginPage: React.FC = () => {
           </p>
         </div>
 
+        {needsPassword && (
+          <Card className="border border-hairline shadow-md ring-0 py-0 gap-0 overflow-hidden">
+            <CardHeader className="p-6 pb-2 text-center">
+              <CardTitle className="text-base text-ink font-display font-semibold">Set a new password</CardTitle>
+              <CardDescription className="text-xs text-ink-muted">
+                Your account was created with a temporary password. Choose your own to continue.
+              </CardDescription>
+            </CardHeader>
+            <CardContent className="p-6 pt-2">
+              <form onSubmit={handleSetPassword} className="space-y-3.5">
+                <Field className="gap-1">
+                  <FieldLabel htmlFor="new-password" className="text-xs font-medium text-ink-secondary">New password</FieldLabel>
+                  <Input
+                    id="new-password"
+                    type="password"
+                    autoComplete="new-password"
+                    value={newPassword}
+                    onChange={(e) => setNewPassword(e.target.value)}
+                    className="w-full h-8 px-2.5 text-xs bg-surface border-outline rounded-lg text-ink"
+                  />
+                </Field>
+                <Field className="gap-1">
+                  <FieldLabel htmlFor="confirm-password" className="text-xs font-medium text-ink-secondary">Confirm password</FieldLabel>
+                  <Input
+                    id="confirm-password"
+                    type="password"
+                    autoComplete="new-password"
+                    value={confirmPassword}
+                    onChange={(e) => setConfirmPassword(e.target.value)}
+                    className="w-full h-8 px-2.5 text-xs bg-surface border-outline rounded-lg text-ink"
+                  />
+                </Field>
+                {error && (
+                  <Alert variant="destructive" className="py-2.5 px-3">
+                    <AlertCircle className="size-4 shrink-0" />
+                    <AlertDescription className="text-xs leading-relaxed">{error}</AlertDescription>
+                  </Alert>
+                )}
+                <Button type="submit" variant="primary" size="lg" className="w-full mt-2">Save and continue</Button>
+              </form>
+            </CardContent>
+          </Card>
+        )}
+
         {/* Credentials Card */}
-        <Card className="border border-hairline shadow-md ring-0 py-0 gap-0 overflow-hidden">
+        {!needsPassword && <Card className="border border-hairline shadow-md ring-0 py-0 gap-0 overflow-hidden">
           <CardHeader className="p-6 pb-2 text-center">
             <CardTitle className="text-base text-ink font-display font-semibold">User Credentials</CardTitle>
             <CardDescription className="text-xs text-ink-muted">Sign in with your university account</CardDescription>
@@ -141,10 +213,10 @@ export const LoginPage: React.FC = () => {
               </Button>
             </form>
           </CardContent>
-        </Card>
+        </Card>}
 
         {/* Quick Demo Personas Selector */}
-        {demo && <div className="space-y-3">
+        {demo && !needsPassword && <div className="space-y-3">
           <div className="flex items-center justify-between text-xs text-ink-muted">
             <span className="font-medium uppercase tracking-wider text-xs">
               Demo Quick-Switch Personas
