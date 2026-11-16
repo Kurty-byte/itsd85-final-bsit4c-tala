@@ -33,6 +33,7 @@ function makeState(): SmartLabState {
       { id: 'lab', kiosk_id: 'kiosk', room_name: 'Lab', location_lat: LAB.lat, location_lng: LAB.lng, geofence_radius_m: 50 },
     ],
     workstations: [pc(1), pc(2), pc(3)],
+    enrollments: [],
     schedules: [
       { id: 'sch', instructor_id: 'i', lab_id: 'lab', subject_code: 'CISC', day_of_week: 1, start_time: '08:00', end_time: '12:00' },
     ],
@@ -91,6 +92,70 @@ describe('kiosk tap: check-in', () => {
   it('judges a late-flushed offline tap by when it happened, not when it arrived', () => {
     const s = makeState();
     expect(tap(s, '04A1B2C1', new Date(2026, 10, 16, 9, 0).getTime()).ack.status).toBe('CHECKED_IN');
+  });
+});
+
+describe('kiosk tap: unknown or inactive kiosk, lab and user', () => {
+  it('rejects an unknown kiosk instead of falling back to another lab', () => {
+    const r = tap(makeState(), '04A1B2C1', T0, { kiosk: 'nope' });
+    expect(r.ack).toMatchObject({ status: 'NO_SCHEDULE', lcd_line_1: 'UNKNOWN KIOSK' });
+    expect(r.state.sessions).toHaveLength(0);
+  });
+
+  it('rejects taps on an inactive lab', () => {
+    const s = makeState();
+    s.labs[0].is_active = false;
+    const r = tap(s, '04A1B2C1', T0);
+    expect(r.ack).toMatchObject({ status: 'NO_SCHEDULE', lcd_line_1: 'LAB INACTIVE' });
+    expect(r.state.sessions).toHaveLength(0);
+  });
+
+  it('rejects an inactive user with INVALID_CARD', () => {
+    const s = makeState();
+    s.users[0].is_active = false;
+    const r = tap(s, '04A1B2C1', T0);
+    expect(r.ack).toMatchObject({ status: 'INVALID_CARD', lcd_line_2: 'ACCOUNT INACTIVE' });
+    expect(r.state.sessions).toHaveLength(0);
+  });
+});
+
+describe('class roster check', () => {
+  const withRoster = (...userIds: string[]) => {
+    const s = makeState();
+    s.enrollments = userIds.map((user_id) => ({ schedule_id: 'sch', user_id, enrolled_at: '2026-01-01T00:00:00Z' }));
+    return s;
+  };
+
+  it('flags an off-roster student but still checks them in', () => {
+    const r = tap(withRoster('u2'), '04A1B2C1', T0);
+    expect(r.ack.status).toBe('CHECKED_IN');
+    expect(r.state.sessions[0]).toMatchObject({
+      status: 'PENDING_SEAT',
+      is_flagged: true,
+      flag_reason: 'NOT_ON_ROSTER',
+      review_status: 'PENDING_REVIEW',
+    });
+  });
+
+  it('does not flag a student who is on the roster', () => {
+    expect(tap(withRoster('u1'), '04A1B2C1', T0).state.sessions[0].is_flagged).toBe(false);
+  });
+
+  it('an empty roster is an open class', () => {
+    expect(tap(makeState(), '04A1B2C1', T0).state.sessions[0].is_flagged).toBe(false);
+  });
+
+  it('only the matched schedule roster counts', () => {
+    const s = withRoster('u2');
+    s.enrollments[0].schedule_id = 'other-schedule';
+    expect(tap(s, '04A1B2C1', T0).state.sessions[0].is_flagged).toBe(false);
+  });
+
+  it('keeps the cadence flag when the tap is also off-roster', () => {
+    let s = tap(withRoster('u1'), '04A1B2C1', T0).state;
+    s = tap(s, '04A1B2C2', T0 + 500).state; // u2 is off-roster and too fast
+    const flagged = s.sessions.find((x) => x.user_id === 'u2')!;
+    expect(flagged.flag_reason).toBe('RAPID_CADENCE_PROXY');
   });
 });
 

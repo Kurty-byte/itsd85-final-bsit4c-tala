@@ -5,6 +5,8 @@ import { Button } from '@/components/ui/button';
 import { StatusBadge } from '@/components/app/status-badge';
 import { FilterChip } from '@/components/app/filter-chip';
 import { Card } from '@/components/ui/card';
+import { TablePagination } from '@/components/app/table-pagination';
+import { usePagination } from '../../lib/usePagination';
 import { Input } from '@/components/ui/input';
 import { Field, FieldLabel } from '@/components/ui/field';
 import {
@@ -115,6 +117,9 @@ export const CustodianWorkstationsPage: React.FC = () => {
     .filter((s) => s.workstation_id === selectedWorkstation?.id)
     .sort((a, b) => new Date(b.time_in).getTime() - new Date(a.time_in).getTime());
 
+  // Compact drawer pagination, 10 per page; opening a terminal's history starts at page 1
+  const { page, setPage, pageItems, totalPages, total, from, to } = usePagination(workstationSessions, 10);
+
   const handleCopyToken = (token: string) => {
     navigator.clipboard.writeText(token);
     setCopiedToken(token);
@@ -124,6 +129,7 @@ export const CustodianWorkstationsPage: React.FC = () => {
 
   const handleOpenHistoryDrawer = (ws: Workstation) => {
     setSelectedWorkstation(ws);
+    setPage(1);
     setIsHistoryDrawerOpen(true);
   };
 
@@ -460,14 +466,14 @@ export const CustodianWorkstationsPage: React.FC = () => {
                 </Empty>
               </div>
             ) : (
-              workstationSessions.map((sess, idx) => (
+              pageItems.map((sess, idx) => (
                 <div
                   key={sess.id}
                   className="p-3.5 bg-surface rounded-xl border border-hairline space-y-2 shadow-xs"
                 >
                   <div className="flex items-center justify-between">
                     <span className="font-semibold text-xs text-ink flex items-center gap-1.5">
-                      {idx === 0 && (
+                      {page === 1 && idx === 0 && (
                         <span className="text-xs font-mono bg-status-blue-bg text-status-blue-text px-1.5 py-0.2 rounded font-semibold">
                           LAST USER
                         </span>
@@ -506,6 +512,17 @@ export const CustodianWorkstationsPage: React.FC = () => {
                   )}
                 </div>
               ))
+            )}
+            {workstationSessions.length > 0 && (
+              <TablePagination
+                compact
+                page={page}
+                totalPages={totalPages}
+                total={total}
+                from={from}
+                to={to}
+                onPageChange={setPage}
+              />
             )}
           </div>
         </div>

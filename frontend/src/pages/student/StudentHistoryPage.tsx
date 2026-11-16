@@ -2,6 +2,8 @@ import React from 'react';
 import { useSmartLabStore } from '../../store/useSmartLabStore';
 import { StatusBadge } from '@/components/app/status-badge';
 import { Card } from '@/components/ui/card';
+import { TablePagination } from '@/components/app/table-pagination';
+import { usePagination } from '../../lib/usePagination';
 import {
   Empty,
   EmptyHeader,
@@ -18,6 +20,9 @@ export const StudentHistoryPage: React.FC = () => {
   const studentSessions = state.sessions
     .filter((s) => s.user_id === currentUser?.id)
     .sort((a, b) => new Date(b.time_in).getTime() - new Date(a.time_in).getTime());
+
+  // Compact mobile pagination, 5 per page
+  const { page, setPage, pageItems, totalPages, total, from, to } = usePagination(studentSessions, 5);
 
   return (
     <div className="p-4 space-y-4 font-sans">
@@ -47,7 +52,7 @@ export const StudentHistoryPage: React.FC = () => {
         </Card>
       ) : (
         <div className="space-y-3">
-          {studentSessions.map((session) => {
+          {pageItems.map((session) => {
             const timeInDate = new Date(session.time_in);
             const timeOutDate = session.time_out ? new Date(session.time_out) : null;
 
@@ -121,6 +126,15 @@ export const StudentHistoryPage: React.FC = () => {
               </Card>
             );
           })}
+          <TablePagination
+            compact
+            page={page}
+            totalPages={totalPages}
+            total={total}
+            from={from}
+            to={to}
+            onPageChange={setPage}
+          />
         </div>
       )}
     </div>

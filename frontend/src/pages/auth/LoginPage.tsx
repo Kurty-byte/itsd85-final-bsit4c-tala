@@ -93,7 +93,7 @@ export const LoginPage: React.FC = () => {
 
         {/* Credentials Card */}
         <Card className="border border-hairline shadow-md ring-0 py-0 gap-0 overflow-hidden">
-          <CardHeader className="p-6 pb-2">
+          <CardHeader className="p-6 pb-2 text-center">
             <CardTitle className="text-base text-ink font-display font-semibold">User Credentials</CardTitle>
             <CardDescription className="text-xs text-ink-muted">Sign in with your university account</CardDescription>
           </CardHeader>

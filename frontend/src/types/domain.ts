@@ -32,6 +32,8 @@ export interface User {
   role: UserRole;
   student_id?: string;
   rfid_uid_hash?: string;
+  is_active?: boolean; // missing means active
+  must_change_password?: boolean;
   created_at: string;
 }
 
@@ -42,6 +44,7 @@ export interface Laboratory {
   location_lat: number;
   location_lng: number;
   geofence_radius_m: number;
+  is_active?: boolean; // missing means active
 }
 
 export interface Workstation {
@@ -64,6 +67,12 @@ export interface ClassSchedule {
   day_of_week: number; // 0 = Sunday, 1 = Monday, ... 6 = Saturday
   start_time: string; // HH:mm:ss or HH:mm
   end_time: string; // HH:mm:ss or HH:mm
+}
+
+export interface ClassEnrollment {
+  schedule_id: string;
+  user_id: string;
+  enrolled_at: string;
 }
 
 export interface AttendanceSession {
@@ -128,6 +137,7 @@ export interface SmartLabState {
   labs: Laboratory[];
   workstations: Workstation[];
   schedules: ClassSchedule[];
+  enrollments: ClassEnrollment[];
   sessions: AttendanceSession[];
   telemetryLogs: TelemetryLog[];
   lastKioskAck: KioskAckPayload | null;

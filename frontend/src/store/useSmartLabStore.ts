@@ -20,6 +20,7 @@ import type {
   SmartLabState,
 } from '../types/domain';
 import { normalizeRfidUid } from '../lib/crypto';
+import { isActive, validateRfidUid } from '../lib/admin';
 import { applyTap, applyClaim, applyRemoteTimeout, applyReview, applyTicker, type TickerAction } from '../lib/machine';
 import {
   validateSchedule,
@@ -188,6 +189,13 @@ const SEED_USERS: User[] = [
     created_at: new Date(Date.now() - 90 * 86400000).toISOString(),
   },
   {
+    id: 'usr-instructor-2',
+    full_name: 'Maria Lourdes Dizon',
+    email: 'dizon.maria@university.edu',
+    role: 'INSTRUCTOR',
+    created_at: new Date(Date.now() - 80 * 86400000).toISOString(),
+  },
+  {
     id: 'usr-custodian-1',
     full_name: 'Yuri Salise',
     email: 'salise.yuri@university.edu',
@@ -226,14 +234,15 @@ const SEED_SCHEDULES: ClassSchedule[] = [
 const SEED_SESSIONS: AttendanceSession[] = [];
 
 // Bump version when seed data changes so stale localStorage state is discarded.
-const STORAGE_KEY = 'smartlab_v3_cisc_lab25_state';
+const STORAGE_KEY = 'smartlab_v4_state';
 const BROADCAST_CHANNEL_NAME = 'smartlab_v1_broadcast_channel';
 
 // ---------------------------------------------------------------------------
 // Store Implementation
 // ---------------------------------------------------------------------------
 // The signed-in user is per tab (sessionStorage); localStorage's copy only seeds a fresh tab/PWA launch.
-const SESSION_USER_KEY = 'smartlab_v3_session_user';
+const SESSION_USER_KEY = 'smartlab_v4_session_user';
+const SESSION_LAB_KEY = 'smartlab_v4_session_lab';
 
 function seedState(): SmartLabState {
   return {
@@ -242,6 +251,7 @@ function seedState(): SmartLabState {
     labs: SEED_LABS,
     workstations: SEED_WORKSTATIONS,
     schedules: SEED_SCHEDULES,
+    enrollments: [],
     sessions: SEED_SESSIONS,
     telemetryLogs: [],
     lastKioskAck: null,
@@ -260,6 +270,8 @@ function getInitialState(): SmartLabState {
       // "null" in sessionStorage is an explicit sign-out and must not fall back.
       const sessionUser = sessionStorage.getItem(SESSION_USER_KEY);
       if (sessionUser !== null) parsed.currentUser = JSON.parse(sessionUser);
+      const sessionLab = sessionStorage.getItem(SESSION_LAB_KEY);
+      if (sessionLab) parsed.selectedLabId = sessionLab;
       return parsed;
     }
   } catch (e) {
@@ -306,6 +318,15 @@ function useSmartLabStoreValue() {
     }
   }, [state.currentUser]);
 
+  // Remember this tab's selected laboratory.
+  useEffect(() => {
+    try {
+      sessionStorage.setItem(SESSION_LAB_KEY, state.selectedLabId);
+    } catch (e) {
+      console.error('Failed to save session lab', e);
+    }
+  }, [state.selectedLabId]);
+
   // Listen for other tabs. The provider is the only instance, so the shared channel is enough.
   useEffect(() => {
     if (!broadcastChannel) return;
@@ -313,8 +334,12 @@ function useSmartLabStoreValue() {
 
     const handleMessage = (event: MessageEvent<WSMessage<SmartLabState>>) => {
       if (event.data && event.data.event === 'SESSION_UPDATED') {
-        // Keep this tab's own signed-in user; only data is shared.
-        const next = { ...event.data.payload, currentUser: stateRef.current.currentUser };
+        // Keep this tab's own signed-in user and lab; only data is shared.
+        const next = {
+          ...event.data.payload,
+          currentUser: stateRef.current.currentUser,
+          selectedLabId: stateRef.current.selectedLabId,
+        };
         stateRef.current = next;
         setState(next);
       }
@@ -589,14 +614,24 @@ function useSmartLabStoreValue() {
   );
 
   const enrollStudentRfid = useCallback(
-    (userId: string, rfidUid: string) => {
-      const normalized = normalizeRfidUid(rfidUid);
-      updateStateAndBroadcast((prev) => ({
-        ...prev,
-        users: prev.users.map((u) => (u.id === userId ? { ...u, rfid_uid_hash: normalized } : u)),
-      }));
-    },
-    [updateStateAndBroadcast],
+    (userId: string, rfidUid: string): ActionResult =>
+      guarded((prev) => {
+        if (!prev.users.some((u) => u.id === userId)) return 'Student not found.';
+        const err = validateRfidUid(rfidUid, prev.users, userId);
+        if (err) return err;
+        const normalized = normalizeRfidUid(rfidUid);
+        return { ...prev, users: prev.users.map((u) => (u.id === userId ? { ...u, rfid_uid_hash: normalized } : u)) };
+      }),
+    [guarded],
+  );
+
+  const unenrollRfid = useCallback(
+    (userId: string): ActionResult =>
+      guarded((prev) => {
+        if (!prev.users.some((u) => u.id === userId)) return 'Student not found.';
+        return { ...prev, users: prev.users.map((u) => (u.id === userId ? { ...u, rfid_uid_hash: undefined } : u)) };
+      }),
+    [guarded],
   );
 
   const updateLabGeofence = useCallback(
@@ -651,12 +686,23 @@ function useSmartLabStoreValue() {
 
   // Current active laboratory
   const currentLab = useMemo(() => {
-    return state.labs.find((l) => l.id === state.selectedLabId) || state.labs[0];
+    return (
+      state.labs.find((l) => l.id === state.selectedLabId && isActive(l)) ||
+      state.labs.find(isActive) ||
+      state.labs[0]
+    );
   }, [state.labs, state.selectedLabId]);
+
+  // Always the latest copy of the signed-in account. A deleted or deactivated account counts as signed out.
+  const currentUser = useMemo(() => {
+    if (!state.currentUser) return null;
+    const live = state.users.find((u) => u.id === state.currentUser?.id);
+    return live && isActive(live) ? live : null;
+  }, [state.currentUser, state.users]);
 
   return {
     state,
-    currentUser: state.currentUser,
+    currentUser,
     currentLab,
     activeStudentSession,
     setCurrentUser,
@@ -675,6 +721,7 @@ function useSmartLabStoreValue() {
     updateSchedule,
     deleteSchedule,
     enrollStudentRfid,
+    unenrollRfid,
     updateLabGeofence,
     runTickerStep,
     resetToSeed,

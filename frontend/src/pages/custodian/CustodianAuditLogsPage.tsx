@@ -3,6 +3,8 @@ import { useSmartLabStore } from '../../store/useSmartLabStore';
 import { Button } from '@/components/ui/button';
 import { StatusBadge } from '@/components/app/status-badge';
 import { Card } from '@/components/ui/card';
+import { TablePagination } from '@/components/app/table-pagination';
+import { usePagination } from '../../lib/usePagination';
 import {
   Table,
   TableHeader,
@@ -33,6 +35,7 @@ import {
 } from '../../components/ui/empty';
 import { toast } from 'sonner';
 import { flagReasonLabel } from '../../lib/utils';
+import { inDateRange } from '../../lib/admin';
 import {
   Search,
   Monitor,
@@ -46,6 +49,8 @@ export const CustodianAuditLogsPage: React.FC = () => {
 
   const [selectedWorkstationId, setSelectedWorkstationId] = useState<string>('ALL');
   const [searchQuery, setSearchQuery] = useState('');
+  const [dateFrom, setDateFrom] = useState('');
+  const [dateTo, setDateTo] = useState('');
   const [now] = useState(() => Date.now());
 
   // Workstations in current lab
@@ -60,6 +65,7 @@ export const CustodianAuditLogsPage: React.FC = () => {
     if (selectedWorkstationId !== 'ALL' && s.workstation_id !== selectedWorkstationId) {
       return false;
     }
+    if (!inDateRange(s.time_in, dateFrom, dateTo)) return false;
     if (searchQuery) {
       const q = searchQuery.toLowerCase();
       const matchName = s.user_name?.toLowerCase().includes(q);
@@ -69,6 +75,13 @@ export const CustodianAuditLogsPage: React.FC = () => {
     }
     return true;
   });
+
+  // Page size 10; filter changes reset to page 1
+  const { page, setPage, pageItems, totalPages, total, from, to, pageSize, setPageSize } = usePagination(filteredSessions, 10);
+  const changeWorkstation = (id: string) => { setSelectedWorkstationId(id); setPage(1); };
+  const changeSearch = (q: string) => { setSearchQuery(q); setPage(1); };
+  const changeFrom = (v: string) => { setDateFrom(v); setPage(1); };
+  const changeTo = (v: string) => { setDateTo(v); setPage(1); };
 
   const handleExportAuditCsv = () => {
     const headers = [
@@ -104,7 +117,7 @@ export const CustodianAuditLogsPage: React.FC = () => {
     link.href = url;
     link.setAttribute(
       'download',
-      `smartlab_hardware_audit_${currentLab.kiosk_id}_${selectedWorkstationId}.csv`,
+      `smartlab_hardware_audit_${currentLab.kiosk_id}_${selectedWorkstationId}${dateFrom ? `_from-${dateFrom}` : ''}${dateTo ? `_to-${dateTo}` : ''}.csv`,
     );
     document.body.appendChild(link);
     link.click();
@@ -140,13 +153,13 @@ export const CustodianAuditLogsPage: React.FC = () => {
       <div className="p-4 bg-surface rounded-xl border border-hairline shadow-xs space-y-3">
         <div className="grid grid-cols-1 sm:grid-cols-12 gap-3">
           {/* Workstation Selector */}
-          <div className="sm:col-span-5">
+          <div className="sm:col-span-4">
             <label className="block text-xs uppercase text-ink-muted mb-1 font-semibold">
               Filter by Workstation
             </label>
             <Select
               value={selectedWorkstationId}
-              onValueChange={(val) => setSelectedWorkstationId(val || 'ALL')}
+              onValueChange={(val) => changeWorkstation(val || 'ALL')}
             >
               <SelectTrigger className="w-full text-xs h-8 bg-surface border-outline text-ink">
                 <SelectValue placeholder={`All Workstations (PC-01 – PC-${labWorkstations.length.toString().padStart(2, '0')})`} />
@@ -167,7 +180,35 @@ export const CustodianAuditLogsPage: React.FC = () => {
           </div>
 
           {/* Search Input */}
-          <div className="sm:col-span-7">
+          <div className="sm:col-span-2">
+            <label htmlFor="audit-from" className="block text-xs uppercase text-ink-muted mb-1 font-semibold">
+              From
+            </label>
+            <input
+              id="audit-from"
+              type="date"
+              value={dateFrom}
+              max={dateTo || undefined}
+              onChange={(e) => changeFrom(e.target.value)}
+              className="w-full h-8 px-2.5 text-xs bg-surface border border-outline rounded-lg text-ink"
+            />
+          </div>
+
+          <div className="sm:col-span-2">
+            <label htmlFor="audit-to" className="block text-xs uppercase text-ink-muted mb-1 font-semibold">
+              To
+            </label>
+            <input
+              id="audit-to"
+              type="date"
+              value={dateTo}
+              min={dateFrom || undefined}
+              onChange={(e) => changeTo(e.target.value)}
+              className="w-full h-8 px-2.5 text-xs bg-surface border border-outline rounded-lg text-ink"
+            />
+          </div>
+
+          <div className="sm:col-span-4">
             <label className="block text-xs uppercase text-ink-muted mb-1 font-semibold">
               Search by Student Name or ID
             </label>
@@ -179,7 +220,7 @@ export const CustodianAuditLogsPage: React.FC = () => {
                 type="text"
                 placeholder="Search student or ID..."
                 value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
+                onChange={(e) => changeSearch(e.target.value)}
                 className="text-xs text-ink placeholder:text-ink-muted"
               />
             </InputGroup>
@@ -197,7 +238,7 @@ export const CustodianAuditLogsPage: React.FC = () => {
             <EmptyHeader>
               <EmptyTitle className="font-semibold text-ink text-sm">No Hardware Usage Records</EmptyTitle>
               <EmptyDescription className="text-xs text-ink-muted">
-                No records match the selected terminal or search criteria.
+                No records match the selected terminal, dates or search.
               </EmptyDescription>
             </EmptyHeader>
           </Empty>
@@ -215,7 +256,7 @@ export const CustodianAuditLogsPage: React.FC = () => {
             </TableRow>
           </TableHeader>
           <TableBody className="divide-y divide-hairline">
-            {filteredSessions.map((session) => {
+            {pageItems.map((session) => {
                 const inMs = new Date(session.time_in).getTime();
                 const outMs = session.time_out ? new Date(session.time_out).getTime() : now;
                 const durationMins = Math.round((outMs - inMs) / 60000);
@@ -286,6 +327,18 @@ export const CustodianAuditLogsPage: React.FC = () => {
           </TableBody>
         </Table>
         )}
+        <div className="px-4 pb-3">
+          <TablePagination
+            page={page}
+            totalPages={totalPages}
+            total={total}
+            from={from}
+            to={to}
+            onPageChange={setPage}
+            pageSize={pageSize}
+            onPageSizeChange={setPageSize}
+          />
+        </div>
       </Card>
     </div>
   );

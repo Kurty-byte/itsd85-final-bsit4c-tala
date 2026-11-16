@@ -3,6 +3,8 @@ import { useSmartLabStore } from '../../store/useSmartLabStore';
 import { Button } from '@/components/ui/button';
 import { StatusBadge } from '@/components/app/status-badge';
 import { FilterChip } from '@/components/app/filter-chip';
+import { TablePagination } from '@/components/app/table-pagination';
+import { usePagination } from '../../lib/usePagination';
 import { Card } from '@/components/ui/card';
 import {
   Table,
@@ -69,6 +71,12 @@ export const InstructorLogsPage: React.FC = () => {
 
     return true;
   });
+
+  // Page size 10; filter changes reset to page 1
+  const { page, setPage, pageItems, totalPages, total, from, to, pageSize, setPageSize } = usePagination(filteredSessions, 10);
+  const changeSchedule = (id: string) => { setSelectedScheduleId(id); setPage(1); };
+  const changeStatus = (status: string) => { setSelectedStatus(status); setPage(1); };
+  const changeSearch = (q: string) => { setSearchQuery(q); setPage(1); };
 
   // Export CSV Handler (FR-07 Attendance CSV Export)
   const handleExportCsv = () => {
@@ -189,7 +197,7 @@ export const InstructorLogsPage: React.FC = () => {
             </label>
             <Select
               value={selectedScheduleId}
-              onValueChange={(val) => setSelectedScheduleId(val || 'ALL')}
+              onValueChange={(val) => changeSchedule(val || 'ALL')}
             >
               <SelectTrigger className="w-full text-xs font-mono h-8 bg-surface border-outline text-ink">
                 <SelectValue placeholder="All Schedules (Active & Past)" />
@@ -220,7 +228,7 @@ export const InstructorLogsPage: React.FC = () => {
                 type="text"
                 placeholder="Search by student name, ID number, or PC-01..."
                 value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
+                onChange={(e) => changeSearch(e.target.value)}
                 className="text-xs text-ink placeholder:text-ink-muted"
               />
             </InputGroup>
@@ -229,42 +237,42 @@ export const InstructorLogsPage: React.FC = () => {
 
         {/* Status Filter Chips */}
         <div className="flex flex-wrap items-center gap-1.5 pt-2 border-t border-hairline">
-          <FilterChip active={selectedStatus === 'ALL'} onClick={() => setSelectedStatus('ALL')}>
+          <FilterChip active={selectedStatus === 'ALL'} onClick={() => changeStatus('ALL')}>
             All Statuses
           </FilterChip>
           <FilterChip
             active={selectedStatus === 'OCCUPIED'}
-            onClick={() => setSelectedStatus('OCCUPIED')}
+            onClick={() => changeStatus('OCCUPIED')}
           >
             Occupied
           </FilterChip>
           <FilterChip
             active={selectedStatus === 'COMPLETED'}
-            onClick={() => setSelectedStatus('COMPLETED')}
+            onClick={() => changeStatus('COMPLETED')}
           >
             Completed
           </FilterChip>
           <FilterChip
             active={selectedStatus === 'PENDING_SEAT'}
-            onClick={() => setSelectedStatus('PENDING_SEAT')}
+            onClick={() => changeStatus('PENDING_SEAT')}
           >
             Pending Seat
           </FilterChip>
           <FilterChip
             active={selectedStatus === 'AWAITING_TIMEOUT'}
-            onClick={() => setSelectedStatus('AWAITING_TIMEOUT')}
+            onClick={() => changeStatus('AWAITING_TIMEOUT')}
           >
             Awaiting Timeout
           </FilterChip>
           <FilterChip
             active={selectedStatus === 'UNVERIFIED_EXIT'}
-            onClick={() => setSelectedStatus('UNVERIFIED_EXIT')}
+            onClick={() => changeStatus('UNVERIFIED_EXIT')}
           >
             Unverified Exit
           </FilterChip>
           <FilterChip
             active={selectedStatus === 'EXPIRED'}
-            onClick={() => setSelectedStatus('EXPIRED')}
+            onClick={() => changeStatus('EXPIRED')}
           >
             Expired
           </FilterChip>
@@ -299,7 +307,7 @@ export const InstructorLogsPage: React.FC = () => {
             </TableRow>
           </TableHeader>
           <TableBody className="divide-y divide-hairline">
-            {filteredSessions.map((session) => (
+            {pageItems.map((session) => (
                 <TableRow
                   key={session.id}
                   className="hover:bg-surface-low/60 transition-colors duration-100"
@@ -367,6 +375,18 @@ export const InstructorLogsPage: React.FC = () => {
           </TableBody>
         </Table>
         )}
+        <div className="px-4 pb-3">
+          <TablePagination
+            page={page}
+            totalPages={totalPages}
+            total={total}
+            from={from}
+            to={to}
+            onPageChange={setPage}
+            pageSize={pageSize}
+            onPageSizeChange={setPageSize}
+          />
+        </div>
       </Card>
     </div>
   );

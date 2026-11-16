@@ -16,6 +16,7 @@ import { ScrollArea } from '@/components/ui/scroll-area';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { toast } from 'sonner';
 import { findActiveSchedule } from '../../lib/schedule';
+import { isActive } from '../../lib/admin';
 import { useNow } from '../../lib/useNow';
 import {
   Wifi,
@@ -224,7 +225,7 @@ export const SimulatorPage: React.FC = () => {
                     </label>
                     <Select
                       value={currentLab.id}
-                      items={state.labs.map((l) => ({ value: l.id, label: `${l.room_name} (${l.kiosk_id})` }))}
+                      items={state.labs.filter(isActive).map((l) => ({ value: l.id, label: `${l.room_name} (${l.kiosk_id})` }))}
                       onValueChange={(val) => val && setSelectedLabId(val)}
                     >
                       <SelectTrigger className="w-full text-xs h-8 bg-surface border-outline text-ink">
@@ -232,7 +233,7 @@ export const SimulatorPage: React.FC = () => {
                       </SelectTrigger>
                       <SelectContent>
                         <SelectGroup>
-                          {state.labs.map((l) => (
+                          {state.labs.filter(isActive).map((l) => (
                             <SelectItem key={l.id} value={l.id}>
                               {`${l.room_name} (${l.kiosk_id})`}
                             </SelectItem>
@@ -309,7 +310,7 @@ export const SimulatorPage: React.FC = () => {
                       <Select
                         value={selectedStudentId}
                         items={state.users
-                          .filter((u) => u.role === 'STUDENT')
+                          .filter((u) => u.role === 'STUDENT' && isActive(u))
                           .map((u) => ({ value: u.id, label: `${u.full_name} (${u.rfid_uid_hash})` }))}
                         onValueChange={(val) => {
                           if (!val) return;
@@ -324,7 +325,7 @@ export const SimulatorPage: React.FC = () => {
                         <SelectContent>
                           <SelectGroup>
                             {state.users
-                              .filter((u) => u.role === 'STUDENT')
+                              .filter((u) => u.role === 'STUDENT' && isActive(u))
                               .map((u) => (
                                 <SelectItem key={u.id} value={u.id}>
                                   {`${u.full_name} (${u.rfid_uid_hash})`}

@@ -13,6 +13,9 @@ const FLAG_LABELS: Record<string, string> = {
   RAPID_CADENCE_PROXY: 'Cards tapped too fast (possible proxy)',
   GEOFENCE_CLAIM_EXCEEDED: 'Claimed seat outside lab area',
   GEOFENCE_TIMEOUT_EXCEEDED: 'Timed out from outside lab area',
+  GRACE_TIMEOUT_EXPIRED: 'Did not confirm time-out within 30 minutes',
+  UNCLAIMED_SEAT_EXIT: 'Left without claiming a PC',
+  NOT_ON_ROSTER: 'Not on the class roster',
   UNVERIFIED_SESSION: 'Left without confirming time-out',
 };
 export const flagReasonLabel = (reason?: string | null): string =>

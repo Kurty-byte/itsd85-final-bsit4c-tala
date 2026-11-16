@@ -32,7 +32,16 @@ export function applyTap(prev: SmartLabState, input: TapInput): { state: SmartLa
     state: { ...prev, ...patch, lastKioskAck: ack, lastTapRecord: record },
   });
 
-  const lab = prev.labs.find((l) => l.kiosk_id === kioskId) || prev.labs[0];
+  const lab = prev.labs.find((l) => l.kiosk_id === kioskId);
+  if (!lab || lab.is_active === false) {
+    return done({
+      status: 'NO_SCHEDULE',
+      student_name: 'NO ACTIVE CLASS',
+      lcd_line_1: lab ? 'LAB INACTIVE' : 'UNKNOWN KIOSK',
+      lcd_line_2: 'CONTACT CUSTODIAN',
+      beep_pattern: 'ERROR_TRIPLE',
+    });
+  }
 
   // 1. Active schedule for this lab
   const activeSched = input.ignoreSchedule
@@ -58,6 +67,16 @@ export function applyTap(prev: SmartLabState, input: TapInput): { state: SmartLa
       student_name: 'UNKNOWN CARD',
       lcd_line_1: 'ACCESS DENIED',
       lcd_line_2: 'UNREGISTERED UID',
+      beep_pattern: 'ERROR_TRIPLE',
+    });
+  }
+
+  if (student.is_active === false) {
+    return done({
+      status: 'INVALID_CARD',
+      student_name: 'INACTIVE CARD',
+      lcd_line_1: 'ACCESS DENIED',
+      lcd_line_2: 'ACCOUNT INACTIVE',
       beep_pattern: 'ERROR_TRIPLE',
     });
   }
@@ -161,6 +180,15 @@ export function applyTap(prev: SmartLabState, input: TapInput): { state: SmartLa
       reviewStatus = 'PENDING_REVIEW';
       cadenceDeltaMs = delta;
     }
+  }
+
+  // Roster check: a non-empty roster that excludes the student flags the tap, never blocks it.
+  // A cadence flag already set keeps priority (one flag_reason per session).
+  const roster = prev.enrollments.filter((e) => e.schedule_id === activeSched.id);
+  if (!isFlagged && roster.length > 0 && !roster.some((e) => e.user_id === student.id)) {
+    isFlagged = true;
+    flagReason = 'NOT_ON_ROSTER';
+    reviewStatus = 'PENDING_REVIEW';
   }
 
   const newSession: AttendanceSession = {

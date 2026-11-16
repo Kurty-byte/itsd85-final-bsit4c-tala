@@ -4,6 +4,8 @@ import { Button } from '@/components/ui/button';
 import { StatusBadge } from '@/components/app/status-badge';
 import { FilterChip } from '@/components/app/filter-chip';
 import { Card } from '@/components/ui/card';
+import { TablePagination } from '@/components/app/table-pagination';
+import { usePagination } from '../../lib/usePagination';
 import {
   InputGroup,
   InputGroupAddon,
@@ -73,6 +75,11 @@ export const InstructorAnomaliesPage: React.FC = () => {
     return true;
   });
 
+  // Page size 5 (cards are tall); filter changes reset to page 1
+  const { page, setPage, pageItems, totalPages, total, from, to, pageSize, setPageSize } = usePagination(filteredSessions, 5);
+  const changeFilter = (f: typeof activeFilter) => { setActiveFilter(f); setPage(1); };
+  const changeSearch = (q: string) => { setSearchQuery(q); setPage(1); };
+
   const handleResolve = (sessionId: string, decision: 'APPROVED' | 'REJECTED') => {
     reviewSession(sessionId, decision);
     toast.success(`Session marked as ${decision}`);
@@ -108,7 +115,7 @@ export const InstructorAnomaliesPage: React.FC = () => {
               type="text"
               placeholder="Search student or reason..."
               value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
+              onChange={(e) => changeSearch(e.target.value)}
               className="text-xs text-ink placeholder:text-ink-muted"
             />
           </InputGroup>
@@ -126,28 +133,28 @@ export const InstructorAnomaliesPage: React.FC = () => {
       <div className="flex items-center gap-2 overflow-x-auto pb-1">
         <FilterChip
           active={activeFilter === 'PENDING'}
-          onClick={() => setActiveFilter('PENDING')}
+          onClick={() => changeFilter('PENDING')}
           count={pendingCount}
         >
           Pending Review
         </FilterChip>
         <FilterChip
           active={activeFilter === 'UNVERIFIED'}
-          onClick={() => setActiveFilter('UNVERIFIED')}
+          onClick={() => changeFilter('UNVERIFIED')}
           count={unverifiedCount}
         >
           Unverified Exits
         </FilterChip>
         <FilterChip
           active={activeFilter === 'ALL'}
-          onClick={() => setActiveFilter('ALL')}
+          onClick={() => changeFilter('ALL')}
           count={flaggedSessions.length}
         >
           All Flagged
         </FilterChip>
         <FilterChip
           active={activeFilter === 'RESOLVED'}
-          onClick={() => setActiveFilter('RESOLVED')}
+          onClick={() => changeFilter('RESOLVED')}
           count={resolvedCount}
         >
           Resolved
@@ -173,7 +180,7 @@ export const InstructorAnomaliesPage: React.FC = () => {
         </Card>
       ) : (
         <div className="space-y-3">
-          {filteredSessions.map((session) => (
+          {pageItems.map((session) => (
             <Card
               key={session.id}
               className="border border-hairline hover:border-outline transition-all p-4 shadow-xs"
@@ -290,6 +297,16 @@ export const InstructorAnomaliesPage: React.FC = () => {
               </div>
             </Card>
           ))}
+          <TablePagination
+            page={page}
+            totalPages={totalPages}
+            total={total}
+            from={from}
+            to={to}
+            onPageChange={setPage}
+            pageSize={pageSize}
+            onPageSizeChange={setPageSize}
+          />
         </div>
       )}
     </div>

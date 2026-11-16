@@ -3,6 +3,8 @@ import { useSmartLabStore } from '../../store/useSmartLabStore';
 import { Button } from '@/components/ui/button';
 import { Modal } from '@/components/app/modal';
 import { Card } from '@/components/ui/card';
+import { TablePagination } from '@/components/app/table-pagination';
+import { usePagination } from '../../lib/usePagination';
 import {
   Table,
   TableHeader,
@@ -52,6 +54,9 @@ export const CustodianRfidPage: React.FC = () => {
 
   const students = state.users.filter((u) => u.role === 'STUDENT');
 
+  // Page size 10; search changes reset to page 1
+  const changeSearch = (q: string) => { setSearchQuery(q); setPage(1); };
+
   const filteredStudents = students.filter((s) => {
     if (!searchQuery) return true;
     const q = searchQuery.toLowerCase();
@@ -60,6 +65,8 @@ export const CustodianRfidPage: React.FC = () => {
     const matchUid = s.rfid_uid_hash?.toLowerCase().includes(q);
     return matchName || matchId || matchUid;
   });
+
+  const { page, setPage, pageItems, totalPages, total, from, to, pageSize, setPageSize } = usePagination(filteredStudents, 10);
 
   const handleManualUidChange = (val: string) => {
     const upper = val.toUpperCase();
@@ -109,7 +116,11 @@ export const CustodianRfidPage: React.FC = () => {
   const handleSaveEnrollment = () => {
     if (!selectedStudent || !manualUid) return;
     const normalized = normalizeRfidUid(manualUid);
-    enrollStudentRfid(selectedStudent.id, normalized);
+    const result = enrollStudentRfid(selectedStudent.id, normalized);
+    if (!result.ok) {
+      toast.error(result.error);
+      return;
+    }
     const msg = `Enrolled RFID card (${normalized}) to ${selectedStudent.full_name}`;
     toast.success(msg);
     setActionSuccess(msg);
@@ -139,7 +150,7 @@ export const CustodianRfidPage: React.FC = () => {
               type="text"
               placeholder="Search student or ID..."
               value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
+              onChange={(e) => changeSearch(e.target.value)}
               className="text-xs text-ink placeholder:text-ink-muted"
             />
           </InputGroup>
@@ -167,7 +178,7 @@ export const CustodianRfidPage: React.FC = () => {
             </TableRow>
           </TableHeader>
           <TableBody className="divide-y divide-hairline">
-            {filteredStudents.map((student) => {
+            {pageItems.map((student) => {
               const isEnrolled = Boolean(student.rfid_uid_hash);
 
               return (
@@ -226,6 +237,18 @@ export const CustodianRfidPage: React.FC = () => {
             })}
           </TableBody>
         </Table>
+        <div className="px-4 pb-3">
+          <TablePagination
+            page={page}
+            totalPages={totalPages}
+            total={total}
+            from={from}
+            to={to}
+            onPageChange={setPage}
+            pageSize={pageSize}
+            onPageSizeChange={setPageSize}
+          />
+        </div>
       </Card>
 
       {/* Dual-Mode Enrollment Modal */}

@@ -17,6 +17,7 @@ import { Badge } from '@/components/ui/badge';
 import { Avatar, AvatarFallback } from '@/components/ui/avatar';
 import { Button } from '@/components/ui/button';
 import { Separator } from '@/components/ui/separator';
+import { isActive } from '../../lib/admin';
 import {
   Tooltip,
   TooltipTrigger,
@@ -65,7 +66,7 @@ export const DesktopSidebarLayout: React.FC<DesktopSidebarLayoutProps> = ({
   return (
     <div className="min-h-screen bg-canvas flex font-sans antialiased text-ink">
       {/* Left Persistent Navigation Rail (240px width per DESIGN.md) */}
-      <aside className="w-60 bg-surface border-r border-hairline flex flex-col shrink-0 select-none shadow-xs z-30">
+      <aside className="sticky top-0 h-screen w-60 bg-surface border-r border-hairline flex flex-col shrink-0 select-none shadow-xs z-30">
         {/* Brand Header */}
         <div className="h-16 px-5 border-b border-hairline flex items-center gap-3 bg-surface-low/30">
           <img src="/logo.png" alt="SmartLab logo" className="size-9 rounded-xl object-contain shadow-xs" />
@@ -204,7 +205,7 @@ export const DesktopSidebarLayout: React.FC<DesktopSidebarLayoutProps> = ({
           <div className="flex items-center gap-3">
             <Select
               value={currentLab.id}
-              items={state.labs.map((lab) => ({ value: lab.id, label: lab.room_name }))}
+              items={state.labs.filter(isActive).map((lab) => ({ value: lab.id, label: lab.room_name }))}
               onValueChange={(val) => {
                 if (val) setSelectedLabId(val);
               }}
@@ -214,7 +215,7 @@ export const DesktopSidebarLayout: React.FC<DesktopSidebarLayoutProps> = ({
               </SelectTrigger>
               <SelectContent>
                 <SelectGroup>
-                  {state.labs.map((lab) => (
+                  {state.labs.filter(isActive).map((lab) => (
                     <SelectItem key={lab.id} value={lab.id}>
                       {lab.room_name} ({lab.kiosk_id})
                     </SelectItem>
