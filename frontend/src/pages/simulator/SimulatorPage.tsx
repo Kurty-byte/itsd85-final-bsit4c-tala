@@ -7,7 +7,6 @@ import { ScrollArea } from '@/components/ui/scroll-area';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { toast } from 'sonner';
 import {
-  Cpu,
   Wifi,
   WifiOff,
   Zap,
@@ -32,7 +31,7 @@ export const SimulatorPage: React.FC = () => {
   const [selectedStudentId, setSelectedStudentId] = useState(
     state.users.find((u) => u.role === 'STUDENT')?.id || '',
   );
-  const [customUid, setCustomUid] = useState('04A1B2C3');
+  const [customUid, setCustomUid] = useState('04A1B2C1');
   const [isWifiOnline, setIsWifiOnline] = useState(true);
   const [offlineQueue, setOfflineQueue] = useState<
     { rfid_uid: string; recorded_at_ms: number; student_name: string }[]
@@ -114,9 +113,7 @@ export const SimulatorPage: React.FC = () => {
         {/* Header Bar */}
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-hairline">
           <div className="flex items-center gap-3">
-            <div className="size-10 rounded-xl bg-navy flex items-center justify-center text-white shadow-xs">
-              <Cpu className="size-5 text-action" />
-            </div>
+            <img src="/logo.png" alt="SmartLab logo" className="size-10 rounded-xl object-contain shadow-xs" />
             <div>
               <div className="flex items-center gap-2">
                 <h1 className="font-display font-bold text-xl text-ink">
@@ -221,7 +218,7 @@ export const SimulatorPage: React.FC = () => {
                     <div className="h-8 px-2.5 rounded-lg bg-surface-low border border-hairline flex items-center justify-between text-xs">
                       <span className="text-ink-secondary">Schedule Active:</span>
                       <span className="font-mono font-medium text-status-teal-text">
-                        ITSD 85A (08:00 - 12:00)
+                        CISC - Lab25 (08:00 - 12:00)
                       </span>
                     </div>
                   </div>

@@ -295,7 +295,7 @@ export const CustodianLabSettingsPage: React.FC = () => {
                   <TableCell className="py-3 px-4 text-ink-secondary">
                     <span className="flex items-center gap-1.5">
                       <User className="w-3.5 h-3.5 text-ink-muted" />
-                      {sched.instructor_name || 'Prof. Alan Turing'}
+                      {sched.instructor_name || 'Ken Tabianan'}
                     </span>
                   </TableCell>
 

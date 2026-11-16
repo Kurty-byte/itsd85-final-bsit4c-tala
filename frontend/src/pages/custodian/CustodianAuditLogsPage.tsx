@@ -147,11 +147,13 @@ export const CustodianAuditLogsPage: React.FC = () => {
               onValueChange={(val) => setSelectedWorkstationId(val || 'ALL')}
             >
               <SelectTrigger className="w-full text-xs font-mono h-8 bg-surface border-outline text-ink">
-                <SelectValue placeholder="All Workstations (PC-01 – PC-20)" />
+                <SelectValue placeholder={`All Workstations (PC-01 – PC-${labWorkstations.length.toString().padStart(2, '0')})`} />
               </SelectTrigger>
               <SelectContent>
                 <SelectGroup>
-                  <SelectItem value="ALL">All Workstations (PC-01 – PC-20)</SelectItem>
+                  <SelectItem value="ALL">
+                    All Workstations (PC-01 – PC-{labWorkstations.length.toString().padStart(2, '0')})
+                  </SelectItem>
                   {labWorkstations.map((ws) => (
                     <SelectItem key={ws.id} value={ws.id}>
                       PC-{ws.pc_number.toString().padStart(2, '0')} [{ws.status}]

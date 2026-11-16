@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, useMemo } from 'react';
+import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import type {
   User,
   Laboratory,
@@ -18,187 +18,195 @@ import { normalizeRfidUid } from '../lib/crypto';
 // ---------------------------------------------------------------------------
 const SEED_LABS: Laboratory[] = [
   {
-    id: 'lab-101',
-    kiosk_id: 'kiosk-101',
-    room_name: 'ComLab 101 (Software Systems Lab)',
+    id: 'cisc-lab25',
+    kiosk_id: 'kiosk-lab25',
+    room_name: 'CISC - Lab25',
     location_lat: 7.859612,
     location_lng: 125.051522,
     geofence_radius_m: 50.0,
-  },
-  {
-    id: 'lab-102',
-    kiosk_id: 'kiosk-102',
-    room_name: 'ComLab 102 (Networks & IoT Lab)',
-    location_lat: 7.85981,
-    location_lng: 125.05165,
-    geofence_radius_m: 40.0,
   },
 ];
 
 const SEED_USERS: User[] = [
   {
     id: 'usr-student-1',
-    full_name: 'Kurt Vincent M. Velasco',
-    email: 'velasco.kurt@university.edu',
+    full_name: 'Liam Gabriel Santos',
+    email: 'santos.liam@university.edu',
     role: 'STUDENT',
-    student_id: '2022-00142',
-    rfid_uid_hash: '04A1B2C3',
+    student_id: '202600001',
+    rfid_uid_hash: '04A1B2C1',
     created_at: new Date(Date.now() - 30 * 86400000).toISOString(),
   },
   {
     id: 'usr-student-2',
-    full_name: 'Andrea Marie Santos',
-    email: 'santos.andrea@university.edu',
+    full_name: 'Sofia Isabelle Reyes',
+    email: 'reyes.sofia@university.edu',
     role: 'STUDENT',
-    student_id: '2022-00188',
-    rfid_uid_hash: 'E280689A',
-    created_at: new Date(Date.now() - 28 * 86400000).toISOString(),
+    student_id: '202600002',
+    rfid_uid_hash: '04A1B2C2',
+    created_at: new Date(Date.now() - 29 * 86400000).toISOString(),
   },
   {
     id: 'usr-student-3',
-    full_name: 'Marcus Bryan Reyes',
-    email: 'reyes.marcus@university.edu',
+    full_name: 'Noah Alexander Cruz',
+    email: 'cruz.noah@university.edu',
     role: 'STUDENT',
-    student_id: '2022-00215',
-    rfid_uid_hash: '1A2B3C4D',
-    created_at: new Date(Date.now() - 25 * 86400000).toISOString(),
+    student_id: '202600003',
+    rfid_uid_hash: '04A1B2C3',
+    created_at: new Date(Date.now() - 28 * 86400000).toISOString(),
   },
   {
     id: 'usr-student-4',
-    full_name: 'Chloe Isabella Diaz',
-    email: 'diaz.chloe@university.edu',
+    full_name: 'Chloe Marie Bautista',
+    email: 'bautista.chloe@university.edu',
     role: 'STUDENT',
-    student_id: '2022-00304',
-    rfid_uid_hash: '5E6F7A8B',
+    student_id: '202600004',
+    rfid_uid_hash: '04A1B2C4',
+    created_at: new Date(Date.now() - 27 * 86400000).toISOString(),
+  },
+  {
+    id: 'usr-student-5',
+    full_name: 'Ethan Matthew Mendoza',
+    email: 'mendoza.ethan@university.edu',
+    role: 'STUDENT',
+    student_id: '202600005',
+    rfid_uid_hash: '04A1B2C5',
+    created_at: new Date(Date.now() - 26 * 86400000).toISOString(),
+  },
+  {
+    id: 'usr-student-6',
+    full_name: 'Hannah Grace Villanueva',
+    email: 'villanueva.hannah@university.edu',
+    role: 'STUDENT',
+    student_id: '202600006',
+    rfid_uid_hash: '04A1B2C6',
+    created_at: new Date(Date.now() - 25 * 86400000).toISOString(),
+  },
+  {
+    id: 'usr-student-7',
+    full_name: 'Lucas Benjamin Ramos',
+    email: 'ramos.lucas@university.edu',
+    role: 'STUDENT',
+    student_id: '202600007',
+    rfid_uid_hash: '04A1B2C7',
+    created_at: new Date(Date.now() - 24 * 86400000).toISOString(),
+  },
+  {
+    id: 'usr-student-8',
+    full_name: 'Mia Catherine Aquino',
+    email: 'aquino.mia@university.edu',
+    role: 'STUDENT',
+    student_id: '202600008',
+    rfid_uid_hash: '04A1B2C8',
+    created_at: new Date(Date.now() - 23 * 86400000).toISOString(),
+  },
+  {
+    id: 'usr-student-9',
+    full_name: 'Caleb Nathaniel Torres',
+    email: 'torres.caleb@university.edu',
+    role: 'STUDENT',
+    student_id: '202600009',
+    rfid_uid_hash: '04A1B2C9',
+    created_at: new Date(Date.now() - 22 * 86400000).toISOString(),
+  },
+  {
+    id: 'usr-student-10',
+    full_name: 'Zoe Samantha Flores',
+    email: 'flores.zoe@university.edu',
+    role: 'STUDENT',
+    student_id: '202600010',
+    rfid_uid_hash: '04A1B2CA',
+    created_at: new Date(Date.now() - 21 * 86400000).toISOString(),
+  },
+  {
+    id: 'usr-student-11',
+    full_name: 'Daniel Jacob Gonzales',
+    email: 'gonzales.daniel@university.edu',
+    role: 'STUDENT',
+    student_id: '202600011',
+    rfid_uid_hash: '04A1B2CB',
     created_at: new Date(Date.now() - 20 * 86400000).toISOString(),
   },
   {
+    id: 'usr-student-12',
+    full_name: 'Aria Beatrice Navarro',
+    email: 'navarro.aria@university.edu',
+    role: 'STUDENT',
+    student_id: '202600012',
+    rfid_uid_hash: '04A1B2CC',
+    created_at: new Date(Date.now() - 19 * 86400000).toISOString(),
+  },
+  {
+    id: 'usr-student-13',
+    full_name: 'Joshua Christian Castillo',
+    email: 'castillo.joshua@university.edu',
+    role: 'STUDENT',
+    student_id: '202600013',
+    rfid_uid_hash: '04A1B2CD',
+    created_at: new Date(Date.now() - 18 * 86400000).toISOString(),
+  },
+  {
+    id: 'usr-student-14',
+    full_name: 'Camille Therese Dela Cruz',
+    email: 'delacruz.camille@university.edu',
+    role: 'STUDENT',
+    student_id: '202600014',
+    rfid_uid_hash: '04A1B2CE',
+    created_at: new Date(Date.now() - 17 * 86400000).toISOString(),
+  },
+  {
+    id: 'usr-student-15',
+    full_name: 'Adrian Miguel Morales',
+    email: 'morales.adrian@university.edu',
+    role: 'STUDENT',
+    student_id: '202600015',
+    rfid_uid_hash: '04A1B2CF',
+    created_at: new Date(Date.now() - 16 * 86400000).toISOString(),
+  },
+  {
     id: 'usr-instructor-1',
-    full_name: 'Prof. Alan Turing',
-    email: 'turing.alan@university.edu',
+    full_name: 'Ken Tabianan',
+    email: 'tabianan.ken@university.edu',
     role: 'INSTRUCTOR',
     created_at: new Date(Date.now() - 90 * 86400000).toISOString(),
   },
   {
     id: 'usr-custodian-1',
-    full_name: 'Engr. Carlos Garcia',
-    email: 'garcia.carlos@university.edu',
+    full_name: 'Yuri Salise',
+    email: 'salise.yuri@university.edu',
     role: 'CUSTODIAN',
     created_at: new Date(Date.now() - 120 * 86400000).toISOString(),
   },
 ];
 
-const SEED_WORKSTATIONS: Workstation[] = Array.from({ length: 20 }, (_, i) => {
+const SEED_WORKSTATIONS: Workstation[] = Array.from({ length: 15 }, (_, i) => {
   const pcNum = i + 1;
   const numStr = pcNum.toString().padStart(2, '0');
-  let status: Workstation['status'] = 'AVAILABLE';
-  let current_session_id: string | undefined;
-  let current_user_name: string | undefined;
-
-  if (pcNum === 2) {
-    status = 'OCCUPIED';
-    current_session_id = 'sess-seed-2';
-    current_user_name = 'Andrea Marie Santos';
-  } else if (pcNum === 5) {
-    status = 'OCCUPIED';
-    current_session_id = 'sess-seed-3';
-    current_user_name = 'Marcus Bryan Reyes';
-  } else if (pcNum === 7) {
-    status = 'MAINTENANCE';
-  }
 
   return {
-    id: `ws-101-${numStr}`,
-    lab_id: 'lab-101',
+    id: `ws-lab25-${numStr}`,
+    lab_id: 'cisc-lab25',
     pc_number: pcNum,
-    qr_token: `smartlab-qr-token-comlab101-pc${numStr}`,
-    status,
-    current_session_id,
-    current_user_name,
+    qr_token: `smartlab-qr-token-cisclab25-pc${numStr}`,
+    status: 'AVAILABLE',
   };
 });
 
 const SEED_SCHEDULES: ClassSchedule[] = [
   {
-    id: 'sched-101-active',
+    id: 'sched-lab25-active',
     instructor_id: 'usr-instructor-1',
-    instructor_name: 'Prof. Alan Turing',
-    lab_id: 'lab-101',
-    room_name: 'ComLab 101 (Software Systems Lab)',
-    subject_code: 'ITSD 85A: Special Topics in Software Dev',
+    instructor_name: 'Ken Tabianan',
+    lab_id: 'cisc-lab25',
+    room_name: 'CISC - Lab25',
+    subject_code: 'CISC Laboratory Class',
     day_of_week: new Date().getDay(),
     start_time: '08:00',
     end_time: '12:00',
   },
-  {
-    id: 'sched-101-next',
-    instructor_id: 'usr-instructor-1',
-    instructor_name: 'Prof. Alan Turing',
-    lab_id: 'lab-101',
-    room_name: 'ComLab 101 (Software Systems Lab)',
-    subject_code: 'CS 301: Cloud & IoT Distributed Systems',
-    day_of_week: new Date().getDay(),
-    start_time: '13:00',
-    end_time: '16:00',
-  },
 ];
 
-const SEED_SESSIONS: AttendanceSession[] = [
-  {
-    id: 'sess-seed-2',
-    user_id: 'usr-student-2',
-    user_name: 'Andrea Marie Santos',
-    student_id: '2022-00188',
-    schedule_id: 'sched-101-active',
-    subject_code: 'ITSD 85A: Special Topics in Software Dev',
-    workstation_id: 'ws-101-02',
-    pc_number: 2,
-    lab_id: 'lab-101',
-    room_name: 'ComLab 101 (Software Systems Lab)',
-    time_in: new Date(Date.now() - 42 * 60000).toISOString(),
-    claim_lat: 7.859618,
-    claim_lng: 125.051515,
-    status: 'OCCUPIED',
-    is_flagged: false,
-    review_status: 'NONE',
-    distance_m: 4.8,
-  },
-  {
-    id: 'sess-seed-3',
-    user_id: 'usr-student-3',
-    user_name: 'Marcus Bryan Reyes',
-    student_id: '2022-00215',
-    schedule_id: 'sched-101-active',
-    subject_code: 'ITSD 85A: Special Topics in Software Dev',
-    workstation_id: 'ws-101-05',
-    pc_number: 5,
-    lab_id: 'lab-101',
-    room_name: 'ComLab 101 (Software Systems Lab)',
-    time_in: new Date(Date.now() - 38 * 60000).toISOString(),
-    claim_lat: 7.859625,
-    claim_lng: 125.05153,
-    status: 'OCCUPIED',
-    is_flagged: true,
-    flag_reason: 'RAPID_CADENCE_PROXY',
-    review_status: 'PENDING_REVIEW',
-    cadence_delta_ms: 850,
-    distance_m: 6.2,
-  },
-  {
-    id: 'sess-seed-4',
-    user_id: 'usr-student-4',
-    user_name: 'Chloe Isabella Diaz',
-    student_id: '2022-00304',
-    schedule_id: 'sched-101-active',
-    subject_code: 'ITSD 85A: Special Topics in Software Dev',
-    lab_id: 'lab-101',
-    room_name: 'ComLab 101 (Software Systems Lab)',
-    time_in: new Date(Date.now() - 3 * 60000).toISOString(),
-    status: 'PENDING_SEAT',
-    is_flagged: false,
-    review_status: 'NONE',
-  },
-];
+const SEED_SESSIONS: AttendanceSession[] = [];
 
 interface SmartLabState {
   currentUser: User | null;
@@ -213,7 +221,8 @@ interface SmartLabState {
   selectedLabId: string;
 }
 
-const STORAGE_KEY = 'smartlab_v1_app_state';
+// Bump version when seed data changes so stale localStorage state is discarded.
+const STORAGE_KEY = 'smartlab_v3_cisc_lab25_state';
 const BROADCAST_CHANNEL_NAME = 'smartlab_v1_broadcast_channel';
 
 // ---------------------------------------------------------------------------
@@ -233,7 +242,7 @@ function getInitialState(): SmartLabState {
   }
 
   return {
-    currentUser: SEED_USERS[0], // Default logged-in as Kurt Velasco (Student)
+    currentUser: SEED_USERS[0],
     users: SEED_USERS,
     labs: SEED_LABS,
     workstations: SEED_WORKSTATIONS,
@@ -242,7 +251,7 @@ function getInitialState(): SmartLabState {
     telemetryLogs: [],
     lastKioskAck: null,
     lastTapRecord: null,
-    selectedLabId: 'lab-101',
+    selectedLabId: 'cisc-lab25',
   };
 }
 
@@ -256,6 +265,13 @@ if (typeof window !== 'undefined' && 'BroadcastChannel' in window) {
 export function useSmartLabStore() {
   const [state, setState] = useState<SmartLabState>(getInitialState);
 
+  // Run updaters synchronously: actions read flags set inside them right after the call.
+  const stateRef = useRef(state);
+  useEffect(() => {
+    stateRef.current = state;
+  }, [state]);
+
+
   // Sync state to localStorage whenever it changes
   useEffect(() => {
     try {
@@ -265,37 +281,38 @@ export function useSmartLabStore() {
     }
   }, [state]);
 
-  // Listen for cross-tab broadcasts
+  // Listen for broadcasts. Each hook instance gets its own channel: a channel never
+  // receives its own posts, so a shared one left other components in this tab stale.
   useEffect(() => {
-    if (!broadcastChannel) return;
+    if (typeof BroadcastChannel === 'undefined') return;
+    const channel = new BroadcastChannel(BROADCAST_CHANNEL_NAME);
 
     const handleMessage = (event: MessageEvent<WSMessage<SmartLabState>>) => {
       if (event.data && event.data.event === 'SESSION_UPDATED') {
+        stateRef.current = event.data.payload;
         setState(event.data.payload);
       }
     };
 
-    broadcastChannel.addEventListener('message', handleMessage);
-    return () => {
-      broadcastChannel?.removeEventListener('message', handleMessage);
-    };
+    channel.addEventListener('message', handleMessage);
+    return () => channel.close();
   }, []);
 
   // Dispatch state update helper that also broadcasts to other tabs
   const updateStateAndBroadcast = useCallback((updater: (prev: SmartLabState) => SmartLabState) => {
-    setState((prev) => {
-      const next = updater(prev);
-      try {
-        localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
-        broadcastChannel?.postMessage({
-          event: 'SESSION_UPDATED',
-          payload: next,
-        });
-      } catch (e) {
-        console.error('Error broadcasting state update', e);
-      }
-      return next;
-    });
+    const next = updater(stateRef.current);
+    if (next === stateRef.current) return;
+    stateRef.current = next;
+    setState(next);
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
+      broadcastChannel?.postMessage({
+        event: 'SESSION_UPDATED',
+        payload: next,
+      });
+    } catch (e) {
+      console.error('Error broadcasting state update', e);
+    }
   }, []);
 
   // -------------------------------------------------------------------------
@@ -916,7 +933,7 @@ export function useSmartLabStore() {
       telemetryLogs: [],
       lastKioskAck: null,
       lastTapRecord: null,
-      selectedLabId: 'lab-101',
+      selectedLabId: 'cisc-lab25',
     };
     updateStateAndBroadcast(() => fresh);
   }, [updateStateAndBroadcast]);

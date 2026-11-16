@@ -1,3 +1,5 @@
 .env
 /.agents
 AGENTS.md
+/.claude
+CLAUDE.md

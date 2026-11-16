@@ -62,9 +62,10 @@ export const InstructorLiveMapPage: React.FC = () => {
       (s.status === 'PENDING_SEAT' || s.status === 'AWAITING_TIMEOUT'),
   );
 
-  // Split workstations into Left Bank (PC 1-10) and Right Bank (PC 11-20)
-  const leftBank = labWorkstations.slice(0, 10);
-  const rightBank = labWorkstations.slice(10, 20);
+  // Split workstations into Left Bank (PC 1-8) and Right Bank (PC 9-15)
+  const splitIndex = Math.ceil(labWorkstations.length / 2);
+  const leftBank = labWorkstations.slice(0, splitIndex);
+  const rightBank = labWorkstations.slice(splitIndex);
 
   // Open detail drawer for a PC
   const handleOpenPcDetail = (ws: Workstation) => {
@@ -255,15 +256,17 @@ export const InstructorLiveMapPage: React.FC = () => {
           <div className="font-display font-semibold text-xs tracking-wider uppercase text-white flex items-center gap-2">
             <span>Instructor Podium & Presentation Whiteboard</span>
           </div>
-          <div className="text-[11px] font-mono text-white/70">Class: ITSD 85A</div>
+          <div className="text-[11px] font-mono text-white/70">Instructor: Ken Tabianan</div>
         </div>
 
         {/* Dual Bank Workstation Layout (Left Bank vs Center Aisle vs Right Bank) */}
         <div className="grid grid-cols-1 lg:grid-cols-11 gap-4 pt-2">
-          {/* Left Bank (PC 1 to 10) */}
+          {/* Left Bank */}
           <div className="lg:col-span-5 space-y-2.5">
             <div className="flex items-center justify-between text-xs font-mono font-medium text-ink-muted border-b border-hairline pb-1">
-              <span>BANK A (PC 01 – 10)</span>
+              <span>
+                BANK A (PC 01 – {leftBank.length.toString().padStart(2, '0')})
+              </span>
               <span>Window Side</span>
             </div>
             <div className="grid grid-cols-2 sm:grid-cols-2 gap-2.5">
@@ -285,10 +288,13 @@ export const InstructorLiveMapPage: React.FC = () => {
             </span>
           </div>
 
-          {/* Right Bank (PC 11 to 20) */}
+          {/* Right Bank */}
           <div className="lg:col-span-5 space-y-2.5">
             <div className="flex items-center justify-between text-xs font-mono font-medium text-ink-muted border-b border-hairline pb-1">
-              <span>BANK B (PC 11 – 20)</span>
+              <span>
+                BANK B (PC {(leftBank.length + 1).toString().padStart(2, '0')} –{' '}
+                {labWorkstations.length.toString().padStart(2, '0')})
+              </span>
               <span>Door Side</span>
             </div>
             <div className="grid grid-cols-2 sm:grid-cols-2 gap-2.5">

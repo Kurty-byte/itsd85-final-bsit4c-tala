@@ -2,7 +2,6 @@ import React from 'react';
 import { NavLink, Outlet, useNavigate } from 'react-router';
 import { useSmartLabStore } from '../../store/useSmartLabStore';
 import {
-  Cpu,
   LogOut,
   Radio,
   Monitor,
@@ -69,9 +68,7 @@ export const DesktopSidebarLayout: React.FC<DesktopSidebarLayoutProps> = ({
       <aside className="w-60 bg-surface border-r border-hairline flex flex-col shrink-0 select-none shadow-xs z-30">
         {/* Brand Header */}
         <div className="h-16 px-5 border-b border-hairline flex items-center gap-3 bg-surface-low/30">
-          <div className="size-9 rounded-xl bg-navy flex items-center justify-center text-white shadow-xs">
-            <Cpu className="size-5 text-action" />
-          </div>
+          <img src="/logo.png" alt="SmartLab logo" className="size-9 rounded-xl object-contain shadow-xs" />
           <div className="leading-tight">
             <div className="font-display font-bold text-sm text-ink tracking-tight flex items-center gap-1.5">
               <span>SmartLab</span>
