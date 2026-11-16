@@ -271,6 +271,19 @@ export const InstructorLogsPage: React.FC = () => {
 
       {/* Attendance Session Data Table */}
       <Card noPadding className="border border-hairline shadow-sm overflow-hidden">
+        {filteredSessions.length === 0 ? (
+          <Empty className="py-12">
+            <EmptyMedia>
+              <FileSpreadsheet className="w-8 h-8 text-ink-muted/50" />
+            </EmptyMedia>
+            <EmptyHeader>
+              <EmptyTitle className="font-semibold text-ink text-sm">No Attendance Records Found</EmptyTitle>
+              <EmptyDescription className="text-xs text-ink-muted">
+                No records match the selected schedule or filter criteria.
+              </EmptyDescription>
+            </EmptyHeader>
+          </Empty>
+        ) : (
         <Table>
           <TableHeader className="bg-surface-low border-b border-hairline text-ink-muted font-mono uppercase text-xs tracking-wider select-none">
             <TableRow>
@@ -284,24 +297,7 @@ export const InstructorLogsPage: React.FC = () => {
             </TableRow>
           </TableHeader>
           <TableBody className="divide-y divide-hairline">
-            {filteredSessions.length === 0 ? (
-              <TableRow>
-                <TableCell colSpan={7} className="py-12 text-center text-ink-muted">
-                  <Empty>
-                    <EmptyMedia>
-                      <FileSpreadsheet className="w-8 h-8 text-ink-muted/50" />
-                    </EmptyMedia>
-                    <EmptyHeader>
-                      <EmptyTitle className="font-semibold text-ink text-sm">No Attendance Records Found</EmptyTitle>
-                      <EmptyDescription className="text-xs text-ink-muted">
-                        No records match the selected schedule or filter criteria.
-                      </EmptyDescription>
-                    </EmptyHeader>
-                  </Empty>
-                </TableCell>
-              </TableRow>
-            ) : (
-              filteredSessions.map((session) => (
+            {filteredSessions.map((session) => (
                 <TableRow
                   key={session.id}
                   className="hover:bg-surface-low/60 transition-colors duration-100"
@@ -365,10 +361,10 @@ export const InstructorLogsPage: React.FC = () => {
                     <StatusBadge status={session.review_status} size="sm" />
                   </TableCell>
                 </TableRow>
-              ))
-            )}
+              ))}
           </TableBody>
         </Table>
+        )}
       </Card>
     </div>
   );
