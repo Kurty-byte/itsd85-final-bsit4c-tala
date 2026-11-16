@@ -1,6 +1,8 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { useSmartLabStore } from '../../store/useSmartLabStore';
-import { Button, Modal, Card } from '../../components/ui/ui';
+import { Button } from '@/components/ui/button';
+import { Modal } from '@/components/app/modal';
+import { Card } from '@/components/ui/card';
 import {
   Table,
   TableHeader,
@@ -152,7 +154,7 @@ export const CustodianRfidPage: React.FC = () => {
       )}
 
       {/* Student Directory Table */}
-      <Card noPadding className="border border-hairline shadow-sm overflow-hidden">
+      <Card className="border border-hairline shadow-sm overflow-hidden">
         <Table>
           <TableHeader className="bg-surface-low border-b border-hairline text-ink-muted uppercase text-xs tracking-wider select-none">
             <TableRow>
@@ -210,7 +212,7 @@ export const CustodianRfidPage: React.FC = () => {
 
                   <TableCell className="py-3 px-4 text-right">
                     <Button
-                      variant="secondary"
+                      variant="subtle"
                       size="sm"
                       onClick={() => handleOpenEnrollModal(student)}
                       className="text-xs gap-1.5"
@@ -329,15 +331,13 @@ export const CustodianRfidPage: React.FC = () => {
           {/* Dialog Action Buttons */}
           <div className="flex items-center justify-end gap-2 pt-3 border-t border-hairline">
             <Button
-              variant="secondary"
-              size="md"
+              variant="subtle"
               onClick={() => setIsEnrollModalOpen(false)}
             >
               Cancel
             </Button>
             <Button
               variant="primary"
-              size="md"
               onClick={handleSaveEnrollment}
               disabled={!manualUid}
               className="gap-1.5 text-xs"

@@ -1,6 +1,8 @@
 import React, { useState, useEffect } from 'react';
 import { useSmartLabStore } from '../../store/useSmartLabStore';
-import { Button, StatusBadge, SlideOverDrawer } from '../../components/ui/ui';
+import { Button } from '@/components/ui/button';
+import { StatusBadge } from '@/components/app/status-badge';
+import { SlideOverDrawer } from '@/components/app/slide-over-drawer';
 import {
   Select,
   SelectTrigger,
@@ -477,7 +479,7 @@ export const InstructorLiveMapPage: React.FC = () => {
                 </Select>
 
                 <Button
-                  variant="secondary"
+                  variant="subtle"
                   size="sm"
                   onClick={handleSeatOverride}
                   disabled={!overrideTargetPcId}

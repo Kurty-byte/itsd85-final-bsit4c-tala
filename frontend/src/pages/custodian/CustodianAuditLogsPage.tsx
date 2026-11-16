@@ -1,6 +1,8 @@
 import React, { useState } from 'react';
 import { useSmartLabStore } from '../../store/useSmartLabStore';
-import { Button, StatusBadge, Card } from '../../components/ui/ui';
+import { Button } from '@/components/ui/button';
+import { StatusBadge } from '@/components/app/status-badge';
+import { Card } from '@/components/ui/card';
 import {
   Table,
   TableHeader,
@@ -126,7 +128,6 @@ export const CustodianAuditLogsPage: React.FC = () => {
 
         <Button
           variant="primary"
-          size="md"
           onClick={handleExportAuditCsv}
           className="text-xs gap-2 shadow-xs cursor-pointer self-start sm:self-auto"
         >
@@ -187,7 +188,7 @@ export const CustodianAuditLogsPage: React.FC = () => {
       </div>
 
       {/* Audit Data Table */}
-      <Card noPadding className="border border-hairline shadow-sm overflow-hidden">
+      <Card className="border border-hairline shadow-sm overflow-hidden">
         {filteredSessions.length === 0 ? (
           <Empty className="py-12">
             <EmptyMedia>

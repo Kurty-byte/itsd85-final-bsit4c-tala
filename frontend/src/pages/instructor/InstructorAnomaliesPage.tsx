@@ -1,6 +1,9 @@
 import React, { useState } from 'react';
 import { useSmartLabStore } from '../../store/useSmartLabStore';
-import { Button, StatusBadge, FilterChip, Card } from '../../components/ui/ui';
+import { Button } from '@/components/ui/button';
+import { StatusBadge } from '@/components/app/status-badge';
+import { FilterChip } from '@/components/app/filter-chip';
+import { Card } from '@/components/ui/card';
 import {
   InputGroup,
   InputGroupAddon,
@@ -153,7 +156,7 @@ export const InstructorAnomaliesPage: React.FC = () => {
 
       {/* Flagged Sessions List / Cards */}
       {filteredSessions.length === 0 ? (
-        <Card noPadding className="p-12 text-center text-ink-muted text-xs border border-hairline">
+        <Card className="p-12 text-center text-ink-muted text-xs border border-hairline">
           <Empty>
             <EmptyMedia>
               <CheckCircle2 className="w-10 h-10 text-status-teal-dot/60" />
@@ -173,8 +176,7 @@ export const InstructorAnomaliesPage: React.FC = () => {
           {filteredSessions.map((session) => (
             <Card
               key={session.id}
-              noPadding
-              className="border border-hairline hover:border-outline transition-all p-4 space-y-3 shadow-xs"
+              className="border border-hairline hover:border-outline transition-all p-4 shadow-xs"
             >
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-3 border-b border-hairline">
                 <div className="flex items-center gap-3">

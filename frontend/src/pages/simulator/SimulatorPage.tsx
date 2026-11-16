@@ -1,6 +1,15 @@
 import React, { useState } from 'react';
 import { useSmartLabStore } from '../../store/useSmartLabStore';
-import { Button, Card, Select } from '../../components/ui/ui';
+import { Button } from '@/components/ui/button';
+import { Card, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
+import {
+  Select,
+  SelectContent,
+  SelectGroup,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select';
 import { Switch } from '@/components/ui/switch';
 import { Badge } from '@/components/ui/badge';
 import { ScrollArea } from '@/components/ui/scroll-area';
@@ -134,7 +143,7 @@ export const SimulatorPage: React.FC = () => {
 
           <div className="flex items-center gap-2">
             <Button
-              variant="secondary"
+              variant="subtle"
               size="sm"
               onClick={() => {
                 resetToSeed();
@@ -168,8 +177,9 @@ export const SimulatorPage: React.FC = () => {
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
           {/* Left Column: Virtual ESP32 Hardware Unit (8 cols) */}
           <div className="lg:col-span-8 space-y-6">
-            <Card
-              title={
+            <Card>
+              <CardHeader className="px-4 py-3 border-b border-hairline bg-surface-low/50">
+                <CardTitle className="font-display font-semibold text-sm text-ink">
                 <div className="flex items-center justify-between w-full">
                   <div className="flex items-center gap-2">
                     <span className="font-display font-bold text-sm text-ink">
@@ -196,20 +206,34 @@ export const SimulatorPage: React.FC = () => {
                     />
                   </div>
                 </div>
-              }
-            >
-              <div className="space-y-6">
+                </CardTitle>
+              </CardHeader>
+              <div className="p-4 space-y-6">
                 {/* Laboratory Selector */}
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                  <Select
-                    label="Select Active Kiosk / Laboratory"
-                    value={currentLab.id}
-                    onChange={(e) => setSelectedLabId(e.target.value)}
-                    options={state.labs.map((l) => ({
-                      value: l.id,
-                      label: `${l.room_name} (${l.kiosk_id})`,
-                    }))}
-                  />
+                  <div>
+                    <label className="block text-xs font-medium text-ink-secondary mb-1">
+                      Select Active Kiosk / Laboratory
+                    </label>
+                    <Select
+                      value={currentLab.id}
+                      items={state.labs.map((l) => ({ value: l.id, label: `${l.room_name} (${l.kiosk_id})` }))}
+                      onValueChange={(val) => val && setSelectedLabId(val)}
+                    >
+                      <SelectTrigger className="w-full text-xs h-8 bg-surface border-outline text-ink">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectGroup>
+                          {state.labs.map((l) => (
+                            <SelectItem key={l.id} value={l.id}>
+                              {`${l.room_name} (${l.kiosk_id})`}
+                            </SelectItem>
+                          ))}
+                        </SelectGroup>
+                      </SelectContent>
+                    </Select>
+                  </div>
 
                   <div>
                     <label className="block text-xs font-medium text-ink-secondary mb-1">
@@ -258,21 +282,38 @@ export const SimulatorPage: React.FC = () => {
                   </div>
 
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    <Select
-                      label="Select Registered Student Card"
-                      value={selectedStudentId}
-                      onChange={(e) => {
-                        setSelectedStudentId(e.target.value);
-                        const user = state.users.find((u) => u.id === e.target.value);
-                        if (user?.rfid_uid_hash) setCustomUid(user.rfid_uid_hash);
-                      }}
-                      options={state.users
-                        .filter((u) => u.role === 'STUDENT')
-                        .map((u) => ({
-                          value: u.id,
-                          label: `${u.full_name} (${u.rfid_uid_hash})`,
-                        }))}
-                    />
+                    <div>
+                      <label className="block text-xs font-medium text-ink-secondary mb-1">
+                        Select Registered Student Card
+                      </label>
+                      <Select
+                        value={selectedStudentId}
+                        items={state.users
+                          .filter((u) => u.role === 'STUDENT')
+                          .map((u) => ({ value: u.id, label: `${u.full_name} (${u.rfid_uid_hash})` }))}
+                        onValueChange={(val) => {
+                          if (!val) return;
+                          setSelectedStudentId(val);
+                          const user = state.users.find((u) => u.id === val);
+                          if (user?.rfid_uid_hash) setCustomUid(user.rfid_uid_hash);
+                        }}
+                      >
+                        <SelectTrigger className="w-full text-xs h-8 bg-surface border-outline text-ink">
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                          <SelectGroup>
+                            {state.users
+                              .filter((u) => u.role === 'STUDENT')
+                              .map((u) => (
+                                <SelectItem key={u.id} value={u.id}>
+                                  {`${u.full_name} (${u.rfid_uid_hash})`}
+                                </SelectItem>
+                              ))}
+                          </SelectGroup>
+                        </SelectContent>
+                      </Select>
+                    </div>
 
                     <div>
                       <label className="block text-xs font-medium text-ink-secondary mb-1">
@@ -292,7 +333,6 @@ export const SimulatorPage: React.FC = () => {
                   <div className="flex flex-wrap gap-2.5 pt-2">
                     <Button
                       variant="primary"
-                      size="md"
                       onClick={handleSingleTap}
                       className="gap-2 font-mono text-xs"
                     >
@@ -302,7 +342,6 @@ export const SimulatorPage: React.FC = () => {
 
                     <Button
                       variant="danger"
-                      size="md"
                       onClick={handleRapidBuddyPunch}
                       className="gap-2 font-mono text-xs"
                     >
@@ -350,17 +389,19 @@ export const SimulatorPage: React.FC = () => {
 
           {/* Right Column: 1-Minute Server Ticker & Expiry Controls (4 cols) */}
           <div className="lg:col-span-4 space-y-6">
-            <Card
-              title={
+            <Card>
+              <CardHeader className="px-4 py-3 border-b border-hairline bg-surface-low/50">
+                <CardTitle className="font-display font-semibold text-sm text-ink">
                 <div className="flex items-center gap-2">
                   <Clock className="size-4 text-action" />
                   <span className="font-display font-bold text-sm text-ink">
                     1-Minute Server Ticker
                   </span>
                 </div>
-              }
-              subtitle="Schedule & session grace transitions"
-            >
+                </CardTitle>
+                <CardDescription className="text-xs text-ink-muted">Schedule &amp; session grace transitions</CardDescription>
+              </CardHeader>
+              <div className="p-4">
               <div className="space-y-4">
                 <div className="text-xs text-ink-secondary leading-relaxed">
                   In production, the Go backend runs a 1-minute background ticker. Use these controls to trigger time-based transitions on demand:
@@ -379,7 +420,7 @@ export const SimulatorPage: React.FC = () => {
                       Expires unclaimed <code className="text-navy">PENDING_SEAT</code> sessions to <code className="text-navy">EXPIRED</code>.
                     </p>
                     <Button
-                      variant="secondary"
+                      variant="subtle"
                       size="sm"
                       className="w-full text-xs mt-1"
                       onClick={() => {
@@ -403,7 +444,7 @@ export const SimulatorPage: React.FC = () => {
                       Frees occupied PCs to <code className="text-navy">AVAILABLE</code> and moves active sessions to <code className="text-navy">AWAITING_TIMEOUT</code> (30m grace).
                     </p>
                     <Button
-                      variant="secondary"
+                      variant="subtle"
                       size="sm"
                       className="w-full text-xs mt-1"
                       onClick={() => {
@@ -427,7 +468,7 @@ export const SimulatorPage: React.FC = () => {
                       Transitions unclosed <code className="text-navy">AWAITING_TIMEOUT</code> sessions to <code className="text-navy">UNVERIFIED_EXIT</code>.
                     </p>
                     <Button
-                      variant="secondary"
+                      variant="subtle"
                       size="sm"
                       className="w-full text-xs mt-1"
                       onClick={() => {
@@ -447,6 +488,7 @@ export const SimulatorPage: React.FC = () => {
                   </span>
                 </div>
               </div>
+            </div>
             </Card>
           </div>
         </div>

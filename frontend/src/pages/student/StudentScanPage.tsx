@@ -3,7 +3,9 @@ import { useNavigate } from 'react-router';
 import jsQR from 'jsqr';
 import { useSmartLabStore } from '../../store/useSmartLabStore';
 import { calculateHaversineMeters } from '../../lib/geo';
-import { Button, StatusBadge } from '../../components/ui/ui';
+import { Button } from '@/components/ui/button';
+import { Spinner } from '@/components/ui/spinner';
+import { StatusBadge } from '@/components/app/status-badge';
 import { isDemo } from '../../lib/utils';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Collapsible, CollapsibleTrigger, CollapsibleContent } from '@/components/ui/collapsible';
@@ -487,13 +489,11 @@ export const StudentScanPage: React.FC = () => {
 
           <Button
             variant="primary"
-            size="md"
             onClick={handleMockScanClaim}
-            isLoading={isProcessingClaim}
-            disabled={!selectedMockPcId}
+            disabled={!selectedMockPcId || isProcessingClaim}
             className="w-full text-xs mt-1"
           >
-            <Monitor className="size-3.5" />
+            {isProcessingClaim ? <Spinner className="size-3.5" /> : <Monitor className="size-3.5" />}
             Simulate Claim on Selected PC
           </Button>
         </CollapsibleContent>

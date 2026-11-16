@@ -1,7 +1,10 @@
 import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router';
 import { useSmartLabStore } from '../../store/useSmartLabStore';
-import { Button, StatusBadge, Card } from '../../components/ui/ui';
+import { Button } from '@/components/ui/button';
+import { Spinner } from '@/components/ui/spinner';
+import { StatusBadge } from '@/components/app/status-badge';
+import { Card } from '@/components/ui/card';
 import { Alert, AlertTitle, AlertDescription } from '@/components/ui/alert';
 import { toast } from 'sonner';
 import {
@@ -151,7 +154,7 @@ export const StudentSessionPage: React.FC = () => {
       {/* STATE 1: IDLE (No Active Session) */}
       {!activeStudentSession && (
         <div className="space-y-4">
-          <Card noPadding className="border border-hairline shadow-sm overflow-hidden">
+          <Card className="border border-hairline shadow-sm overflow-hidden">
             <div className="p-5 text-center space-y-3">
               <div className="size-12 rounded-full bg-navy-tint text-navy mx-auto flex items-center justify-center">
                 <Clock className="size-6 text-action" />
@@ -193,7 +196,7 @@ export const StudentSessionPage: React.FC = () => {
 
       {/* STATE 2: PENDING_SEAT (10-minute timer) */}
       {activeStudentSession?.status === 'PENDING_SEAT' && (
-        <Card noPadding className="border-2 border-status-amber-dot/30 shadow-md overflow-hidden">
+        <Card className="border-2 border-status-amber-dot/30 shadow-md overflow-hidden">
           <div className="bg-status-amber-bg/60 px-4 py-3 border-b border-status-amber-dot/20 flex items-center">
             <StatusBadge status="PENDING_SEAT" label="Checked in" pulse className="font-sans" />
           </div>
@@ -234,7 +237,7 @@ export const StudentSessionPage: React.FC = () => {
 
       {/* STATE 3: OCCUPIED (Seated at Workstation) */}
       {activeStudentSession?.status === 'OCCUPIED' && (
-        <Card noPadding className="border-2 border-status-blue-dot/30 shadow-md overflow-hidden">
+        <Card className="border-2 border-status-blue-dot/30 shadow-md overflow-hidden">
           <div className="bg-status-blue-bg/60 px-4 py-3 border-b border-status-blue-dot/20 flex items-center">
             <StatusBadge status="OCCUPIED" label="Seated" className="font-sans" />
           </div>
@@ -284,7 +287,7 @@ export const StudentSessionPage: React.FC = () => {
 
       {/* STATE 4: AWAITING_TIMEOUT (30-Minute Grace Window) */}
       {activeStudentSession?.status === 'AWAITING_TIMEOUT' && (
-        <Card noPadding className="border-2 border-status-amber-dot/40 shadow-md overflow-hidden">
+        <Card className="border-2 border-status-amber-dot/40 shadow-md overflow-hidden">
           <div className="bg-status-amber-bg/70 px-4 py-3 border-b border-status-amber-dot/20 flex items-center">
             <StatusBadge status="AWAITING_TIMEOUT" label="Class ended" pulse className="font-sans" />
           </div>
@@ -318,10 +321,10 @@ export const StudentSessionPage: React.FC = () => {
               variant="accent"
               size="lg"
               onClick={handleRemoteTimeout}
-              isLoading={isSubmittingTimeout}
+              disabled={isSubmittingTimeout}
               className="w-full h-12 text-sm font-semibold gap-2 shadow-md cursor-pointer"
             >
-              <MapPin className="size-5" />
+              {isSubmittingTimeout ? <Spinner className="size-5" /> : <MapPin className="size-5" />}
               Confirm I've left
             </Button>
 

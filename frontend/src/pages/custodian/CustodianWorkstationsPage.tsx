@@ -1,7 +1,12 @@
 import React, { useState } from 'react';
 import { QRCodeSVG } from 'qrcode.react';
 import { useSmartLabStore } from '../../store/useSmartLabStore';
-import { Button, StatusBadge, FilterChip, Card, SlideOverDrawer, Modal } from '../../components/ui/ui';
+import { Button } from '@/components/ui/button';
+import { StatusBadge } from '@/components/app/status-badge';
+import { FilterChip } from '@/components/app/filter-chip';
+import { Card } from '@/components/ui/card';
+import { SlideOverDrawer } from '@/components/app/slide-over-drawer';
+import { Modal } from '@/components/app/modal';
 import { Alert, AlertDescription } from '../../components/ui/alert';
 import { Tooltip, TooltipTrigger, TooltipContent } from '../../components/ui/tooltip';
 import {
@@ -106,7 +111,6 @@ export const CustodianWorkstationsPage: React.FC = () => {
         <div className="flex items-center gap-2 self-start sm:self-auto">
           <Button
             variant="primary"
-            size="md"
             onClick={() => setIsPrintModalOpen(true)}
             className="text-xs gap-2 shadow-xs cursor-pointer"
           >
@@ -170,9 +174,8 @@ export const CustodianWorkstationsPage: React.FC = () => {
           return (
             <Card
               key={ws.id}
-              noPadding
               className={cn(
-                'border transition-all duration-150 p-4 space-y-3.5 shadow-xs relative',
+                'border transition-all duration-150 p-4 shadow-xs relative',
                 isOccupied
                   ? 'border-status-blue-dot/30 bg-status-blue-bg/15'
                   : isMaintenance

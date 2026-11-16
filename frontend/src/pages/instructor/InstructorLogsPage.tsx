@@ -1,6 +1,9 @@
 import React, { useState } from 'react';
 import { useSmartLabStore } from '../../store/useSmartLabStore';
-import { Button, StatusBadge, FilterChip, Card } from '../../components/ui/ui';
+import { Button } from '@/components/ui/button';
+import { StatusBadge } from '@/components/app/status-badge';
+import { FilterChip } from '@/components/app/filter-chip';
+import { Card } from '@/components/ui/card';
 import {
   Table,
   TableHeader,
@@ -140,7 +143,6 @@ export const InstructorLogsPage: React.FC = () => {
 
         <Button
           variant="primary"
-          size="md"
           onClick={handleExportCsv}
           className="font-mono text-xs gap-2 shadow-sm self-start sm:self-auto cursor-pointer"
         >
@@ -270,7 +272,7 @@ export const InstructorLogsPage: React.FC = () => {
       </div>
 
       {/* Attendance Session Data Table */}
-      <Card noPadding className="border border-hairline shadow-sm overflow-hidden">
+      <Card className="border border-hairline shadow-sm overflow-hidden">
         {filteredSessions.length === 0 ? (
           <Empty className="py-12">
             <EmptyMedia>

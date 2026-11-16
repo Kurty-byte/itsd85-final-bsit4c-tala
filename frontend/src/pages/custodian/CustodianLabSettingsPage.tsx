@@ -2,7 +2,11 @@ import React, { useState } from 'react';
 import { MapContainer, TileLayer, Marker, Circle, useMap } from 'react-leaflet';
 import L from 'leaflet';
 import { useSmartLabStore } from '../../store/useSmartLabStore';
-import { Button, Input, Card } from '../../components/ui/ui';
+import { Button } from '@/components/ui/button';
+import { Spinner } from '@/components/ui/spinner';
+import { Input } from '@/components/ui/input';
+import { Field, FieldLabel } from '@/components/ui/field';
+import { Card, CardHeader, CardTitle } from '@/components/ui/card';
 import { Slider } from '../../components/ui/slider';
 import {
   Table,
@@ -100,7 +104,6 @@ const LabEditor: React.FC<LabEditorProps> = ({ lab, onSave }) => {
 
         <Button
           variant="primary"
-          size="md"
           onClick={handleSaveGeofence}
           className="text-xs gap-2 shadow-xs cursor-pointer self-start sm:self-auto"
         >
@@ -168,46 +171,53 @@ const LabEditor: React.FC<LabEditorProps> = ({ lab, onSave }) => {
 
         {/* Right Column: Coordinate & Radius Slider Controls */}
         <div className="lg:col-span-5 space-y-4">
-          <Card
-            title={
-              <div className="flex items-center gap-2">
+          <Card>
+            <CardHeader className="px-4 py-3 border-b border-hairline bg-surface-low/50">
+              <CardTitle className="flex items-center gap-2 font-display font-semibold text-sm text-ink">
                 <Sliders className="w-4 h-4 text-action" />
-                <span className="font-display font-semibold text-sm text-ink">
-                  Perimeter Calibration
-                </span>
-              </div>
-            }
-          >
-            <div className="space-y-4">
+                Perimeter Calibration
+              </CardTitle>
+            </CardHeader>
+            <div className="p-4 space-y-4">
               <Button
-                variant="secondary"
+                variant="subtle"
                 size="sm"
                 onClick={handleSnapBrowserGps}
-                isLoading={isCalibratingGps}
+                disabled={isCalibratingGps}
                 className="w-full text-xs gap-1.5"
               >
-                <Compass className="w-3.5 h-3.5 text-action" />
+                {isCalibratingGps ? <Spinner className="size-3.5" /> : <Compass className="w-3.5 h-3.5 text-action" />}
                 Use Current Browser GPS Position
               </Button>
 
               <div className="grid grid-cols-2 gap-3">
+<Field className="gap-1">
+                <FieldLabel htmlFor="lab-lat" className="text-xs font-medium text-ink-secondary">
+                  Latitude
+                </FieldLabel>
                 <Input
-                  label="Latitude"
+                  id="lab-lat"
+                  className="w-full h-8 px-2.5 text-xs bg-surface border-outline rounded-lg text-ink placeholder:text-ink-muted hover:border-ink-muted focus-visible:border-navy focus-visible:ring-2 focus-visible:ring-action/25"
                   type="number"
                   step="0.000001"
                   value={lat}
                   onChange={(e) => setLat(parseFloat(e.target.value) || 0)}
-                  className="text-xs"
                 />
+              </Field>
 
+<Field className="gap-1">
+                <FieldLabel htmlFor="lab-lng" className="text-xs font-medium text-ink-secondary">
+                  Longitude
+                </FieldLabel>
                 <Input
-                  label="Longitude"
+                  id="lab-lng"
+                  className="w-full h-8 px-2.5 text-xs bg-surface border-outline rounded-lg text-ink placeholder:text-ink-muted hover:border-ink-muted focus-visible:border-navy focus-visible:ring-2 focus-visible:ring-action/25"
                   type="number"
                   step="0.000001"
                   value={lng}
                   onChange={(e) => setLng(parseFloat(e.target.value) || 0)}
-                  className="text-xs"
                 />
+              </Field>
               </div>
 
               {/* Geofence Radius Slider (30.00m - 50.00m) */}
@@ -274,7 +284,7 @@ export const CustodianLabSettingsPage: React.FC = () => {
           <span className="text-xs text-ink-muted">{labSchedules.length} Scheduled Blocks</span>
         </div>
 
-        <Card noPadding className="border border-hairline shadow-sm overflow-hidden">
+        <Card className="border border-hairline shadow-sm overflow-hidden">
           <Table>
             <TableHeader className="bg-surface-low border-b border-hairline text-ink-muted uppercase text-xs tracking-wider select-none">
               <TableRow>

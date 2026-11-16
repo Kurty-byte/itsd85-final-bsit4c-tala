@@ -1,6 +1,7 @@
 import React from 'react';
 import { useSmartLabStore } from '../../store/useSmartLabStore';
-import { StatusBadge, Card } from '../../components/ui/ui';
+import { StatusBadge } from '@/components/app/status-badge';
+import { Card } from '@/components/ui/card';
 import {
   Empty,
   EmptyHeader,
@@ -31,7 +32,7 @@ export const StudentHistoryPage: React.FC = () => {
       </div>
 
       {studentSessions.length === 0 ? (
-        <Card noPadding className="p-8 border border-hairline">
+        <Card className="p-8 border border-hairline">
           <Empty>
             <EmptyHeader>
               <EmptyMedia variant="icon">
@@ -53,8 +54,7 @@ export const StudentHistoryPage: React.FC = () => {
             return (
               <Card
                 key={session.id}
-                noPadding
-                className="border border-hairline hover:border-outline transition-colors p-3.5 space-y-2.5 shadow-xs"
+                className="border border-hairline hover:border-outline transition-colors p-3.5 shadow-xs"
               >
                 {/* Header Row */}
                 <div className="flex items-start justify-between gap-2">

@@ -1,7 +1,9 @@
 import React, { useState } from 'react';
 import { useNavigate } from 'react-router';
 import { useSmartLabStore } from '../../store/useSmartLabStore';
-import { Button, Input } from '../../components/ui/ui';
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+import { Field, FieldLabel } from '@/components/ui/field';
 import { isDemo } from '../../lib/utils';
 import {
   Card,
@@ -97,23 +99,35 @@ export const LoginPage: React.FC = () => {
           </CardHeader>
           <CardContent className="p-6 pt-2 space-y-4">
             <form onSubmit={handleStandardLogin} className="space-y-3.5">
-              <Input
-                label="University Email"
-                type="email"
-                placeholder="name@university.edu"
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                autoComplete="email"
-              />
+<Field className="gap-1">
+                <FieldLabel htmlFor="login-email" className="text-xs font-medium text-ink-secondary">
+                  University Email
+                </FieldLabel>
+                <Input
+                  id="login-email"
+                  className="w-full h-8 px-2.5 text-xs bg-surface border-outline rounded-lg text-ink placeholder:text-ink-muted hover:border-ink-muted focus-visible:border-navy focus-visible:ring-2 focus-visible:ring-action/25"
+                  type="email"
+                  placeholder="name@university.edu"
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  autoComplete="email"
+                />
+              </Field>
 
-              <Input
-                label="Password"
-                type="password"
-                placeholder="Enter your password"
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                autoComplete="current-password"
-              />
+<Field className="gap-1">
+                <FieldLabel htmlFor="login-password" className="text-xs font-medium text-ink-secondary">
+                  Password
+                </FieldLabel>
+                <Input
+                  id="login-password"
+                  className="w-full h-8 px-2.5 text-xs bg-surface border-outline rounded-lg text-ink placeholder:text-ink-muted hover:border-ink-muted focus-visible:border-navy focus-visible:ring-2 focus-visible:ring-action/25"
+                  type="password"
+                  placeholder="Enter your password"
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  autoComplete="current-password"
+                />
+              </Field>
 
               {error && (
                 <Alert variant="destructive" className="py-2.5 px-3">

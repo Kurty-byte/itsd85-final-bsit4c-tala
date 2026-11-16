@@ -17,6 +17,15 @@ const buttonVariants = cva(
         destructive:
           "bg-destructive/10 text-destructive hover:bg-destructive/20 focus-visible:border-destructive/40 focus-visible:ring-destructive/20 dark:bg-destructive/20 dark:hover:bg-destructive/30 dark:focus-visible:ring-destructive/40",
         link: "text-primary underline-offset-4 hover:underline",
+        // Aether theme variants
+        primary:
+          "bg-navy text-white shadow-xs hover:bg-navy-container active:scale-[0.985] cursor-pointer",
+        accent:
+          "bg-action text-white shadow-xs hover:bg-action-hover active:scale-[0.985] cursor-pointer",
+        subtle:
+          "bg-surface text-ink-secondary border-outline hover:bg-surface-low hover:border-ink-muted cursor-pointer",
+        danger:
+          "bg-status-red-bg text-status-red-text border-status-red-dot/30 hover:bg-red-200/80 active:scale-[0.985] cursor-pointer",
       },
       size: {
         default:

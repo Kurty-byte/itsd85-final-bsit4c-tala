@@ -203,6 +203,7 @@ export const DesktopSidebarLayout: React.FC<DesktopSidebarLayoutProps> = ({
           <div className="flex items-center gap-3">
             <Select
               value={currentLab.id}
+              items={state.labs.map((lab) => ({ value: lab.id, label: lab.room_name }))}
               onValueChange={(val) => {
                 if (val) setSelectedLabId(val);
               }}
