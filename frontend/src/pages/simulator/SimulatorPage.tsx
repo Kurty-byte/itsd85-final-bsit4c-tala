@@ -15,6 +15,8 @@ import { Badge } from '@/components/ui/badge';
 import { ScrollArea } from '@/components/ui/scroll-area';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { toast } from 'sonner';
+import { findActiveSchedule } from '../../lib/schedule';
+import { useNow } from '../../lib/useNow';
 import {
   Wifi,
   WifiOff,
@@ -42,6 +44,8 @@ export const SimulatorPage: React.FC = () => {
   );
   const [customUid, setCustomUid] = useState('04A1B2C1');
   const [isWifiOnline, setIsWifiOnline] = useState(true);
+  // On by default so demos work at any hour; turn off to test the real day/time rule.
+  const [ignoreSchedule, setIgnoreSchedule] = useState(true);
   const [offlineQueue, setOfflineQueue] = useState<
     { rfid_uid: string; recorded_at_ms: number; student_name: string }[]
   >([]);
@@ -55,6 +59,9 @@ export const SimulatorPage: React.FC = () => {
     lcd_line_2: 'TAP RFID CARD',
     beep_pattern: 'SINGLE_SHORT',
   };
+
+  const now = useNow();
+  const activeSchedule = findActiveSchedule(state.schedules, currentLab.id, now);
 
   // Find currently selected student
   const activeStudent = state.users.find((u) => u.id === selectedStudentId);
@@ -78,7 +85,7 @@ export const SimulatorPage: React.FC = () => {
       return;
     }
 
-    simulateKioskTap(currentLab.kiosk_id, uidToTap, nowMs);
+    simulateKioskTap(currentLab.kiosk_id, uidToTap, nowMs, ignoreSchedule);
     toast.success(`Tapped card at ${currentLab.room_name}`);
   };
 
@@ -93,9 +100,9 @@ export const SimulatorPage: React.FC = () => {
 
     const baseTime = Date.now();
     // Tap card A at t0
-    simulateKioskTap(currentLab.kiosk_id, studentA.rfid_uid_hash!, baseTime - 850);
+    simulateKioskTap(currentLab.kiosk_id, studentA.rfid_uid_hash!, baseTime - 850, ignoreSchedule);
     // Tap card B at t0 + 850ms (delta = 850ms < 2000ms threshold)
-    simulateKioskTap(currentLab.kiosk_id, studentB.rfid_uid_hash!, baseTime);
+    simulateKioskTap(currentLab.kiosk_id, studentB.rfid_uid_hash!, baseTime, ignoreSchedule);
 
     const msg = `Triggered rapid tap: ${studentA.full_name} -> ${studentB.full_name} (Δt = 850 ms < 2000 ms). RAPID_CADENCE_PROXY anomaly flagged!`;
     setRapidFeedback(msg);
@@ -108,7 +115,7 @@ export const SimulatorPage: React.FC = () => {
     if (offlineQueue.length === 0) return;
 
     offlineQueue.forEach((scan) => {
-      simulateKioskTap(currentLab.kiosk_id, scan.rfid_uid, scan.recorded_at_ms);
+      simulateKioskTap(currentLab.kiosk_id, scan.rfid_uid, scan.recorded_at_ms, ignoreSchedule);
     });
 
     const count = offlineQueue.length;
@@ -241,12 +248,25 @@ export const SimulatorPage: React.FC = () => {
                     </label>
                     <div className="h-8 px-2.5 rounded-lg bg-surface-low border border-hairline flex items-center justify-between text-xs">
                       <span className="text-ink-secondary">Schedule Active:</span>
-                      <span className="font-mono font-medium text-status-teal-text">
-                        CISC - Lab25 (08:00 - 12:00)
-                      </span>
+                      {activeSchedule ? (
+                        <span className="font-mono font-medium text-status-teal-text">
+                          {activeSchedule.subject_code} ({activeSchedule.start_time} - {activeSchedule.end_time})
+                        </span>
+                      ) : (
+                        <span className="font-mono font-medium text-status-amber-text">No active class</span>
+                      )}
                     </div>
                   </div>
                 </div>
+
+                <label className="flex items-center justify-between gap-3 text-xs text-ink-secondary">
+                  <span>Ignore class schedule time (demo). Turn off to test the real day and time rule.</span>
+                  <Switch
+                    checked={ignoreSchedule}
+                    onCheckedChange={setIgnoreSchedule}
+                    aria-label="Ignore class schedule time"
+                  />
+                </label>
 
                 {/* Virtual 16x2 I2C LCD Display & Buzzer */}
                 <div className="bg-[#051E17] border-4 border-[#0F382E] rounded-xl p-4 shadow-inner space-y-3">

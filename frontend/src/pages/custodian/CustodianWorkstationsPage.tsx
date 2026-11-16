@@ -5,6 +5,14 @@ import { Button } from '@/components/ui/button';
 import { StatusBadge } from '@/components/app/status-badge';
 import { FilterChip } from '@/components/app/filter-chip';
 import { Card } from '@/components/ui/card';
+import { Input } from '@/components/ui/input';
+import { Field, FieldLabel } from '@/components/ui/field';
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu';
 import { SlideOverDrawer } from '@/components/app/slide-over-drawer';
 import { Modal } from '@/components/app/modal';
 import { Alert, AlertDescription } from '../../components/ui/alert';
@@ -28,6 +36,10 @@ import {
   Copy,
   Check,
   UserCheck,
+  Plus,
+  Pencil,
+  Trash2,
+  MoreHorizontal,
 } from 'lucide-react';
 import { cn } from '../../lib/utils';
 
@@ -37,6 +49,9 @@ export const CustodianWorkstationsPage: React.FC = () => {
     currentLab,
     toggleWorkstationMaintenance,
     rotateWorkstationQr,
+    addWorkstation,
+    renumberWorkstation,
+    deleteWorkstation,
   } = useSmartLabStore();
 
   const [statusFilter, setStatusFilter] = useState<'ALL' | PCStatus>('ALL');
@@ -48,6 +63,46 @@ export const CustodianWorkstationsPage: React.FC = () => {
 
   // Workstations in current lab
   const labWorkstations = state.workstations.filter((w) => w.lab_id === currentLab.id);
+
+  // Add / renumber form and delete confirmation
+  const [pcForm, setPcForm] = useState<{ ws: Workstation | null; value: string } | null>(null);
+  const [pcFormError, setPcFormError] = useState<string | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<Workstation | null>(null);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
+
+  const openAddForm = () => {
+    const next = labWorkstations.reduce((max, w) => Math.max(max, w.pc_number), 0) + 1;
+    setPcFormError(null);
+    setPcForm({ ws: null, value: String(next) });
+  };
+  const openRenumberForm = (ws: Workstation) => {
+    setPcFormError(null);
+    setPcForm({ ws, value: String(ws.pc_number) });
+  };
+  const handleSubmitPcForm = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!pcForm) return;
+    const num = Number(pcForm.value);
+    const result = pcForm.ws
+      ? renumberWorkstation(pcForm.ws.id, num)
+      : addWorkstation(currentLab.id, num);
+    if (!result.ok) {
+      setPcFormError(result.error);
+      return;
+    }
+    toast.success(pcForm.ws ? `Renumbered to PC-${String(num).padStart(2, '0')}` : `Added PC-${String(num).padStart(2, '0')}`);
+    setPcForm(null);
+  };
+  const handleConfirmDelete = () => {
+    if (!deleteTarget) return;
+    const result = deleteWorkstation(deleteTarget.id);
+    if (!result.ok) {
+      setDeleteError(result.error);
+      return;
+    }
+    toast.success(`Deleted PC-${String(deleteTarget.pc_number).padStart(2, '0')}`);
+    setDeleteTarget(null);
+  };
 
   // Filtered workstations
   const filteredWorkstations = labWorkstations.filter((ws) => {
@@ -109,6 +164,10 @@ export const CustodianWorkstationsPage: React.FC = () => {
         </div>
 
         <div className="flex items-center gap-2 self-start sm:self-auto">
+          <Button variant="subtle" onClick={openAddForm} className="text-xs gap-2 shadow-xs cursor-pointer">
+            <Plus className="w-3.5 h-3.5" />
+            Add Workstation
+          </Button>
           <Button
             variant="primary"
             onClick={() => setIsPrintModalOpen(true)}
@@ -198,7 +257,38 @@ export const CustodianWorkstationsPage: React.FC = () => {
                     </span>
                   </div>
                 </div>
-                <StatusBadge status={ws.status} size="sm" />
+                <div className="flex items-center gap-1">
+                  <StatusBadge status={ws.status} size="sm" />
+                  <DropdownMenu>
+                    <DropdownMenuTrigger
+                      render={
+                        <button
+                          type="button"
+                          aria-label={`Manage PC-${ws.pc_number}`}
+                          className="p-1 rounded-md text-ink-muted hover:bg-surface-low hover:text-ink cursor-pointer"
+                        />
+                      }
+                    >
+                      <MoreHorizontal className="w-4 h-4" />
+                    </DropdownMenuTrigger>
+                    <DropdownMenuContent align="end">
+                      <DropdownMenuItem onClick={() => openRenumberForm(ws)}>
+                        <Pencil className="w-3.5 h-3.5" />
+                        Change PC number
+                      </DropdownMenuItem>
+                      <DropdownMenuItem
+                        variant="destructive"
+                        onClick={() => {
+                          setDeleteError(null);
+                          setDeleteTarget(ws);
+                        }}
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                        Delete
+                      </DropdownMenuItem>
+                    </DropdownMenuContent>
+                  </DropdownMenu>
+                </div>
               </div>
 
               {/* QR Token Preview with Copy */}
@@ -422,6 +512,69 @@ export const CustodianWorkstationsPage: React.FC = () => {
       </SlideOverDrawer>
 
       {/* Printable Static QR Sticker Sheet Modal (qrcode.react) */}
+      <Modal
+        isOpen={pcForm !== null}
+        onClose={() => setPcForm(null)}
+        title={pcForm?.ws ? `Change number for PC-${String(pcForm.ws.pc_number).padStart(2, '0')}` : 'Add Workstation'}
+        subtitle={pcForm?.ws ? 'The QR sticker stays valid. Only the label changes.' : 'A new QR token is generated for this PC.'}
+        maxWidth="sm:max-w-sm"
+      >
+        <form onSubmit={handleSubmitPcForm} className="space-y-4">
+          <Field className="gap-1">
+            <FieldLabel htmlFor="pc-number" className="text-xs font-medium text-ink-secondary">
+              PC number
+            </FieldLabel>
+            <Input
+              id="pc-number"
+              type="number"
+              min={1}
+              step={1}
+              autoFocus
+              value={pcForm?.value ?? ''}
+              onChange={(e) => setPcForm((f) => (f ? { ...f, value: e.target.value } : f))}
+              className="w-full h-8 px-2.5 text-xs bg-surface border-outline rounded-lg text-ink"
+            />
+          </Field>
+          {pcFormError && (
+            <Alert variant="destructive" className="py-2 px-3">
+              <AlertDescription className="text-xs">{pcFormError}</AlertDescription>
+            </Alert>
+          )}
+          <div className="flex justify-end gap-2">
+            <Button type="button" variant="subtle" size="sm" onClick={() => setPcForm(null)}>
+              Cancel
+            </Button>
+            <Button type="submit" variant="primary" size="sm">
+              {pcForm?.ws ? 'Save' : 'Add PC'}
+            </Button>
+          </div>
+        </form>
+      </Modal>
+
+      <Modal
+        isOpen={deleteTarget !== null}
+        onClose={() => setDeleteTarget(null)}
+        title={`Delete PC-${String(deleteTarget?.pc_number ?? 0).padStart(2, '0')}?`}
+        subtitle="This removes the PC and its QR sticker stops working. It cannot be undone."
+        maxWidth="sm:max-w-sm"
+      >
+        <div className="space-y-4">
+          {deleteError && (
+            <Alert variant="destructive" className="py-2 px-3">
+              <AlertDescription className="text-xs">{deleteError}</AlertDescription>
+            </Alert>
+          )}
+          <div className="flex justify-end gap-2">
+            <Button type="button" variant="subtle" size="sm" onClick={() => setDeleteTarget(null)}>
+              Cancel
+            </Button>
+            <Button type="button" variant="danger" size="sm" onClick={handleConfirmDelete}>
+              Delete PC
+            </Button>
+          </div>
+        </div>
+      </Modal>
+
       <Modal
         isOpen={isPrintModalOpen}
         onClose={() => setIsPrintModalOpen(false)}

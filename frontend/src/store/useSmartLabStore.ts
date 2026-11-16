@@ -22,6 +22,15 @@ import type {
 } from '../types/domain';
 import { calculateHaversineMeters } from '../lib/geo';
 import { normalizeRfidUid } from '../lib/crypto';
+import {
+  findActiveSchedule,
+  validateSchedule,
+  validatePcNumber,
+  workstationDeleteBlock,
+  scheduleDeleteBlock,
+  type ActionResult,
+  type ScheduleInput,
+} from '../lib/schedule';
 
 // ---------------------------------------------------------------------------
 // Seed Data
@@ -275,6 +284,8 @@ function getInitialState(): SmartLabState {
   return seedState();
 }
 
+const newQrToken = () => `smartlab-qr-${Date.now()}-${Math.random().toString(36).substring(2, 9)}`;
+
 // Global broadcast channel instance
 let broadcastChannel: BroadcastChannel | null = null;
 if (typeof window !== 'undefined' && 'BroadcastChannel' in window) {
@@ -376,7 +387,7 @@ function useSmartLabStoreValue() {
   // RFID & Kiosk Tap Simulation Engine (MQTT & REST Spec)
   // -------------------------------------------------------------------------
   const simulateKioskTap = useCallback(
-    (kioskId: string, rawUid: string, recordedAtMs?: number): KioskAckPayload => {
+    (kioskId: string, rawUid: string, recordedAtMs?: number, ignoreSchedule = false): KioskAckPayload => {
       const nowMs = recordedAtMs || Date.now();
       const normUid = normalizeRfidUid(rawUid);
 
@@ -392,7 +403,9 @@ function useSmartLabStoreValue() {
         const lab = prev.labs.find((l) => l.kiosk_id === kioskId) || prev.labs[0];
 
         // 1. Check active schedule for this lab
-        const activeSched = prev.schedules.find((s) => s.lab_id === lab.id);
+        const activeSched = ignoreSchedule
+          ? prev.schedules.find((s) => s.lab_id === lab.id)
+          : findActiveSchedule(prev.schedules, lab.id, nowMs);
         if (!activeSched) {
           ackResult = {
             status: 'NO_SCHEDULE',
@@ -850,7 +863,7 @@ function useSmartLabStoreValue() {
   const rotateWorkstationQr = useCallback(
     (workstationId: string) => {
       updateStateAndBroadcast((prev) => {
-        const newToken = `smartlab-qr-${Date.now()}-${Math.random().toString(36).substring(2, 9)}`;
+        const newToken = newQrToken();
         return {
           ...prev,
           workstations: prev.workstations.map((w) =>
@@ -860,6 +873,120 @@ function useSmartLabStoreValue() {
       });
     },
     [updateStateAndBroadcast],
+  );
+
+  // Runs the check inside the (synchronous) updater so the caller gets the verdict straight away.
+  const guarded = useCallback(
+    (fn: (prev: SmartLabState) => SmartLabState | string): ActionResult => {
+      let error: string | null = null;
+      updateStateAndBroadcast((prev) => {
+        const out = fn(prev);
+        if (typeof out === 'string') {
+          error = out;
+          return prev;
+        }
+        return out;
+      });
+      return error ? { ok: false, error } : { ok: true };
+    },
+    [updateStateAndBroadcast],
+  );
+
+  const addWorkstation = useCallback(
+    (labId: string, pcNumber: number): ActionResult =>
+      guarded((prev) => {
+        const err = validatePcNumber(pcNumber, prev.workstations.filter((w) => w.lab_id === labId));
+        if (err) return err;
+        const ws: Workstation = {
+          id: `ws-${Date.now()}-${Math.random().toString(36).substring(2, 7)}`,
+          lab_id: labId,
+          pc_number: pcNumber,
+          qr_token: newQrToken(),
+          status: 'AVAILABLE',
+        };
+        return { ...prev, workstations: [...prev.workstations, ws].sort((a, b) => a.pc_number - b.pc_number) };
+      }),
+    [guarded],
+  );
+
+  const renumberWorkstation = useCallback(
+    (workstationId: string, pcNumber: number): ActionResult =>
+      guarded((prev) => {
+        const ws = prev.workstations.find((w) => w.id === workstationId);
+        if (!ws) return 'Workstation not found.';
+        const err = validatePcNumber(pcNumber, prev.workstations.filter((w) => w.lab_id === ws.lab_id), ws.id);
+        if (err) return err;
+        return {
+          ...prev,
+          workstations: prev.workstations
+            .map((w) => (w.id === ws.id ? { ...w, pc_number: pcNumber } : w))
+            .sort((a, b) => a.pc_number - b.pc_number),
+        };
+      }),
+    [guarded],
+  );
+
+  const deleteWorkstation = useCallback(
+    (workstationId: string): ActionResult =>
+      guarded((prev) => {
+        const ws = prev.workstations.find((w) => w.id === workstationId);
+        if (!ws) return 'Workstation not found.';
+        const block = workstationDeleteBlock(ws, prev.sessions);
+        if (block) return block;
+        return { ...prev, workstations: prev.workstations.filter((w) => w.id !== ws.id) };
+      }),
+    [guarded],
+  );
+
+  const addSchedule = useCallback(
+    (labId: string, input: ScheduleInput): ActionResult =>
+      guarded((prev) => {
+        const err = validateSchedule(input, prev.schedules.filter((s) => s.lab_id === labId));
+        if (err) return err;
+        const instructor = prev.users.find((u) => u.id === input.instructor_id && u.role === 'INSTRUCTOR');
+        if (!instructor) return 'Choose an instructor.';
+        const sched: ClassSchedule = {
+          id: `sched-${Date.now()}-${Math.random().toString(36).substring(2, 7)}`,
+          ...input,
+          subject_code: input.subject_code.trim(),
+          instructor_name: instructor.full_name,
+          lab_id: labId,
+          room_name: prev.labs.find((l) => l.id === labId)?.room_name,
+        };
+        return { ...prev, schedules: [...prev.schedules, sched] };
+      }),
+    [guarded],
+  );
+
+  const updateSchedule = useCallback(
+    (scheduleId: string, input: ScheduleInput): ActionResult =>
+      guarded((prev) => {
+        const current = prev.schedules.find((s) => s.id === scheduleId);
+        if (!current) return 'Schedule not found.';
+        const err = validateSchedule(input, prev.schedules.filter((s) => s.lab_id === current.lab_id), scheduleId);
+        if (err) return err;
+        const instructor = prev.users.find((u) => u.id === input.instructor_id && u.role === 'INSTRUCTOR');
+        if (!instructor) return 'Choose an instructor.';
+        return {
+          ...prev,
+          schedules: prev.schedules.map((s) =>
+            s.id === scheduleId
+              ? { ...s, ...input, subject_code: input.subject_code.trim(), instructor_name: instructor.full_name }
+              : s,
+          ),
+        };
+      }),
+    [guarded],
+  );
+
+  const deleteSchedule = useCallback(
+    (scheduleId: string): ActionResult =>
+      guarded((prev) => {
+        const block = scheduleDeleteBlock(scheduleId, prev.sessions);
+        if (block) return block;
+        return { ...prev, schedules: prev.schedules.filter((s) => s.id !== scheduleId) };
+      }),
+    [guarded],
   );
 
   const enrollStudentRfid = useCallback(
@@ -989,6 +1116,12 @@ function useSmartLabStoreValue() {
     reviewSession,
     toggleWorkstationMaintenance,
     rotateWorkstationQr,
+    addWorkstation,
+    renumberWorkstation,
+    deleteWorkstation,
+    addSchedule,
+    updateSchedule,
+    deleteSchedule,
     enrollStudentRfid,
     updateLabGeofence,
     runTickerStep,
