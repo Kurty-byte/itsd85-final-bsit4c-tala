@@ -108,7 +108,7 @@ export const CustodianWorkstationsPage: React.FC = () => {
             variant="primary"
             size="md"
             onClick={() => setIsPrintModalOpen(true)}
-            className="font-mono text-xs gap-2 shadow-xs cursor-pointer"
+            className="text-xs gap-2 shadow-xs cursor-pointer"
           >
             <Printer className="w-3.5 h-3.5" />
             Print Static QR Sheet
@@ -156,7 +156,7 @@ export const CustodianWorkstationsPage: React.FC = () => {
           </FilterChip>
         </div>
 
-        <span className="text-xs font-mono text-ink-muted">
+        <span className="text-xs text-ink-muted">
           Showing {filteredWorkstations.length} of {labWorkstations.length} terminals in {currentLab.room_name}
         </span>
       </div>
@@ -190,7 +190,7 @@ export const CustodianWorkstationsPage: React.FC = () => {
                     <span className="font-display font-semibold text-xs text-ink block">
                       PC-{ws.pc_number.toString().padStart(2, '0')}
                     </span>
-                    <span className="text-[10px] font-mono text-ink-muted">
+                    <span className="text-xs text-ink-muted">
                       {isOccupied ? 'In Session' : isMaintenance ? 'Inactive' : 'Vacant'}
                     </span>
                   </div>
@@ -199,7 +199,7 @@ export const CustodianWorkstationsPage: React.FC = () => {
               </div>
 
               {/* QR Token Preview with Copy */}
-              <div className="p-2 rounded-lg bg-surface border border-hairline flex items-center justify-between text-[11px] font-mono text-ink-secondary">
+              <div className="p-2 rounded-lg bg-surface border border-hairline flex items-center justify-between text-xs font-mono text-ink-secondary">
                 <div className="flex items-center gap-1.5 truncate max-w-[170px]">
                   <QrCode className="w-3.5 h-3.5 text-action shrink-0" />
                   <span className="truncate text-ink-muted">{ws.qr_token}</span>
@@ -220,7 +220,7 @@ export const CustodianWorkstationsPage: React.FC = () => {
                       <Copy className="w-3 h-3" />
                     )}
                   </TooltipTrigger>
-                  <TooltipContent className="text-[11px] font-mono">
+                  <TooltipContent className="text-xs">
                     Copy QR Token
                   </TooltipContent>
                 </Tooltip>
@@ -234,9 +234,9 @@ export const CustodianWorkstationsPage: React.FC = () => {
                     <span className="truncate">{ws.current_user_name}</span>
                   </div>
                 ) : isMaintenance ? (
-                  <span className="text-[11px] text-ink-muted italic">Marked for inspection</span>
+                  <span className="text-xs text-ink-muted italic">Marked for inspection</span>
                 ) : (
-                  <span className="text-[11px] font-mono text-status-teal-text">Ready for claim</span>
+                  <span className="text-xs text-status-teal-text">Ready for claim</span>
                 )}
               </div>
 
@@ -251,7 +251,7 @@ export const CustodianWorkstationsPage: React.FC = () => {
                         disabled={isOccupied}
                         onClick={() => handleToggleMaint(ws)}
                         className={cn(
-                          'p-1.5 rounded-lg border flex items-center justify-center gap-1 text-[11px] transition-colors cursor-pointer select-none',
+                          'p-1.5 rounded-lg border flex items-center justify-center gap-1 text-xs transition-colors cursor-pointer select-none',
                           isMaintenance
                             ? 'bg-status-teal-bg text-status-teal-text border-status-teal-dot/30 hover:bg-status-teal-bg/80'
                             : 'bg-surface text-ink-secondary border-outline hover:bg-surface-low hover:text-ink disabled:opacity-40 disabled:pointer-events-none',
@@ -262,7 +262,7 @@ export const CustodianWorkstationsPage: React.FC = () => {
                     <Wrench className="w-3 h-3" />
                     <span>{isMaintenance ? 'Clear' : 'Maint'}</span>
                   </TooltipTrigger>
-                  <TooltipContent className="text-[11px] font-mono">
+                  <TooltipContent className="text-xs">
                     {isOccupied
                       ? 'Cannot toggle maintenance while PC is occupied'
                       : isMaintenance
@@ -278,14 +278,14 @@ export const CustodianWorkstationsPage: React.FC = () => {
                       <button
                         type="button"
                         onClick={() => handleRotateQr(ws)}
-                        className="p-1.5 rounded-lg border border-outline bg-surface text-ink-secondary hover:bg-surface-low hover:text-ink flex items-center justify-center gap-1 text-[11px] transition-colors cursor-pointer select-none"
+                        className="p-1.5 rounded-lg border border-outline bg-surface text-ink-secondary hover:bg-surface-low hover:text-ink flex items-center justify-center gap-1 text-xs transition-colors cursor-pointer select-none"
                       />
                     }
                   >
                     <RotateCw className="w-3 h-3" />
                     <span>Rotate</span>
                   </TooltipTrigger>
-                  <TooltipContent className="text-[11px] font-mono">
+                  <TooltipContent className="text-xs">
                     Rotate Security QR Token
                   </TooltipContent>
                 </Tooltip>
@@ -297,14 +297,14 @@ export const CustodianWorkstationsPage: React.FC = () => {
                       <button
                         type="button"
                         onClick={() => handleOpenHistoryDrawer(ws)}
-                        className="p-1.5 rounded-lg border border-outline bg-surface text-ink-secondary hover:bg-surface-low hover:text-ink flex items-center justify-center gap-1 text-[11px] transition-colors cursor-pointer select-none"
+                        className="p-1.5 rounded-lg border border-outline bg-surface text-ink-secondary hover:bg-surface-low hover:text-ink flex items-center justify-center gap-1 text-xs transition-colors cursor-pointer select-none"
                       />
                     }
                   >
                     <History className="w-3 h-3" />
                     <span>Audit</span>
                   </TooltipTrigger>
-                  <TooltipContent className="text-[11px] font-mono">
+                  <TooltipContent className="text-xs">
                     Accountability Trail (Who used it last?)
                   </TooltipContent>
                 </Tooltip>
@@ -336,7 +336,7 @@ export const CustodianWorkstationsPage: React.FC = () => {
                   <div className="font-display font-semibold text-sm text-ink">
                     PC-{selectedWorkstation.pc_number.toString().padStart(2, '0')}
                   </div>
-                  <div className="text-[11px] font-mono text-ink-muted">
+                  <div className="text-xs font-mono text-ink-muted">
                     Token: {selectedWorkstation.qr_token.slice(0, 24)}...
                   </div>
                 </div>
@@ -347,7 +347,7 @@ export const CustodianWorkstationsPage: React.FC = () => {
 
           {/* Session History List */}
           <div className="space-y-3">
-            <div className="flex items-center justify-between text-xs text-ink-muted font-mono uppercase tracking-wider font-semibold">
+            <div className="flex items-center justify-between text-xs text-ink-muted uppercase tracking-wider font-semibold">
               <span>Chronological Student History</span>
               <span>{workstationSessions.length} total sessions</span>
             </div>
@@ -375,7 +375,7 @@ export const CustodianWorkstationsPage: React.FC = () => {
                   <div className="flex items-center justify-between">
                     <span className="font-semibold text-xs text-ink flex items-center gap-1.5">
                       {idx === 0 && (
-                        <span className="text-[9px] font-mono bg-status-blue-bg text-status-blue-text px-1.5 py-0.2 rounded font-semibold">
+                        <span className="text-xs font-mono bg-status-blue-bg text-status-blue-text px-1.5 py-0.2 rounded font-semibold">
                           LAST USER
                         </span>
                       )}
@@ -386,27 +386,27 @@ export const CustodianWorkstationsPage: React.FC = () => {
 
                   <div className="grid grid-cols-2 gap-2 text-xs font-mono text-ink-secondary pt-1 border-t border-hairline/60">
                     <div>
-                      <span className="text-ink-muted block text-[10px]">Student ID</span>
+                      <span className="text-ink-muted block text-xs">Student ID</span>
                       <span>{sess.student_id || 'N/A'}</span>
                     </div>
                     <div>
-                      <span className="text-ink-muted block text-[10px]">Date</span>
+                      <span className="text-ink-muted block text-xs">Date</span>
                       <span>{new Date(sess.time_in).toLocaleDateString()}</span>
                     </div>
                   </div>
 
-                  <div className="text-[11px] font-mono text-ink-muted flex items-center justify-between pt-1">
-                    <span>In: {new Date(sess.time_in).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span>
+                  <div className="text-xs font-mono text-ink-muted flex items-center justify-between pt-1">
+                    <span>In: {new Date(sess.time_in).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}</span>
                     <span>
                       Out:{' '}
                       {sess.time_out
-                        ? new Date(sess.time_out).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+                        ? new Date(sess.time_out).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
                         : 'Active / Unverified'}
                     </span>
                   </div>
 
                   {sess.is_flagged && (
-                    <div className="text-[10px] font-mono text-status-red-text pt-1 border-t border-hairline/60 flex items-center justify-between">
+                    <div className="text-xs font-mono text-status-red-text pt-1 border-t border-hairline/60 flex items-center justify-between">
                       <span>Flagged: {sess.flag_reason}</span>
                       <StatusBadge status={sess.review_status} size="sm" />
                     </div>
@@ -435,7 +435,7 @@ export const CustodianWorkstationsPage: React.FC = () => {
               variant="primary"
               size="sm"
               onClick={() => window.print()}
-              className="gap-1.5 font-mono text-xs"
+              className="gap-1.5 text-xs"
             >
               <Printer className="w-3.5 h-3.5" />
               Print Sticker Sheet
@@ -443,7 +443,7 @@ export const CustodianWorkstationsPage: React.FC = () => {
           </div>
 
           {/* Sticker Grid (Styled for Clean Print Layout) */}
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 p-4 bg-white border border-hairline rounded-xl printable-sticker-sheet max-h-[60vh] overflow-y-auto">
+          <div className="grid grid-cols-2 gap-4 p-4 bg-white border border-hairline rounded-xl printable-sticker-sheet max-h-[60vh] overflow-y-auto">
             {labWorkstations.map((ws) => (
               <div
                 key={ws.id}
@@ -464,9 +464,6 @@ export const CustodianWorkstationsPage: React.FC = () => {
 
                 <div className="font-mono font-bold text-sm text-ink">
                   PC-{ws.pc_number.toString().padStart(2, '0')}
-                </div>
-                <div className="text-[8px] font-mono text-ink-muted truncate max-w-[120px]">
-                  {ws.qr_token.slice(0, 20)}
                 </div>
               </div>
             ))}

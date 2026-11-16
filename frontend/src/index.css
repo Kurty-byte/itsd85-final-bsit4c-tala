@@ -129,7 +129,21 @@ body {
   .print-only {
     display: block !important;
   }
+  /* Print only the sticker sheet, not the app behind the dialog. */
+  body * {
+    visibility: hidden;
+  }
+  .printable-sticker-sheet,
+  .printable-sticker-sheet * {
+    visibility: visible;
+  }
   .printable-sticker-sheet {
+    position: absolute !important;
+    inset: 0 auto auto 0 !important;
+    width: 100% !important;
+    max-height: none !important;
+    overflow: visible !important;
+    grid-template-columns: repeat(3, 1fr) !important;
     box-shadow: none !important;
     border: none !important;
     padding: 0 !important;

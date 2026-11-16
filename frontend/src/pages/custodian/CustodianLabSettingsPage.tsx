@@ -94,7 +94,7 @@ const LabEditor: React.FC<LabEditorProps> = ({ lab, onSave }) => {
             Laboratory Rooms & Geofence Configuration
           </h1>
           <p className="text-xs text-ink-muted mt-0.5">
-            Calibrate laboratory physical anchor coordinates, set the 30.00m–50.00m geofence radius, and manage class schedules.
+            Calibrate laboratory physical anchor coordinates, set the geofence radius (30–50 m), and manage class schedules.
           </p>
         </div>
 
@@ -102,7 +102,7 @@ const LabEditor: React.FC<LabEditorProps> = ({ lab, onSave }) => {
           variant="primary"
           size="md"
           onClick={handleSaveGeofence}
-          className="font-mono text-xs gap-2 shadow-xs cursor-pointer self-start sm:self-auto"
+          className="text-xs gap-2 shadow-xs cursor-pointer self-start sm:self-auto"
         >
           <Shield className="w-3.5 h-3.5" />
           Save Geofence Settings
@@ -125,7 +125,7 @@ const LabEditor: React.FC<LabEditorProps> = ({ lab, onSave }) => {
               <MapPin className="w-4 h-4 text-action" />
               Interactive OpenStreetMap & Geofence Perimeter
             </span>
-            <span className="font-mono text-[11px] bg-surface-low px-2 py-0.5 rounded border border-hairline">
+            <span className="text-xs bg-surface-low px-2 py-0.5 rounded border border-hairline">
               Radius: {radiusM.toFixed(1)}m
             </span>
           </div>
@@ -161,8 +161,8 @@ const LabEditor: React.FC<LabEditorProps> = ({ lab, onSave }) => {
             </MapContainer>
           </div>
 
-          <p className="text-[11px] text-ink-muted italic">
-            Student QR claims and remote time-outs are validated against this geodesic perimeter using the Haversine formula (SPEC.md Section 4).
+          <p className="text-xs text-ink-muted italic">
+            Seat claims and remote time-outs are checked against this circle around the lab.
           </p>
         </div>
 
@@ -184,7 +184,7 @@ const LabEditor: React.FC<LabEditorProps> = ({ lab, onSave }) => {
                 size="sm"
                 onClick={handleSnapBrowserGps}
                 isLoading={isCalibratingGps}
-                className="w-full font-mono text-xs gap-1.5"
+                className="w-full text-xs gap-1.5"
               >
                 <Compass className="w-3.5 h-3.5 text-action" />
                 Use Current Browser GPS Position
@@ -197,7 +197,7 @@ const LabEditor: React.FC<LabEditorProps> = ({ lab, onSave }) => {
                   step="0.000001"
                   value={lat}
                   onChange={(e) => setLat(parseFloat(e.target.value) || 0)}
-                  className="font-mono text-xs"
+                  className="text-xs"
                 />
 
                 <Input
@@ -206,7 +206,7 @@ const LabEditor: React.FC<LabEditorProps> = ({ lab, onSave }) => {
                   step="0.000001"
                   value={lng}
                   onChange={(e) => setLng(parseFloat(e.target.value) || 0)}
-                  className="font-mono text-xs"
+                  className="text-xs"
                 />
               </div>
 
@@ -233,14 +233,14 @@ const LabEditor: React.FC<LabEditorProps> = ({ lab, onSave }) => {
                   className="w-full py-1"
                 />
 
-                <div className="flex justify-between text-[10px] font-mono text-ink-muted">
+                <div className="flex justify-between text-xs text-ink-muted">
                   <span>30.0m (Tight Room)</span>
                   <span>40.0m</span>
                   <span>50.0m (Default)</span>
                 </div>
               </div>
 
-              <div className="p-3 bg-surface-low rounded-lg border border-hairline text-[11px] text-ink-muted leading-relaxed">
+              <div className="p-3 bg-surface-low rounded-lg border border-hairline text-xs text-ink-muted leading-relaxed">
                 Configuring between <strong>30.00 m</strong> and <strong>50.00 m</strong> accounts for indoor GPS multipath drift and structural walls while preventing remote claims from outside the campus building.
               </div>
             </div>
@@ -271,12 +271,12 @@ export const CustodianLabSettingsPage: React.FC = () => {
               Laboratory Class Schedules ({currentLab.room_name})
             </h2>
           </div>
-          <span className="text-xs font-mono text-ink-muted">{labSchedules.length} Scheduled Blocks</span>
+          <span className="text-xs text-ink-muted">{labSchedules.length} Scheduled Blocks</span>
         </div>
 
         <Card noPadding className="border border-hairline shadow-sm overflow-hidden">
           <Table>
-            <TableHeader className="bg-surface-low border-b border-hairline text-ink-muted font-mono uppercase text-[10px] tracking-wider select-none">
+            <TableHeader className="bg-surface-low border-b border-hairline text-ink-muted uppercase text-xs tracking-wider select-none">
               <TableRow>
                 <TableHead className="py-3 px-4">Subject Code & Course</TableHead>
                 <TableHead className="py-3 px-4">Instructor</TableHead>
@@ -311,7 +311,7 @@ export const CustodianLabSettingsPage: React.FC = () => {
                   </TableCell>
 
                   <TableCell className="py-3 px-4">
-                    <span className="px-2 py-0.5 rounded-full text-[10px] font-mono font-semibold bg-status-teal-bg text-status-teal-text border border-status-teal-dot/30">
+                    <span className="px-2 py-0.5 rounded-full text-xs font-semibold bg-status-teal-bg text-status-teal-text border border-status-teal-dot/30">
                       SCHEDULE ACTIVE
                     </span>
                   </TableCell>

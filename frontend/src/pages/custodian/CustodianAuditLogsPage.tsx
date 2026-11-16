@@ -30,6 +30,7 @@ import {
   EmptyDescription,
 } from '../../components/ui/empty';
 import { toast } from 'sonner';
+import { flagReasonLabel } from '../../lib/utils';
 import {
   Search,
   Monitor,
@@ -119,7 +120,7 @@ export const CustodianAuditLogsPage: React.FC = () => {
             Equipment Accountability Audit Trail
           </h1>
           <p className="text-xs text-ink-muted mt-0.5">
-            Cross-terminal historical log to trace hardware damage, missing peripherals, or unauthorized PC usage (FR-08).
+            See who used each computer and when, to trace damaged or missing equipment.
           </p>
         </div>
 
@@ -127,7 +128,7 @@ export const CustodianAuditLogsPage: React.FC = () => {
           variant="primary"
           size="md"
           onClick={handleExportAuditCsv}
-          className="font-mono text-xs gap-2 shadow-xs cursor-pointer self-start sm:self-auto"
+          className="text-xs gap-2 shadow-xs cursor-pointer self-start sm:self-auto"
         >
           <Download className="w-3.5 h-3.5" />
           Export Audit Log (CSV)
@@ -139,14 +140,14 @@ export const CustodianAuditLogsPage: React.FC = () => {
         <div className="grid grid-cols-1 sm:grid-cols-12 gap-3">
           {/* Workstation Selector */}
           <div className="sm:col-span-5">
-            <label className="block text-[11px] font-mono uppercase text-ink-muted mb-1 font-semibold">
+            <label className="block text-xs uppercase text-ink-muted mb-1 font-semibold">
               Filter by Workstation
             </label>
             <Select
               value={selectedWorkstationId}
               onValueChange={(val) => setSelectedWorkstationId(val || 'ALL')}
             >
-              <SelectTrigger className="w-full text-xs font-mono h-8 bg-surface border-outline text-ink">
+              <SelectTrigger className="w-full text-xs h-8 bg-surface border-outline text-ink">
                 <SelectValue placeholder={`All Workstations (PC-01 – PC-${labWorkstations.length.toString().padStart(2, '0')})`} />
               </SelectTrigger>
               <SelectContent>
@@ -166,7 +167,7 @@ export const CustodianAuditLogsPage: React.FC = () => {
 
           {/* Search Input */}
           <div className="sm:col-span-7">
-            <label className="block text-[11px] font-mono uppercase text-ink-muted mb-1 font-semibold">
+            <label className="block text-xs uppercase text-ink-muted mb-1 font-semibold">
               Search by Student Name or ID
             </label>
             <InputGroup className="bg-surface border-outline h-8">
@@ -187,8 +188,21 @@ export const CustodianAuditLogsPage: React.FC = () => {
 
       {/* Audit Data Table */}
       <Card noPadding className="border border-hairline shadow-sm overflow-hidden">
+        {filteredSessions.length === 0 ? (
+          <Empty className="py-12">
+            <EmptyMedia>
+              <FileSpreadsheet className="w-8 h-8 text-ink-muted/50" />
+            </EmptyMedia>
+            <EmptyHeader>
+              <EmptyTitle className="font-semibold text-ink text-sm">No Hardware Usage Records</EmptyTitle>
+              <EmptyDescription className="text-xs text-ink-muted">
+                No records match the selected terminal or search criteria.
+              </EmptyDescription>
+            </EmptyHeader>
+          </Empty>
+        ) : (
         <Table>
-          <TableHeader className="bg-surface-low border-b border-hairline text-ink-muted font-mono uppercase text-[10px] tracking-wider select-none">
+          <TableHeader className="bg-surface-low border-b border-hairline text-ink-muted uppercase text-xs tracking-wider select-none">
             <TableRow>
               <TableHead className="py-3 px-4">Terminal</TableHead>
               <TableHead className="py-3 px-4">Accountable Student</TableHead>
@@ -200,24 +214,7 @@ export const CustodianAuditLogsPage: React.FC = () => {
             </TableRow>
           </TableHeader>
           <TableBody className="divide-y divide-hairline">
-            {filteredSessions.length === 0 ? (
-              <TableRow>
-                <TableCell colSpan={7} className="py-12 text-center text-ink-muted">
-                  <Empty>
-                    <EmptyMedia>
-                      <FileSpreadsheet className="w-8 h-8 text-ink-muted/50" />
-                    </EmptyMedia>
-                    <EmptyHeader>
-                      <EmptyTitle className="font-semibold text-ink text-sm">No Hardware Usage Records</EmptyTitle>
-                      <EmptyDescription className="text-xs text-ink-muted">
-                        No records match the selected terminal or search criteria.
-                      </EmptyDescription>
-                    </EmptyHeader>
-                  </Empty>
-                </TableCell>
-              </TableRow>
-            ) : (
-              filteredSessions.map((session) => {
+            {filteredSessions.map((session) => {
                 const inMs = new Date(session.time_in).getTime();
                 const outMs = session.time_out ? new Date(session.time_out).getTime() : now;
                 const durationMins = Math.round((outMs - inMs) / 60000);
@@ -238,18 +235,18 @@ export const CustodianAuditLogsPage: React.FC = () => {
                     {/* Student */}
                     <TableCell className="py-3 px-4">
                       <div className="font-semibold text-ink">{session.user_name}</div>
-                      <div className="text-[11px] font-mono text-ink-muted">
+                      <div className="text-xs font-mono text-ink-muted">
                         {session.student_id || 'ID Pending'}
                       </div>
                     </TableCell>
 
                     {/* Time In / Out */}
-                    <TableCell className="py-3 px-4 font-mono text-[11px] text-ink-secondary">
-                      <div>In: {new Date(session.time_in).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</div>
+                    <TableCell className="py-3 px-4 font-mono text-xs text-ink-secondary">
+                      <div>In: {new Date(session.time_in).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}</div>
                       <div className="text-ink-muted">
                         Out:{' '}
                         {session.time_out
-                          ? new Date(session.time_out).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+                          ? new Date(session.time_out).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
                           : 'In Session'}
                       </div>
                     </TableCell>
@@ -265,10 +262,10 @@ export const CustodianAuditLogsPage: React.FC = () => {
                     </TableCell>
 
                     {/* Integrity Flag */}
-                    <TableCell className="py-3 px-4 font-mono text-[11px]">
+                    <TableCell className="py-3 px-4 text-xs">
                       {session.is_flagged ? (
                         <span className="text-status-red-text font-semibold">
-                          {session.flag_reason}
+                          {flagReasonLabel(session.flag_reason)}
                         </span>
                       ) : (
                         <span className="text-status-teal-text font-medium flex items-center gap-1">
@@ -284,10 +281,10 @@ export const CustodianAuditLogsPage: React.FC = () => {
                     </TableCell>
                   </TableRow>
                 );
-              })
-            )}
+              })}
           </TableBody>
         </Table>
+        )}
       </Card>
     </div>
   );
