@@ -9,11 +9,9 @@ import {
   CardTitle,
   CardDescription,
   CardContent,
-  CardFooter,
 } from '@/components/ui/card';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Badge } from '@/components/ui/badge';
-import { Separator } from '@/components/ui/separator';
 import { ShieldCheck, UserCheck, Terminal, ArrowRight, Radio, AlertCircle } from 'lucide-react';
 
 export const LoginPage: React.FC = () => {
@@ -125,16 +123,10 @@ export const LoginPage: React.FC = () => {
               )}
 
               <Button type="submit" variant="primary" size="lg" className="w-full mt-2">
-                Sign In to SmartLab
+                Sign In
               </Button>
             </form>
           </CardContent>
-          <Separator className="bg-hairline" />
-          <CardFooter className="p-4 bg-surface-low/50 text-center justify-center">
-            <span className="text-xs text-ink-muted">
-              Standard Philippine Data Privacy Act (RA 10173) Compliant
-            </span>
-          </CardFooter>
         </Card>
 
         {/* Quick Demo Personas Selector */}
