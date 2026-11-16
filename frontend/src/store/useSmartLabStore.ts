@@ -15,15 +15,13 @@ import type {
   Workstation,
   ClassSchedule,
   AttendanceSession,
-  TelemetryLog,
   KioskAckPayload,
   WSMessage,
-  ReviewState,
+  SmartLabState,
 } from '../types/domain';
-import { calculateHaversineMeters } from '../lib/geo';
 import { normalizeRfidUid } from '../lib/crypto';
+import { applyTap, applyClaim, applyRemoteTimeout, applyReview, applyTicker, type TickerAction } from '../lib/machine';
 import {
-  findActiveSchedule,
   validateSchedule,
   validatePcNumber,
   workstationDeleteBlock,
@@ -227,19 +225,6 @@ const SEED_SCHEDULES: ClassSchedule[] = [
 
 const SEED_SESSIONS: AttendanceSession[] = [];
 
-interface SmartLabState {
-  currentUser: User | null;
-  users: User[];
-  labs: Laboratory[];
-  workstations: Workstation[];
-  schedules: ClassSchedule[];
-  sessions: AttendanceSession[];
-  telemetryLogs: TelemetryLog[];
-  lastKioskAck: KioskAckPayload | null;
-  lastTapRecord: { kioskId: string; rfidUid: string; timestampMs: number } | null;
-  selectedLabId: string;
-}
-
 // Bump version when seed data changes so stale localStorage state is discarded.
 const STORAGE_KEY = 'smartlab_v3_cisc_lab25_state';
 const BROADCAST_CHANNEL_NAME = 'smartlab_v1_broadcast_channel';
@@ -388,234 +373,19 @@ function useSmartLabStoreValue() {
   // -------------------------------------------------------------------------
   const simulateKioskTap = useCallback(
     (kioskId: string, rawUid: string, recordedAtMs?: number, ignoreSchedule = false): KioskAckPayload => {
-      const nowMs = recordedAtMs || Date.now();
-      const normUid = normalizeRfidUid(rawUid);
-
-      let ackResult: KioskAckPayload = {
-        status: 'INVALID_CARD',
-        student_name: 'UNKNOWN CARD',
-        lcd_line_1: 'ACCESS DENIED',
-        lcd_line_2: 'UNREGISTERED UID',
-        beep_pattern: 'ERROR_TRIPLE',
-      };
-
+      let ack!: KioskAckPayload;
       updateStateAndBroadcast((prev) => {
-        const lab = prev.labs.find((l) => l.kiosk_id === kioskId) || prev.labs[0];
-
-        // 1. Check active schedule for this lab
-        const activeSched = ignoreSchedule
-          ? prev.schedules.find((s) => s.lab_id === lab.id)
-          : findActiveSchedule(prev.schedules, lab.id, nowMs);
-        if (!activeSched) {
-          ackResult = {
-            status: 'NO_SCHEDULE',
-            student_name: 'NO ACTIVE CLASS',
-            lcd_line_1: 'NO ACTIVE CLASS',
-            lcd_line_2: 'SCHEDULE VACANT',
-            beep_pattern: 'ERROR_TRIPLE',
-          };
-          return {
-            ...prev,
-            lastKioskAck: ackResult,
-            lastTapRecord: { kioskId, rfidUid: normUid, timestampMs: nowMs },
-          };
-        }
-
-        // 2. Identify user by RFID UID hash match
-        const student = prev.users.find(
-          (u) => u.rfid_uid_hash && normalizeRfidUid(u.rfid_uid_hash) === normUid,
-        );
-
-        if (!student) {
-          ackResult = {
-            status: 'INVALID_CARD',
-            student_name: 'UNKNOWN CARD',
-            lcd_line_1: 'ACCESS DENIED',
-            lcd_line_2: 'UNREGISTERED UID',
-            beep_pattern: 'ERROR_TRIPLE',
-          };
-          return {
-            ...prev,
-            lastKioskAck: ackResult,
-            lastTapRecord: { kioskId, rfidUid: normUid, timestampMs: nowMs },
-          };
-        }
-
-        // Student name formatted for 16x2 LCD (e.g. "Velasco, K.")
-        const nameParts = student.full_name.split(' ');
-        const lastName = nameParts[nameParts.length - 1];
-        const initial = nameParts[0].charAt(0);
-        const lcdName = `${lastName}, ${initial}.`;
-
-        // 3. Find if student has an existing active session
-        const existingSessionIndex = prev.sessions.findIndex(
-          (s) =>
-            s.user_id === student.id &&
-            (s.status === 'PENDING_SEAT' ||
-              s.status === 'OCCUPIED' ||
-              s.status === 'AWAITING_TIMEOUT'),
-        );
-
-        if (existingSessionIndex !== -1) {
-          const session = prev.sessions[existingSessionIndex];
-
-          // Scenario A: In PENDING_SEAT
-          if (session.status === 'PENDING_SEAT') {
-            const timeInMs = new Date(session.time_in).getTime();
-            const elapsedMins = (nowMs - timeInMs) / 60000;
-
-            if (elapsedMins <= 10) {
-              // Idempotent re-tap within 10 minutes -> ALREADY_CHECKED_IN
-              ackResult = {
-                status: 'ALREADY_CHECKED_IN',
-                student_name: lcdName,
-                lcd_line_1: 'ALREADY CHECKED IN',
-                lcd_line_2: 'CLAIM PC VIA QR',
-                beep_pattern: 'SHORT_DOUBLE',
-              };
-              return {
-                ...prev,
-                lastKioskAck: ackResult,
-                lastTapRecord: { kioskId, rfidUid: normUid, timestampMs: nowMs },
-              };
-            } else {
-              // Tap after 10m without ever claiming -> UNVERIFIED_EXIT
-              const updatedSession: AttendanceSession = {
-                ...session,
-                status: 'UNVERIFIED_EXIT',
-                time_out: new Date(nowMs).toISOString(),
-                is_flagged: true,
-                flag_reason: 'UNCLAIMED_SEAT_EXIT',
-                review_status: 'PENDING_REVIEW',
-              };
-              const newSessions = [...prev.sessions];
-              newSessions[existingSessionIndex] = updatedSession;
-
-              ackResult = {
-                status: 'CHECKED_OUT',
-                student_name: lcdName,
-                lcd_line_1: 'UNCLAIMED EXIT',
-                lcd_line_2: 'FLAGGED FOR REVIEW',
-                beep_pattern: 'ERROR_TRIPLE',
-              };
-              return {
-                ...prev,
-                sessions: newSessions,
-                lastKioskAck: ackResult,
-                lastTapRecord: { kioskId, rfidUid: normUid, timestampMs: nowMs },
-              };
-            }
-          }
-
-          // Scenario B: Normal Door Tap-Out from OCCUPIED
-          if (session.status === 'OCCUPIED') {
-            const updatedSession: AttendanceSession = {
-              ...session,
-              status: 'COMPLETED',
-              time_out: new Date(nowMs).toISOString(),
-            };
-            const newSessions = [...prev.sessions];
-            newSessions[existingSessionIndex] = updatedSession;
-
-            // Free the workstation
-            const newWorkstations = prev.workstations.map((ws) =>
-              ws.id === session.workstation_id
-                ? { ...ws, status: 'AVAILABLE' as const, current_session_id: undefined, current_user_name: undefined }
-                : ws,
-            );
-
-            ackResult = {
-              status: 'CHECKED_OUT',
-              student_name: lcdName,
-              lcd_line_1: 'CHECKED OUT',
-              lcd_line_2: 'HAVE A GREAT DAY',
-              beep_pattern: 'LONG_DOUBLE',
-            };
-            return {
-              ...prev,
-              sessions: newSessions,
-              workstations: newWorkstations,
-              lastKioskAck: ackResult,
-              lastTapRecord: { kioskId, rfidUid: normUid, timestampMs: nowMs },
-            };
-          }
-
-          // Scenario C: Tapped out from AWAITING_TIMEOUT
-          if (session.status === 'AWAITING_TIMEOUT') {
-            const updatedSession: AttendanceSession = {
-              ...session,
-              status: 'COMPLETED',
-              time_out: new Date(nowMs).toISOString(),
-            };
-            const newSessions = [...prev.sessions];
-            newSessions[existingSessionIndex] = updatedSession;
-
-            ackResult = {
-              status: 'CHECKED_OUT',
-              student_name: lcdName,
-              lcd_line_1: 'CHECKED OUT (GRACE)',
-              lcd_line_2: 'ATTENDANCE SAVED',
-              beep_pattern: 'LONG_DOUBLE',
-            };
-            return {
-              ...prev,
-              sessions: newSessions,
-              lastKioskAck: ackResult,
-              lastTapRecord: { kioskId, rfidUid: normUid, timestampMs: nowMs },
-            };
-          }
-        }
-
-        // 4. New Tap-In (no active session): Evaluate Anti-Proxy Cadence (< 2000 ms)
-        let isFlagged = false;
-        let flagReason: string | undefined;
-        let reviewStatus: ReviewState = 'NONE';
-        let cadenceDeltaMs: number | undefined;
-
-        if (prev.lastTapRecord && prev.lastTapRecord.kioskId === kioskId) {
-          const delta = nowMs - prev.lastTapRecord.timestampMs;
-          if (delta >= 0 && delta < 2000 && prev.lastTapRecord.rfidUid !== normUid) {
-            isFlagged = true;
-            flagReason = 'RAPID_CADENCE_PROXY';
-            reviewStatus = 'PENDING_REVIEW';
-            cadenceDeltaMs = delta;
-          }
-        }
-
-        const newSession: AttendanceSession = {
-          id: `sess-${Date.now()}-${Math.random().toString(36).substring(2, 7)}`,
-          user_id: student.id,
-          user_name: student.full_name,
-          student_id: student.student_id,
-          schedule_id: activeSched.id,
-          subject_code: activeSched.subject_code,
-          lab_id: lab.id,
-          room_name: lab.room_name,
-          time_in: new Date(nowMs).toISOString(),
-          status: 'PENDING_SEAT',
-          is_flagged: isFlagged,
-          flag_reason: flagReason,
-          review_status: reviewStatus,
-          cadence_delta_ms: cadenceDeltaMs,
-        };
-
-        ackResult = {
-          status: 'CHECKED_IN',
-          student_name: lcdName,
-          lcd_line_1: 'CHECKED IN',
-          lcd_line_2: 'SCAN PC QR CODE',
-          beep_pattern: 'SHORT_DOUBLE',
-        };
-
-        return {
-          ...prev,
-          sessions: [newSession, ...prev.sessions],
-          lastKioskAck: ackResult,
-          lastTapRecord: { kioskId, rfidUid: normUid, timestampMs: nowMs },
-        };
+        const result = applyTap(prev, {
+          kioskId,
+          rawUid,
+          nowMs: recordedAtMs || Date.now(),
+          ignoreSchedule,
+          newSessionId: `sess-${Date.now()}-${Math.random().toString(36).substring(2, 7)}`,
+        });
+        ack = result.ack;
+        return result.state;
       });
-
-      return ackResult;
+      return ack;
     },
     [updateStateAndBroadcast],
   );
@@ -625,91 +395,16 @@ function useSmartLabStoreValue() {
   // -------------------------------------------------------------------------
   const claimWorkstation = useCallback(
     async (sessionId: string, qrToken: string, lat: number, lng: number) => {
-      let resultSuccess = false;
-      let errorMsg = '';
-
+      let error: string | null = null;
       updateStateAndBroadcast((prev) => {
-        const session = prev.sessions.find((s) => s.id === sessionId);
-        if (!session) {
-          errorMsg = 'Session not found';
+        const result = applyClaim(prev, sessionId, qrToken, lat, lng);
+        if (!result.ok) {
+          error = result.error;
           return prev;
         }
-
-        const workstation = prev.workstations.find((w) => w.qr_token === qrToken);
-        if (!workstation) {
-          errorMsg = 'Invalid workstation QR token';
-          return prev;
-        }
-
-        if (workstation.status === 'OCCUPIED') {
-          errorMsg = `PC-${workstation.pc_number} is already occupied by another student`;
-          return prev;
-        }
-
-        if (workstation.status === 'MAINTENANCE') {
-          errorMsg = `PC-${workstation.pc_number} is currently under maintenance`;
-          return prev;
-        }
-
-        const lab = prev.labs.find((l) => l.id === workstation.lab_id) || prev.labs[0];
-        const distanceM = calculateHaversineMeters(
-          lat,
-          lng,
-          lab.location_lat,
-          lab.location_lng,
-        );
-
-        // Geofence check
-        const geofenceBreached = distanceM > lab.geofence_radius_m;
-
-        // Preserve previous rapid tap flag if present; otherwise set geofence flag
-        const isFlagged = session.is_flagged || geofenceBreached;
-        const flagReason =
-          session.flag_reason || (geofenceBreached ? 'GEOFENCE_CLAIM_EXCEEDED' : undefined);
-        const reviewStatus: ReviewState =
-          session.review_status !== 'NONE'
-            ? session.review_status
-            : geofenceBreached
-            ? 'PENDING_REVIEW'
-            : 'NONE';
-
-        const updatedSession: AttendanceSession = {
-          ...session,
-          workstation_id: workstation.id,
-          pc_number: workstation.pc_number,
-          claim_lat: lat,
-          claim_lng: lng,
-          distance_m: distanceM,
-          status: 'OCCUPIED',
-          is_flagged: isFlagged,
-          flag_reason: flagReason,
-          review_status: reviewStatus,
-        };
-
-        const updatedWorkstations = prev.workstations.map((ws) =>
-          ws.id === workstation.id
-            ? {
-                ...ws,
-                status: 'OCCUPIED' as const,
-                current_session_id: session.id,
-                current_user_name: session.user_name,
-              }
-            : ws,
-        );
-
-        const updatedSessions = prev.sessions.map((s) => (s.id === session.id ? updatedSession : s));
-
-        resultSuccess = true;
-        return {
-          ...prev,
-          sessions: updatedSessions,
-          workstations: updatedWorkstations,
-        };
+        return result.state;
       });
-
-      if (!resultSuccess) {
-        throw new Error(errorMsg);
-      }
+      if (error) throw new Error(error);
     },
     [updateStateAndBroadcast],
   );
@@ -719,64 +414,16 @@ function useSmartLabStoreValue() {
   // -------------------------------------------------------------------------
   const submitRemoteTimeout = useCallback(
     async (sessionId: string, lat: number, lng: number) => {
-      let resultSuccess = false;
-      let errorMsg = '';
-
+      let error: string | null = null;
       updateStateAndBroadcast((prev) => {
-        const session = prev.sessions.find((s) => s.id === sessionId);
-        if (!session) {
-          errorMsg = 'Session not found';
+        const result = applyRemoteTimeout(prev, sessionId, lat, lng, Date.now());
+        if (!result.ok) {
+          error = result.error;
           return prev;
         }
-
-        if (session.status !== 'AWAITING_TIMEOUT') {
-          errorMsg = 'Remote time-out is only allowed during the Awaiting Time-Out grace window';
-          return prev;
-        }
-
-        const lab = prev.labs.find((l) => l.id === session.lab_id) || prev.labs[0];
-        const distanceM = calculateHaversineMeters(
-          lat,
-          lng,
-          lab.location_lat,
-          lab.location_lng,
-        );
-
-        const geofenceBreached = distanceM > lab.geofence_radius_m;
-        const isFlagged = session.is_flagged || geofenceBreached;
-        const flagReason =
-          session.flag_reason || (geofenceBreached ? 'GEOFENCE_TIMEOUT_EXCEEDED' : undefined);
-        const reviewStatus: ReviewState =
-          session.review_status !== 'NONE'
-            ? session.review_status
-            : geofenceBreached
-            ? 'PENDING_REVIEW'
-            : 'NONE';
-
-        const updatedSession: AttendanceSession = {
-          ...session,
-          time_out: new Date().toISOString(),
-          timeout_lat: lat,
-          timeout_lng: lng,
-          status: 'COMPLETED',
-          is_flagged: isFlagged,
-          flag_reason: flagReason,
-          review_status: reviewStatus,
-          distance_m: distanceM,
-        };
-
-        const updatedSessions = prev.sessions.map((s) => (s.id === session.id ? updatedSession : s));
-
-        resultSuccess = true;
-        return {
-          ...prev,
-          sessions: updatedSessions,
-        };
+        return result.state;
       });
-
-      if (!resultSuccess) {
-        throw new Error(errorMsg);
-      }
+      if (error) throw new Error(error);
     },
     [updateStateAndBroadcast],
   );
@@ -786,55 +433,7 @@ function useSmartLabStoreValue() {
   // -------------------------------------------------------------------------
   const reviewSession = useCallback(
     (sessionId: string, newReviewStatus: 'APPROVED' | 'REJECTED', overrideWorkstationId?: string) => {
-      updateStateAndBroadcast((prev) => {
-        const session = prev.sessions.find((s) => s.id === sessionId);
-        if (!session) return prev;
-
-        let updatedWorkstations = [...prev.workstations];
-        let newPcNumber = session.pc_number;
-        let newWorkstationId = session.workstation_id;
-
-        // If override workstation was selected
-        if (overrideWorkstationId && overrideWorkstationId !== session.workstation_id) {
-          const targetWs = prev.workstations.find((w) => w.id === overrideWorkstationId);
-          if (targetWs) {
-            // Free old workstation if occupied by this session
-            updatedWorkstations = updatedWorkstations.map((w) =>
-              w.id === session.workstation_id
-                ? { ...w, status: 'AVAILABLE', current_session_id: undefined, current_user_name: undefined }
-                : w,
-            );
-
-            // Assign new workstation
-            updatedWorkstations = updatedWorkstations.map((w) =>
-              w.id === targetWs.id
-                ? {
-                    ...w,
-                    status: 'OCCUPIED',
-                    current_session_id: session.id,
-                    current_user_name: session.user_name,
-                  }
-                : w,
-            );
-
-            newPcNumber = targetWs.pc_number;
-            newWorkstationId = targetWs.id;
-          }
-        }
-
-        const updatedSession: AttendanceSession = {
-          ...session,
-          workstation_id: newWorkstationId,
-          pc_number: newPcNumber,
-          review_status: newReviewStatus,
-        };
-
-        return {
-          ...prev,
-          sessions: prev.sessions.map((s) => (s.id === session.id ? updatedSession : s)),
-          workstations: updatedWorkstations,
-        };
-      });
+      updateStateAndBroadcast((prev) => applyReview(prev, sessionId, newReviewStatus, overrideWorkstationId));
     },
     [updateStateAndBroadcast],
   );
@@ -1023,55 +622,8 @@ function useSmartLabStoreValue() {
   // 1-Minute Server Ticker Operations
   // -------------------------------------------------------------------------
   const runTickerStep = useCallback(
-    (action: 'expire_pending_10m' | 'class_end_release' | 'expire_grace_30m') => {
-      updateStateAndBroadcast((prev) => {
-        if (action === 'expire_pending_10m') {
-          // Expire all PENDING_SEAT sessions
-          return {
-            ...prev,
-            sessions: prev.sessions.map((s) =>
-              s.status === 'PENDING_SEAT' ? { ...s, status: 'EXPIRED' as const } : s,
-            ),
-          };
-        }
-
-        if (action === 'class_end_release') {
-          // Class ended: transition OCCUPIED to AWAITING_TIMEOUT, release PCs to AVAILABLE
-          const newSessions = prev.sessions.map((s) =>
-            s.status === 'OCCUPIED' ? { ...s, status: 'AWAITING_TIMEOUT' as const } : s,
-          );
-          const newWorkstations = prev.workstations.map((ws) =>
-            ws.status === 'OCCUPIED'
-              ? { ...ws, status: 'AVAILABLE' as const, current_session_id: undefined, current_user_name: undefined }
-              : ws,
-          );
-          return {
-            ...prev,
-            sessions: newSessions,
-            workstations: newWorkstations,
-          };
-        }
-
-        if (action === 'expire_grace_30m') {
-          // 30-min grace expired: transition AWAITING_TIMEOUT to UNVERIFIED_EXIT
-          return {
-            ...prev,
-            sessions: prev.sessions.map((s) =>
-              s.status === 'AWAITING_TIMEOUT'
-                ? {
-                    ...s,
-                    status: 'UNVERIFIED_EXIT' as const,
-                    is_flagged: true,
-                    flag_reason: s.flag_reason || 'GRACE_TIMEOUT_EXPIRED',
-                    review_status: 'PENDING_REVIEW' as const,
-                  }
-                : s,
-            ),
-          };
-        }
-
-        return prev;
-      });
+    (action: TickerAction) => {
+      updateStateAndBroadcast((prev) => applyTicker(prev, action));
     },
     [updateStateAndBroadcast],
   );

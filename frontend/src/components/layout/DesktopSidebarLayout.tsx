@@ -72,20 +72,21 @@ export const DesktopSidebarLayout: React.FC<DesktopSidebarLayoutProps> = ({
           <div className="leading-tight">
             <div className="font-display font-bold text-sm text-ink tracking-tight flex items-center gap-1.5">
               <span>SmartLab</span>
-              <Badge
-                variant="outline"
-                className={cn(
-                  'text-xs font-mono px-1.5 py-0 h-4 font-semibold',
-                  role === 'INSTRUCTOR'
-                    ? 'bg-status-amber-bg text-status-amber-text border-status-amber-dot/30'
-                    : 'bg-status-teal-bg text-status-teal-text border-status-teal-dot/30',
-                )}
-              >
-                {role}
-              </Badge>
             </div>
             <p className="text-xs text-ink-muted">Laboratory Platform</p>
           </div>
+        </div>
+
+        {/* Role Section */}
+        <div className="px-5 py-3 border-b border-hairline flex items-center justify-center bg-surface">
+          <span
+            className={cn(
+              'font-display text-sm font-bold uppercase tracking-widest',
+              role === 'INSTRUCTOR' ? 'text-status-amber-text' : 'text-status-teal-text',
+            )}
+          >
+            {role}
+          </span>
         </div>
 
         {/* Navigation Items */}

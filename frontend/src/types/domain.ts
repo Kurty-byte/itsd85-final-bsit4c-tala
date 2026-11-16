@@ -121,3 +121,16 @@ export interface WSMessage<T = unknown> {
   event: WSEventType;
   payload: T;
 }
+
+export interface SmartLabState {
+  currentUser: User | null;
+  users: User[];
+  labs: Laboratory[];
+  workstations: Workstation[];
+  schedules: ClassSchedule[];
+  sessions: AttendanceSession[];
+  telemetryLogs: TelemetryLog[];
+  lastKioskAck: KioskAckPayload | null;
+  lastTapRecord: { kioskId: string; rfidUid: string; timestampMs: number } | null;
+  selectedLabId: string;
+}
