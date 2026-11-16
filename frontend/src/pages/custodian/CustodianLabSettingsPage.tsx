@@ -17,7 +17,7 @@ import {
   SelectValue,
 } from '@/components/ui/select';
 import { Modal } from '@/components/app/modal';
-import { LaboratoriesPanel } from './LaboratoriesPanel';
+import { LaboratoriesPanel, type LabFormState } from './LaboratoriesPanel';
 import { RosterDrawer } from '@/components/app/roster-drawer';
 import { rosterOf } from '../../lib/admin';
 import { findActiveSchedule, type ScheduleInput } from '../../lib/schedule';
@@ -71,11 +71,13 @@ function MapViewUpdater({ center }: { center: [number, number] }) {
 }
 
 interface LabEditorProps {
+  onAddLab: () => void;
+  labsTable: React.ReactNode;
   lab: Laboratory;
   onSave: (labId: string, lat: number, lng: number, radiusM: number) => void;
 }
 
-const LabEditor: React.FC<LabEditorProps> = ({ lab, onSave }) => {
+const LabEditor: React.FC<LabEditorProps & { lab: Laboratory; onSave: (labId: string, lat: number, lng: number, radiusM: number) => void }> = ({ lab, onSave, onAddLab, labsTable }) => {
   const [lat, setLat] = useState<number>(lab.location_lat);
   const [lng, setLng] = useState<number>(lab.location_lng);
   const [radiusM, setRadiusM] = useState<number>(lab.geofence_radius_m);
@@ -120,15 +122,23 @@ const LabEditor: React.FC<LabEditorProps> = ({ lab, onSave }) => {
           </p>
         </div>
 
-        <Button
-          variant="primary"
-          onClick={handleSaveGeofence}
-          className="text-xs gap-2 shadow-xs cursor-pointer self-start sm:self-auto"
-        >
-          <Shield className="w-3.5 h-3.5" />
-          Save Geofence Settings
-        </Button>
+        <div className="flex items-center gap-2 self-start sm:self-auto">
+          <Button variant="subtle" onClick={onAddLab} className="text-xs gap-2 shadow-xs cursor-pointer">
+            <Plus className="w-3.5 h-3.5" />
+            Add Laboratory
+          </Button>
+          <Button
+            variant="primary"
+            onClick={handleSaveGeofence}
+            className="text-xs gap-2 shadow-xs cursor-pointer"
+          >
+            <Shield className="w-3.5 h-3.5" />
+            Save Geofence Settings
+          </Button>
+        </div>
       </div>
+
+      {labsTable}
 
       {saveNotice && (
         <Alert className="border-status-teal-dot/40 bg-status-teal-bg text-status-teal-text">
@@ -282,6 +292,7 @@ const LabEditor: React.FC<LabEditorProps> = ({ lab, onSave }) => {
 export const CustodianLabSettingsPage: React.FC = () => {
   const { state, currentLab, updateLabGeofence, addSchedule, updateSchedule, deleteSchedule } =
     useSmartLabStore();
+  const [labForm, setLabForm] = useState<LabFormState | null>(null);
 
   // Schedules for this lab
   const labSchedules = state.schedules.filter((s) => s.lab_id === currentLab.id);
@@ -349,9 +360,13 @@ export const CustodianLabSettingsPage: React.FC = () => {
 
   return (
     <div className="space-y-6 max-w-7xl mx-auto font-sans">
-      <LaboratoriesPanel />
-
-      <LabEditor key={currentLab.id} lab={currentLab} onSave={updateLabGeofence} />
+      <LabEditor
+        key={currentLab.id}
+        lab={currentLab}
+        onSave={updateLabGeofence}
+        onAddLab={() => setLabForm({ id: null, room_name: '', kiosk_id: '' })}
+        labsTable={<LaboratoriesPanel form={labForm} setForm={setLabForm} />}
+      />
 
       {/* Class Schedules for this Laboratory */}
       <div className="space-y-3 pt-4 border-t border-hairline">

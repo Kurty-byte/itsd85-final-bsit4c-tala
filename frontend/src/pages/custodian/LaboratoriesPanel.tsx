@@ -11,28 +11,27 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@
 import { isActive, type LabInput } from '../../lib/admin';
 import type { Laboratory } from '../../types/domain';
 import { toast } from 'sonner';
-import { Building2, Pencil, Plus, Trash2 } from 'lucide-react';
+import { Building2, Pencil, Trash2 } from 'lucide-react';
 
 const INPUT_CLS = 'w-full h-8 px-2.5 text-xs bg-surface border-outline rounded-lg text-ink';
 
-interface FormState {
+export interface LabFormState {
   id: string | null; // null while adding
   room_name: string;
   kiosk_id: string;
 }
 
-export const LaboratoriesPanel: React.FC = () => {
+// The form state lives in the page so the header's Add Laboratory button can open it directly.
+export const LaboratoriesPanel: React.FC<{
+  form: LabFormState | null;
+  setForm: (f: LabFormState | null) => void;
+}> = ({ form, setForm }) => {
   const { state, currentLab, setSelectedLabId, addLab, updateLab, setLabActive, deleteLab } = useSmartLabStore();
 
-  const [form, setForm] = useState<FormState | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<Laboratory | null>(null);
   const [deleteError, setDeleteError] = useState<string | null>(null);
 
-  const openAdd = () => {
-    setFormError(null);
-    setForm({ id: null, room_name: '', kiosk_id: '' });
-  };
   const openEdit = (lab: Laboratory) => {
     setFormError(null);
     setForm({ id: lab.id, room_name: lab.room_name, kiosk_id: lab.kiosk_id });
@@ -59,6 +58,12 @@ export const LaboratoriesPanel: React.FC = () => {
     const newId = (result as { id?: string }).id;
     if (!form.id && newId) setSelectedLabId(newId);
     toast.success(form.id ? 'Laboratory updated' : 'Laboratory added. Set its map pin below.');
+    setFormError(null);
+    setForm(null);
+  };
+
+  const closeForm = () => {
+    setFormError(null);
     setForm(null);
   };
 
@@ -86,10 +91,6 @@ export const LaboratoriesPanel: React.FC = () => {
           <Building2 className="w-4 h-4 text-action" />
           <h2 className="font-display font-semibold text-sm text-ink">Laboratories</h2>
         </div>
-        <Button variant="primary" size="sm" onClick={openAdd} className="text-xs gap-1.5">
-          <Plus className="w-3.5 h-3.5" />
-          Add Laboratory
-        </Button>
       </div>
 
       <Card className="border border-hairline shadow-sm overflow-hidden">
@@ -163,7 +164,7 @@ export const LaboratoriesPanel: React.FC = () => {
 
       <Modal
         isOpen={form !== null}
-        onClose={() => setForm(null)}
+        onClose={closeForm}
         title={form?.id ? 'Edit Laboratory' : 'Add Laboratory'}
         subtitle={form?.id ? 'Map pin and geofence are edited below.' : 'It starts at the current lab\'s map pin with a 50 m geofence.'}
         maxWidth="sm:max-w-md"
@@ -199,7 +200,7 @@ export const LaboratoriesPanel: React.FC = () => {
               </Alert>
             )}
             <div className="flex justify-end gap-2 pt-1">
-              <Button type="button" variant="subtle" size="sm" onClick={() => setForm(null)}>
+              <Button type="button" variant="subtle" size="sm" onClick={closeForm}>
                 Cancel
               </Button>
               <Button type="submit" variant="primary" size="sm">
