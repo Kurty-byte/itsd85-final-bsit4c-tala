@@ -15,6 +15,8 @@
   4. **Unclaimed Seat Expiry (10-min Ticker Rule):** If a session remains in `PENDING_SEAT` for more than 10 minutes without claiming a workstation, the 1-minute ticker transitions it to `EXPIRED` (or if the student taps at the door after 10 minutes without ever claiming a PC, transitions to `UNVERIFIED_EXIT` with `flag_reason = 'UNCLAIMED_SEAT_EXIT'`).
   5. **Class `end_time` Ticker (1-min interval):** Automatically transitions active `OCCUPIED` sessions to `AWAITING_TIMEOUT` and immediately releases PC status to `AVAILABLE` for incoming classes.
   6. **30-Minute Grace Window:** Student can trigger Remote Time-Out (`PATCH /api/v1/attendance-sessions/{id}`) with GPS check to transition `AWAITING_TIMEOUT` to `COMPLETED` (flagging `GEOFENCE_TIMEOUT_EXCEEDED` if distance exceeds `geofence_radius_m`). If unclosed after 30 minutes, the 1-minute ticker transitions the session to `UNVERIFIED_EXIT` (`is_flagged = TRUE`, `review_status = 'PENDING_REVIEW'`).
+  7. **Inactive Accounts & Laboratories:** A tap from a user with `is_active = FALSE` is rejected (`INVALID_CARD`, LCD `ACCOUNT INACTIVE`). A tap on a `kiosk_id` that is unknown or belongs to a laboratory with `is_active = FALSE` is rejected (`NO_SCHEDULE`, LCD `UNKNOWN KIOSK` / `LAB INACTIVE`). No session is created in either case.
+  8. **Class Roster Check:** If the matched schedule has rows in `class_enrollments` and the student is not one of them, the tap-in still creates a `PENDING_SEAT` session but sets `is_flagged = TRUE`, `flag_reason = 'NOT_ON_ROSTER'`, `review_status = 'PENDING_REVIEW'` (flags never block check-in). A schedule with no enrollments is an open class and is never flagged for roster reasons. If the tap is also a `RAPID_CADENCE_PROXY` anomaly, `flag_reason` keeps `RAPID_CADENCE_PROXY`.
 
 ## 3. PostgreSQL 17 Database Schema (DDL Specification)
 
@@ -33,6 +35,8 @@ CREATE TABLE users (
     role user_role NOT NULL DEFAULT 'STUDENT',
     student_id VARCHAR(50) UNIQUE,
     rfid_uid_hash VARCHAR(64) UNIQUE,
+    is_active BOOLEAN NOT NULL DEFAULT TRUE,
+    must_change_password BOOLEAN NOT NULL DEFAULT FALSE,
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 CREATE UNIQUE INDEX idx_users_rfid_uid_hash ON users(rfid_uid_hash);
@@ -43,7 +47,8 @@ CREATE TABLE laboratories (
     room_name VARCHAR(100) NOT NULL,
     location_lat NUMERIC(10, 8) NOT NULL,
     location_lng NUMERIC(11, 8) NOT NULL,
-    geofence_radius_m NUMERIC(6, 2) NOT NULL DEFAULT 50.00
+    geofence_radius_m NUMERIC(6, 2) NOT NULL DEFAULT 50.00,
+    is_active BOOLEAN NOT NULL DEFAULT TRUE
 );
 
 CREATE TABLE workstations (
@@ -64,6 +69,13 @@ CREATE TABLE class_schedules (
     day_of_week INT NOT NULL CHECK (day_of_week BETWEEN 0 AND 6),
     start_time TIME NOT NULL,
     end_time TIME NOT NULL
+);
+
+CREATE TABLE class_enrollments (
+    schedule_id UUID NOT NULL REFERENCES class_schedules(id) ON DELETE CASCADE,
+    user_id UUID NOT NULL REFERENCES users(id),
+    enrolled_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    PRIMARY KEY (schedule_id, user_id)
 );
 
 CREATE TABLE attendance_sessions (
@@ -100,6 +112,7 @@ CREATE TABLE telemetry_logs (
 - **Password Hashing:** Argon2id / bcrypt with random per-user salt.
 - **RFID UID Hashing:** `HMAC-SHA256(normalized_uppercase_uid, RFID_HMAC_SECRET)` stored as a 64-character hex string in `users.rfid_uid_hash`.
 - **Anti-Proxy Cadence Formula:** $\Delta t_{\text{ms}} = \text{recorded\_at\_ms}_{\text{current}} - \text{recorded\_at\_ms}_{\text{previous}}$ evaluated per `kiosk_id` only when $\text{UID}_{\text{current}} \neq \text{UID}_{\text{previous}}$. Flags anomaly (`is_flagged = TRUE`, `flag_reason = 'RAPID_CADENCE_PROXY'`, `review_status = 'PENDING_REVIEW'`) if $\Delta t_{\text{ms}} < 2000\text{ ms}$.
+- **Temporary Passwords:** Accounts created by a custodian receive a random temporary password, hashed like any other password, returned to the creator exactly once, with `must_change_password = TRUE` until the user sets their own via `POST /api/v1/auth/change-password`.
 - **Geodesic Distance Formula:** Haversine formula computing distance $d$ in meters between student $(\text{lat}, \text{lng})$ and laboratory $(\text{location\_lat}, \text{location\_lng})$. Flags anomaly if $d > \text{geofence\_radius\_m}$ (default $50.00\text{ m}$, configurable between $30.00\text{ m}$ and $50.00\text{ m}$ per laboratory to account for indoor GPS drift).
 
 ## 5. MQTT Topic Contract & REST API Payloads
@@ -113,10 +126,22 @@ CREATE TABLE telemetry_logs (
   1. **Student QR Seat Claim:** `{ "action": "claim_seat", "qr_token": "pc-101-token-hash", "lat": 7.859612, "lng": 125.051522 }`
   2. **Student Remote Time-Out:** `{ "action": "remote_timeout", "lat": 7.859612, "lng": 125.051522 }`
   3. **Instructor Anomaly Review / Override:** `{ "action": "instructor_review", "review_status": "APPROVED" | "REJECTED", "workstation_id": "optional-override-uuid" }`
-- **`PATCH /api/v1/workstations/{id}`** Custodian maintenance/QR rotation schema:
-  `{ "status": "AVAILABLE" | "MAINTENANCE", "regenerate_qr": false }`
+- **`PATCH /api/v1/workstations/{id}`** Custodian maintenance/QR rotation/renumber schema:
+  `{ "status": "AVAILABLE" | "MAINTENANCE", "regenerate_qr": false, "pc_number": 7 }` (all fields optional)
+- **`POST /api/v1/workstations`** `{ "lab_id": "uuid", "pc_number": 16 }` (QR token generated server-side). **`DELETE /api/v1/workstations/{id}`**.
 - **`POST /api/v1/users/{id}/rfid`** Custodian card enrollment schema:
-  `{ "rfid_uid": "04A1B2C3" }`
+  `{ "rfid_uid": "04A1B2C3" }`. **`DELETE /api/v1/users/{id}/rfid`** unbinds the card. A card already bound to another user returns `409`.
+- **Laboratories (CUSTODIAN):** `GET/POST /api/v1/laboratories`, `PATCH/DELETE /api/v1/laboratories/{id}`.
+  Body: `{ "room_name": "CISC - Lab25", "kiosk_id": "kiosk-lab25", "location_lat": 7.8596, "location_lng": 125.0515, "geofence_radius_m": 50, "is_active": true }` (radius 30 to 50).
+- **Class schedules (CUSTODIAN):** `GET/POST /api/v1/class-schedules`, `PATCH/DELETE /api/v1/class-schedules/{id}`.
+  Body: `{ "lab_id", "instructor_id", "subject_code", "day_of_week", "start_time", "end_time" }`. Overlapping slots in the same lab and day return `422`.
+- **Class rosters:** `GET/PUT /api/v1/class-schedules/{id}/roster` with `{ "user_ids": ["uuid"] }`. Allowed for `CUSTODIAN`, or for the `INSTRUCTOR` who owns the schedule. Only active students.
+- **Users (CUSTODIAN):** `GET/POST /api/v1/users`, `PATCH/DELETE /api/v1/users/{id}`.
+  Body: `{ "full_name", "email", "role": "STUDENT" | "INSTRUCTOR", "student_id", "rfid_uid", "is_active" }`. `POST` returns `{ "user": {...}, "temporary_password": "..." }` once.
+- **`POST /api/v1/users/import`** Student CSV (`full_name,email,student_id[,rfid_uid]`), all-or-nothing: `201` when every row is valid, otherwise `422` with `{ "errors": [{ "row": 3, "field": "email", "message": "..." }] }` and nothing imported.
+- **`POST /api/v1/auth/change-password`** `{ "current_password", "new_password" }` (any authenticated role); clears `must_change_password`.
+- **Deletes:** a laboratory, workstation, schedule or user referenced by `attendance_sessions` returns `409 Conflict` (use `is_active = false` for users and laboratories). Deleting a laboratory with no sessions cascades its workstations, schedules and enrollments.
+- **`GET /api/v1/attendance-sessions`** also accepts `from` and `to` (ISO dates, inclusive) to filter by `time_in` (FR-08).
 - **`GET /api/v1/iot/live`** WebSocket event envelope:
   `{ "event": "SESSION_UPDATED" | "WORKSTATION_UPDATED" | "ANOMALY_FLAGGED", "payload": { ... } }`
 
