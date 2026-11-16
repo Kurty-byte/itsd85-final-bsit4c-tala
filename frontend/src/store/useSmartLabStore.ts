@@ -1,4 +1,14 @@
-import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
+import {
+  createContext,
+  createElement,
+  useContext,
+  useState,
+  useEffect,
+  useCallback,
+  useMemo,
+  useRef,
+  type ReactNode,
+} from 'react';
 import type {
   User,
   Laboratory,
@@ -228,21 +238,12 @@ const BROADCAST_CHANNEL_NAME = 'smartlab_v1_broadcast_channel';
 // ---------------------------------------------------------------------------
 // Store Implementation
 // ---------------------------------------------------------------------------
-function getInitialState(): SmartLabState {
-  try {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    if (raw) {
-      const parsed = JSON.parse(raw);
-      // Ensure users exists
-      if (!parsed.users) parsed.users = SEED_USERS;
-      return parsed;
-    }
-  } catch (e) {
-    console.error('Failed to parse state from localStorage', e);
-  }
+// The signed-in user is per tab (sessionStorage); localStorage's copy only seeds a fresh tab/PWA launch.
+const SESSION_USER_KEY = 'smartlab_v3_session_user';
 
+function seedState(): SmartLabState {
   return {
-    currentUser: SEED_USERS[0],
+    currentUser: null,
     users: SEED_USERS,
     labs: SEED_LABS,
     workstations: SEED_WORKSTATIONS,
@@ -255,6 +256,25 @@ function getInitialState(): SmartLabState {
   };
 }
 
+function getInitialState(): SmartLabState {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      // Ensure users exists
+      if (!parsed.users) parsed.users = SEED_USERS;
+      // "null" in sessionStorage is an explicit sign-out and must not fall back.
+      const sessionUser = sessionStorage.getItem(SESSION_USER_KEY);
+      if (sessionUser !== null) parsed.currentUser = JSON.parse(sessionUser);
+      return parsed;
+    }
+  } catch (e) {
+    console.error('Failed to parse state from localStorage', e);
+  }
+
+  return seedState();
+}
+
 // Global broadcast channel instance
 let broadcastChannel: BroadcastChannel | null = null;
 if (typeof window !== 'undefined' && 'BroadcastChannel' in window) {
@@ -262,7 +282,7 @@ if (typeof window !== 'undefined' && 'BroadcastChannel' in window) {
 }
 
 // React Hook Store
-export function useSmartLabStore() {
+function useSmartLabStoreValue() {
   const [state, setState] = useState<SmartLabState>(getInitialState);
 
   // Run updaters synchronously: actions read flags set inside them right after the call.
@@ -281,21 +301,31 @@ export function useSmartLabStore() {
     }
   }, [state]);
 
-  // Listen for broadcasts. Each hook instance gets its own channel: a channel never
-  // receives its own posts, so a shared one left other components in this tab stale.
+  // Remember this tab's signed-in user across reloads.
   useEffect(() => {
-    if (typeof BroadcastChannel === 'undefined') return;
-    const channel = new BroadcastChannel(BROADCAST_CHANNEL_NAME);
+    try {
+      sessionStorage.setItem(SESSION_USER_KEY, JSON.stringify(state.currentUser));
+    } catch (e) {
+      console.error('Failed to save session user', e);
+    }
+  }, [state.currentUser]);
+
+  // Listen for other tabs. The provider is the only instance, so the shared channel is enough.
+  useEffect(() => {
+    if (!broadcastChannel) return;
+    const channel = broadcastChannel;
 
     const handleMessage = (event: MessageEvent<WSMessage<SmartLabState>>) => {
       if (event.data && event.data.event === 'SESSION_UPDATED') {
-        stateRef.current = event.data.payload;
-        setState(event.data.payload);
+        // Keep this tab's own signed-in user; only data is shared.
+        const next = { ...event.data.payload, currentUser: stateRef.current.currentUser };
+        stateRef.current = next;
+        setState(next);
       }
     };
 
     channel.addEventListener('message', handleMessage);
-    return () => channel.close();
+    return () => channel.removeEventListener('message', handleMessage);
   }, []);
 
   // Dispatch state update helper that also broadcasts to other tabs
@@ -923,19 +953,7 @@ export function useSmartLabStore() {
   // Reset Database to Baseline Seed
   // -------------------------------------------------------------------------
   const resetToSeed = useCallback(() => {
-    const fresh: SmartLabState = {
-      currentUser: SEED_USERS[0],
-      users: SEED_USERS,
-      labs: SEED_LABS,
-      workstations: SEED_WORKSTATIONS,
-      schedules: SEED_SCHEDULES,
-      sessions: SEED_SESSIONS,
-      telemetryLogs: [],
-      lastKioskAck: null,
-      lastTapRecord: null,
-      selectedLabId: 'cisc-lab25',
-    };
-    updateStateAndBroadcast(() => fresh);
+    updateStateAndBroadcast((prev) => ({ ...seedState(), currentUser: prev.currentUser }));
   }, [updateStateAndBroadcast]);
 
   // Derived active session for the current student
@@ -976,4 +994,17 @@ export function useSmartLabStore() {
     runTickerStep,
     resetToSeed,
   };
+}
+
+const SmartLabContext = createContext<ReturnType<typeof useSmartLabStoreValue> | null>(null);
+
+export function SmartLabProvider({ children }: { children: ReactNode }) {
+  const value = useSmartLabStoreValue();
+  return createElement(SmartLabContext.Provider, { value }, children);
+}
+
+export function useSmartLabStore() {
+  const ctx = useContext(SmartLabContext);
+  if (!ctx) throw new Error('useSmartLabStore must be used inside <SmartLabProvider>');
+  return ctx;
 }

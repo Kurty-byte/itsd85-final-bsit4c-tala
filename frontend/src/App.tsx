@@ -1,5 +1,7 @@
+import type { ReactElement } from 'react';
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router';
 import { useSmartLabStore } from './store/useSmartLabStore';
+import type { UserRole } from './types/domain';
 import { LoginPage } from './pages/auth/LoginPage';
 import { SimulatorPage } from './pages/simulator/SimulatorPage';
 import { TooltipProvider } from '@/components/ui/tooltip';
@@ -23,6 +25,19 @@ import { CustodianAuditLogsPage } from './pages/custodian/CustodianAuditLogsPage
 import { CustodianRfidPage } from './pages/custodian/CustodianRfidPage';
 import { CustodianLabSettingsPage } from './pages/custodian/CustodianLabSettingsPage';
 
+const HOME: Record<UserRole, string> = {
+  STUDENT: '/student',
+  INSTRUCTOR: '/instructor',
+  CUSTODIAN: '/custodian',
+};
+
+function RequireRole({ role, children }: { role: UserRole; children: ReactElement }) {
+  const { currentUser } = useSmartLabStore();
+  if (!currentUser) return <Navigate to="/login" replace />;
+  if (currentUser.role !== role) return <Navigate to={HOME[currentUser.role]} replace />;
+  return children;
+}
+
 export default function App() {
   const { currentUser } = useSmartLabStore();
 
@@ -34,21 +49,21 @@ export default function App() {
           <Route path="/simulator" element={<SimulatorPage />} />
 
           {/* Student Mobile PWA Routes */}
-          <Route path="/student" element={<StudentMobileLayout />}>
+          <Route path="/student" element={<RequireRole role="STUDENT"><StudentMobileLayout /></RequireRole>}>
             <Route index element={<StudentSessionPage />} />
             <Route path="scan" element={<StudentScanPage />} />
             <Route path="history" element={<StudentHistoryPage />} />
           </Route>
 
           {/* Instructor Desktop Dashboard Routes */}
-          <Route path="/instructor" element={<InstructorLayout />}>
+          <Route path="/instructor" element={<RequireRole role="INSTRUCTOR"><InstructorLayout /></RequireRole>}>
             <Route index element={<InstructorLiveMapPage />} />
             <Route path="anomalies" element={<InstructorAnomaliesPage />} />
             <Route path="logs" element={<InstructorLogsPage />} />
           </Route>
 
           {/* Custodian Desktop Dashboard Routes */}
-          <Route path="/custodian" element={<CustodianLayout />}>
+          <Route path="/custodian" element={<RequireRole role="CUSTODIAN"><CustodianLayout /></RequireRole>}>
             <Route index element={<CustodianWorkstationsPage />} />
             <Route path="audit" element={<CustodianAuditLogsPage />} />
             <Route path="rfid" element={<CustodianRfidPage />} />
@@ -58,19 +73,7 @@ export default function App() {
           {/* Fallback & Root Navigation */}
           <Route
             path="/"
-            element={
-              currentUser ? (
-                currentUser.role === 'STUDENT' ? (
-                  <Navigate to="/student" replace />
-                ) : currentUser.role === 'INSTRUCTOR' ? (
-                  <Navigate to="/instructor" replace />
-                ) : (
-                  <Navigate to="/custodian" replace />
-                )
-              ) : (
-                <Navigate to="/login" replace />
-              )
-            }
+            element={<Navigate to={currentUser ? HOME[currentUser.role] : '/login'} replace />}
           />
 
           <Route path="*" element={<Navigate to="/login" replace />} />
