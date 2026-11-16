@@ -15,6 +15,7 @@ import {
 } from '../../components/ui/empty';
 import { Alert, AlertDescription } from '../../components/ui/alert';
 import { toast } from 'sonner';
+import { flagReasonLabel } from '../../lib/utils';
 import {
   ShieldAlert,
   CheckCircle2,
@@ -84,7 +85,7 @@ export const InstructorAnomaliesPage: React.FC = () => {
           <div className="flex items-center gap-2">
             <h1 className="font-display font-bold text-xl text-ink">Anomaly Review Queue</h1>
             {pendingCount > 0 && (
-              <span className="px-2 py-0.5 rounded-full font-mono text-[11px] font-semibold bg-status-red-bg text-status-red-text border border-status-red-dot/30 animate-pulse">
+              <span className="px-2 py-0.5 rounded-full font-mono text-xs font-semibold bg-status-red-bg text-status-red-text border border-status-red-dot/30 animate-pulse">
                 {pendingCount} Pending Resolution
               </span>
             )}
@@ -185,11 +186,11 @@ export const InstructorAnomaliesPage: React.FC = () => {
                       <span className="font-display font-semibold text-sm text-ink">
                         {session.user_name}
                       </span>
-                      <span className="text-[11px] font-mono text-ink-muted">
+                      <span className="text-xs font-mono text-ink-muted">
                         ({session.student_id || 'ID Pending'})
                       </span>
                     </div>
-                    <div className="text-[11px] text-ink-muted font-mono flex items-center gap-2">
+                    <div className="text-xs text-ink-muted font-mono flex items-center gap-2">
                       <span>Room: {session.room_name}</span>
                       <span>•</span>
                       <span>
@@ -209,18 +210,18 @@ export const InstructorAnomaliesPage: React.FC = () => {
               </div>
 
               {/* Anomaly Evidence & Timestamps */}
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs font-mono bg-surface-low/50 p-3 rounded-lg border border-hairline">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs bg-surface-low/50 p-3 rounded-lg border border-hairline">
                 <div className="space-y-1">
-                  <span className="text-ink-muted text-[10px] uppercase font-semibold block">
+                  <span className="text-ink-muted text-xs uppercase font-semibold block">
                     Anomaly Flag Reason
                   </span>
                   <span className="text-status-red-text font-bold">
-                    {session.flag_reason || 'UNVERIFIED_SESSION'}
+                    {flagReasonLabel(session.flag_reason)}
                   </span>
                 </div>
 
                 <div className="space-y-1">
-                  <span className="text-ink-muted text-[10px] uppercase font-semibold block">
+                  <span className="text-ink-muted text-xs uppercase font-semibold block">
                     Telemetry Metric
                   </span>
                   {session.cadence_delta_ms ? (
@@ -239,7 +240,7 @@ export const InstructorAnomaliesPage: React.FC = () => {
                 </div>
 
                 <div className="space-y-1">
-                  <span className="text-ink-muted text-[10px] uppercase font-semibold block">
+                  <span className="text-ink-muted text-xs uppercase font-semibold block">
                     Time In / Out
                   </span>
                   <span className="text-ink flex items-center gap-1">
@@ -259,7 +260,7 @@ export const InstructorAnomaliesPage: React.FC = () => {
 
               {/* Action Buttons for Instructor */}
               <div className="flex items-center justify-between pt-1">
-                <div className="text-[11px] text-ink-muted">
+                <div className="text-xs text-ink-muted">
                   Decision will update student status without penalizing unverified false positives.
                 </div>
 

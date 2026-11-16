@@ -75,7 +75,7 @@ export const DesktopSidebarLayout: React.FC<DesktopSidebarLayoutProps> = ({
               <Badge
                 variant="outline"
                 className={cn(
-                  'text-[9px] font-mono px-1.5 py-0 h-4 font-semibold',
+                  'text-xs font-mono px-1.5 py-0 h-4 font-semibold',
                   role === 'INSTRUCTOR'
                     ? 'bg-status-amber-bg text-status-amber-text border-status-amber-dot/30'
                     : 'bg-status-teal-bg text-status-teal-text border-status-teal-dot/30',
@@ -84,13 +84,13 @@ export const DesktopSidebarLayout: React.FC<DesktopSidebarLayoutProps> = ({
                 {role}
               </Badge>
             </div>
-            <p className="text-[11px] text-ink-muted">Laboratory Platform</p>
+            <p className="text-xs text-ink-muted">Laboratory Platform</p>
           </div>
         </div>
 
         {/* Navigation Items */}
         <div className="flex-1 py-4 px-3 space-y-1 overflow-y-auto">
-          <div className="px-3 pb-2 text-[10px] font-mono font-semibold uppercase tracking-wider text-ink-muted">
+          <div className="px-3 pb-2 text-xs font-mono font-semibold uppercase tracking-wider text-ink-muted">
             Workspace Views
           </div>
           {navItems.map((item) => (
@@ -127,7 +127,7 @@ export const DesktopSidebarLayout: React.FC<DesktopSidebarLayoutProps> = ({
                     <Badge
                       variant="outline"
                       className={cn(
-                        'px-1.5 py-0 h-4 font-mono text-[10px] font-semibold tabular-nums',
+                        'px-1.5 py-0 h-4 font-mono text-xs font-semibold tabular-nums',
                         item.badgeVariant === 'amber'
                           ? 'bg-status-amber-bg text-status-amber-text border-status-amber-dot/30'
                           : item.badgeVariant === 'red'
@@ -150,7 +150,7 @@ export const DesktopSidebarLayout: React.FC<DesktopSidebarLayoutProps> = ({
             href="/simulator"
             target="_blank"
             rel="noopener noreferrer"
-            className="w-full flex items-center justify-between p-2 rounded-lg bg-surface border border-outline hover:border-action text-[11px] font-mono text-ink-secondary hover:text-action transition-all shadow-xs group"
+            className="w-full flex items-center justify-between p-2 rounded-lg bg-surface border border-outline hover:border-action text-xs font-mono text-ink-secondary hover:text-action transition-all shadow-xs group"
           >
             <span className="flex items-center gap-1.5">
               <Radio className="size-3.5 text-action group-hover:animate-pulse" />
@@ -172,7 +172,7 @@ export const DesktopSidebarLayout: React.FC<DesktopSidebarLayoutProps> = ({
               <div className="text-xs font-semibold text-ink truncate">
                 {currentUser?.full_name}
               </div>
-              <div className="text-[10px] text-ink-muted font-mono truncate">
+              <div className="text-xs text-ink-muted font-mono truncate">
                 {currentUser?.email}
               </div>
             </div>
@@ -221,9 +221,9 @@ export const DesktopSidebarLayout: React.FC<DesktopSidebarLayoutProps> = ({
               </SelectContent>
             </Select>
 
-            <Separator orientation="vertical" className="h-5 bg-hairline hidden md:block" />
+            <Separator orientation="vertical" className="h-5 bg-hairline hidden xl:block" />
 
-            <div className="hidden md:flex items-center gap-2 text-xs font-mono text-ink-muted">
+            <div className="hidden xl:flex items-center gap-2 text-xs font-mono text-ink-muted whitespace-nowrap">
               <span>Geofence:</span>
               <span className="font-semibold text-ink">{currentLab.geofence_radius_m}m</span>
               <span>• Coordinates:</span>
@@ -234,10 +234,10 @@ export const DesktopSidebarLayout: React.FC<DesktopSidebarLayoutProps> = ({
           </div>
 
           {/* Real-time Status Badges */}
-          <div className="flex items-center gap-3">
+          <div className="flex items-center gap-3 shrink-0">
             <Badge
               variant="outline"
-              className="flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-status-teal-bg text-status-teal-text border-status-teal-dot/30 text-[11px] font-mono"
+              className="flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-status-teal-bg text-status-teal-text border-status-teal-dot/30 text-xs font-mono"
             >
               <span className="size-2 rounded-full bg-status-teal-dot animate-pulse" />
               <span>WS CONNECTED • &lt;20ms</span>

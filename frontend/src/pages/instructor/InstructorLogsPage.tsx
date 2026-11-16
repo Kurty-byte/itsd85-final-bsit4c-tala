@@ -30,6 +30,7 @@ import {
   EmptyDescription,
 } from '../../components/ui/empty';
 import { toast } from 'sonner';
+import { flagReasonLabel } from '../../lib/utils';
 import {
   Download,
   Search,
@@ -144,32 +145,32 @@ export const InstructorLogsPage: React.FC = () => {
           className="font-mono text-xs gap-2 shadow-sm self-start sm:self-auto cursor-pointer"
         >
           <Download className="w-3.5 h-3.5" />
-          Export CSV (?schedule_id={selectedScheduleId}&export=csv)
+          Export CSV
         </Button>
       </div>
 
       {/* Metric Counters */}
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
         <div className="p-3 bg-surface rounded-xl border border-hairline shadow-xs space-y-0.5">
-          <span className="text-[11px] font-mono text-ink-muted">Total Records</span>
+          <span className="text-xs text-ink-muted">Total Records</span>
           <div className="text-xl font-bold font-display text-ink tabular-nums">
             {labSessions.length}
           </div>
         </div>
         <div className="p-3 bg-surface rounded-xl border border-hairline shadow-xs space-y-0.5">
-          <span className="text-[11px] font-mono text-ink-muted">Completed Sessions</span>
+          <span className="text-xs text-ink-muted">Completed Sessions</span>
           <div className="text-xl font-bold font-display text-status-teal-text tabular-nums">
             {totalCompleted}
           </div>
         </div>
         <div className="p-3 bg-surface rounded-xl border border-hairline shadow-xs space-y-0.5">
-          <span className="text-[11px] font-mono text-ink-muted">Currently Active</span>
+          <span className="text-xs text-ink-muted">Currently Active</span>
           <div className="text-xl font-bold font-display text-status-blue-text tabular-nums">
             {totalOccupied}
           </div>
         </div>
         <div className="p-3 bg-surface rounded-xl border border-hairline shadow-xs space-y-0.5">
-          <span className="text-[11px] font-mono text-ink-muted">Unverified Exits</span>
+          <span className="text-xs text-ink-muted">Unverified Exits</span>
           <div className="text-xl font-bold font-display text-status-red-text tabular-nums">
             {totalUnverified}
           </div>
@@ -181,7 +182,7 @@ export const InstructorLogsPage: React.FC = () => {
         <div className="grid grid-cols-1 sm:grid-cols-12 gap-3 items-center">
           {/* Schedule Select */}
           <div className="sm:col-span-5">
-            <label className="block text-[11px] font-mono uppercase text-ink-muted mb-1 font-semibold">
+            <label className="block text-xs font-mono uppercase text-ink-muted mb-1 font-semibold">
               Filter by Schedule
             </label>
             <Select
@@ -206,7 +207,7 @@ export const InstructorLogsPage: React.FC = () => {
 
           {/* Search Input */}
           <div className="sm:col-span-7">
-            <label className="block text-[11px] font-mono uppercase text-ink-muted mb-1 font-semibold">
+            <label className="block text-xs font-mono uppercase text-ink-muted mb-1 font-semibold">
               Search Student or PC
             </label>
             <InputGroup className="bg-surface border-outline h-8">
@@ -225,7 +226,7 @@ export const InstructorLogsPage: React.FC = () => {
         </div>
 
         {/* Status Filter Chips */}
-        <div className="flex items-center gap-1.5 overflow-x-auto pt-2 border-t border-hairline">
+        <div className="flex flex-wrap items-center gap-1.5 pt-2 border-t border-hairline">
           <FilterChip active={selectedStatus === 'ALL'} onClick={() => setSelectedStatus('ALL')}>
             All Statuses
           </FilterChip>
@@ -271,7 +272,7 @@ export const InstructorLogsPage: React.FC = () => {
       {/* Attendance Session Data Table */}
       <Card noPadding className="border border-hairline shadow-sm overflow-hidden">
         <Table>
-          <TableHeader className="bg-surface-low border-b border-hairline text-ink-muted font-mono uppercase text-[10px] tracking-wider select-none">
+          <TableHeader className="bg-surface-low border-b border-hairline text-ink-muted font-mono uppercase text-xs tracking-wider select-none">
             <TableRow>
               <TableHead className="py-3 px-4">Student</TableHead>
               <TableHead className="py-3 px-4">Workstation</TableHead>
@@ -308,7 +309,7 @@ export const InstructorLogsPage: React.FC = () => {
                   {/* Student Info */}
                   <TableCell className="py-3 px-4">
                     <div className="font-semibold text-ink">{session.user_name}</div>
-                    <div className="text-[11px] font-mono text-ink-muted">
+                    <div className="text-xs font-mono text-ink-muted">
                       {session.student_id || 'N/A'}
                     </div>
                   </TableCell>
@@ -333,7 +334,7 @@ export const InstructorLogsPage: React.FC = () => {
                   </TableCell>
 
                   {/* Time In / Out */}
-                  <TableCell className="py-3 px-4 font-mono text-[11px] text-ink-secondary">
+                  <TableCell className="py-3 px-4 font-mono text-xs text-ink-secondary">
                     <div>In: {new Date(session.time_in).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</div>
                     <div className="text-ink-muted">
                       Out:{' '}
@@ -349,10 +350,10 @@ export const InstructorLogsPage: React.FC = () => {
                   </TableCell>
 
                   {/* Anomaly Flag */}
-                  <TableCell className="py-3 px-4 font-mono text-[11px]">
+                  <TableCell className="py-3 px-4 font-mono text-xs">
                     {session.is_flagged ? (
                       <span className="text-status-red-text font-semibold flex items-center gap-1">
-                        {session.flag_reason || 'FLAGGED'}
+                        {session.flag_reason ? flagReasonLabel(session.flag_reason) : 'Flagged'}
                       </span>
                     ) : (
                       <span className="text-ink-muted">None</span>

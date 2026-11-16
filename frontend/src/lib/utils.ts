@@ -8,3 +8,12 @@ export const isDemo = (): boolean => {
     return sessionStorage.getItem('smartlab_demo') === '1';
   } catch { return new URLSearchParams(location.search).get('demo') === '1'; }
 };
+
+const FLAG_LABELS: Record<string, string> = {
+  RAPID_CADENCE_PROXY: 'Cards tapped too fast (possible proxy)',
+  GEOFENCE_CLAIM_EXCEEDED: 'Claimed seat outside lab area',
+  GEOFENCE_TIMEOUT_EXCEEDED: 'Timed out from outside lab area',
+  UNVERIFIED_SESSION: 'Left without confirming time-out',
+};
+export const flagReasonLabel = (reason?: string | null): string =>
+  reason ? (FLAG_LABELS[reason] ?? reason) : FLAG_LABELS.UNVERIFIED_SESSION;

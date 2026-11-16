@@ -12,6 +12,7 @@ import {
 import { Alert, AlertDescription } from '../../components/ui/alert';
 import { Tooltip, TooltipTrigger, TooltipContent } from '../../components/ui/tooltip';
 import { toast } from 'sonner';
+import { flagReasonLabel } from '../../lib/utils';
 import type { Workstation, AttendanceSession } from '../../types/domain';
 import {
   Monitor,
@@ -29,6 +30,7 @@ export const InstructorLiveMapPage: React.FC = () => {
   const {
     state,
     currentLab,
+    currentUser,
     reviewSession,
   } = useSmartLabStore();
 
@@ -200,11 +202,11 @@ export const InstructorLiveMapPage: React.FC = () => {
             <span className="font-display font-semibold text-xs uppercase tracking-wider text-ink">
               Door & Grace Queue Strip
             </span>
-            <span className="text-[11px] font-mono text-ink-muted">
+            <span className="text-xs font-mono text-ink-muted">
               ({unseatedSessions.length} unseated students)
             </span>
           </div>
-          <span className="text-[11px] text-ink-muted">
+          <span className="text-xs text-ink-muted">
             Students who tapped at door or awaiting exit confirmation
           </span>
         </div>
@@ -233,7 +235,7 @@ export const InstructorLiveMapPage: React.FC = () => {
                   <span className="w-2 h-2 rounded-full bg-status-amber-dot animate-pulse" />
                   <div className="leading-tight">
                     <div className="text-xs font-semibold text-ink">{sess.user_name}</div>
-                    <div className="text-[10px] font-mono text-status-amber-text">
+                    <div className="text-xs font-mono text-status-amber-text">
                       {sess.status === 'PENDING_SEAT' ? 'Pending Claim' : 'Grace Timeout'} •{' '}
                       {remainMinStr}
                     </div>
@@ -252,11 +254,11 @@ export const InstructorLiveMapPage: React.FC = () => {
       <div className="bg-surface rounded-2xl border border-hairline shadow-sm overflow-hidden space-y-4 p-5 sm:p-6">
         {/* Instructor Podium & Whiteboard Banner */}
         <div className="w-full py-2.5 px-4 rounded-xl bg-navy text-white text-center shadow-xs flex items-center justify-between">
-          <div className="text-[11px] font-mono text-white/70">Door Kiosk ({currentLab.kiosk_id})</div>
+          <div className="hidden lg:block text-xs text-white/70">Door kiosk</div>
           <div className="font-display font-semibold text-xs tracking-wider uppercase text-white flex items-center gap-2">
             <span>Instructor Podium & Presentation Whiteboard</span>
           </div>
-          <div className="text-[11px] font-mono text-white/70">Instructor: Ken Tabianan</div>
+          <div className="text-xs text-white/70 whitespace-nowrap">Instructor: {currentUser?.full_name}</div>
         </div>
 
         {/* Dual Bank Workstation Layout (Left Bank vs Center Aisle vs Right Bank) */}
@@ -283,7 +285,7 @@ export const InstructorLiveMapPage: React.FC = () => {
 
           {/* Center Walkway Aisle */}
           <div className="lg:col-span-1 flex lg:flex-col items-center justify-center py-2 lg:py-0 border-y lg:border-y-0 lg:border-x border-dashed border-outline/70">
-            <span className="text-[10px] font-mono uppercase tracking-widest text-ink-muted rotate-0 lg:rotate-90 select-none py-1">
+            <span className="text-xs font-mono uppercase tracking-widest text-ink-muted rotate-0 lg:rotate-90 select-none py-1">
               Center Walkway Aisle
             </span>
           </div>
@@ -356,7 +358,7 @@ export const InstructorLiveMapPage: React.FC = () => {
                 <div className="flex justify-between">
                   <span className="text-ink-muted">Time-In:</span>
                   <span className="text-ink">
-                    {new Date(selectedSession.time_in).toLocaleTimeString()}
+                    {new Date(selectedSession.time_in).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}
                   </span>
                 </div>
                 {selectedSession.distance_m && (
@@ -390,7 +392,7 @@ export const InstructorLiveMapPage: React.FC = () => {
                 <div className="flex justify-between">
                   <span className="text-ink-muted">Reason:</span>
                   <span className="font-semibold text-status-red-text">
-                    {selectedSession.flag_reason}
+                    {flagReasonLabel(selectedSession.flag_reason)}
                   </span>
                 </div>
                 {selectedSession.cadence_delta_ms && (
@@ -491,7 +493,7 @@ export const InstructorLiveMapPage: React.FC = () => {
           {selectedWorkstation && (
             <div className="p-3 bg-surface-low/50 rounded-xl border border-hairline text-xs font-mono text-ink-muted space-y-1">
               <div className="font-semibold text-ink">Workstation Security Token:</div>
-              <div className="truncate text-[11px] text-ink-secondary">
+              <div className="truncate text-xs text-ink-secondary">
                 {selectedWorkstation.qr_token}
               </div>
             </div>
@@ -545,14 +547,14 @@ const WorkstationCard: React.FC<WorkstationCardProps> = ({
             <div className="text-xs font-semibold text-ink truncate leading-tight">
               {activeSession.user_name}
             </div>
-            <div className="text-[10px] font-mono text-ink-muted">
+            <div className="text-xs font-mono text-ink-muted">
               {activeSession.student_id || 'Enrolled'}
             </div>
           </div>
         ) : isMaintenance ? (
-          <span className="text-[11px] text-ink-muted italic">Under Maintenance</span>
+          <span className="text-xs text-ink-muted italic">Under Maintenance</span>
         ) : (
-          <span className="text-[11px] font-mono text-status-teal-text">Ready / Vacant</span>
+          <span className="text-xs font-mono text-status-teal-text">Ready / Vacant</span>
         )}
       </div>
 
@@ -561,7 +563,7 @@ const WorkstationCard: React.FC<WorkstationCardProps> = ({
         <Tooltip>
           <TooltipTrigger
             render={
-              <div className="pt-1 border-t border-hairline/60 flex items-center justify-between text-[10px] font-mono text-status-red-text" />
+              <div className="pt-1 border-t border-hairline/60 flex items-center justify-between text-xs font-mono text-status-red-text" />
             }
           >
             <span className="flex items-center gap-1 font-semibold truncate">
@@ -570,8 +572,8 @@ const WorkstationCard: React.FC<WorkstationCardProps> = ({
             </span>
             <span className="w-1.5 h-1.5 rounded-full bg-status-red-dot animate-ping" />
           </TooltipTrigger>
-          <TooltipContent className="text-[11px] font-mono">
-            {activeSession.flag_reason}: Anomaly requires review
+          <TooltipContent className="text-xs">
+            {flagReasonLabel(activeSession.flag_reason)}. Needs review
           </TooltipContent>
         </Tooltip>
       )}
