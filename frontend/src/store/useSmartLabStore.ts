@@ -20,7 +20,7 @@ import type {
   SmartLabState,
 } from '../types/domain';
 import { normalizeRfidUid } from '../lib/crypto';
-import { isActive, validateRfidUid } from '../lib/admin';
+import { isActive, validateRfidUid, validateLab, labDeleteBlock, lastActiveLabBlock, type LabInput } from '../lib/admin';
 import { applyTap, applyClaim, applyRemoteTimeout, applyReview, applyTicker, type TickerAction } from '../lib/machine';
 import {
   validateSchedule,
@@ -613,6 +613,84 @@ function useSmartLabStoreValue() {
     [guarded],
   );
 
+  const addLab = useCallback(
+    (input: LabInput): ActionResult & { id?: string } => {
+      const id = `lab-${Date.now()}-${Math.random().toString(36).substring(2, 7)}`;
+      const result = guarded((prev) => {
+        const err = validateLab(input, prev.labs);
+        if (err) return err;
+        const lab: Laboratory = {
+          id,
+          kiosk_id: input.kiosk_id.trim(),
+          room_name: input.room_name.trim(),
+          location_lat: input.location_lat,
+          location_lng: input.location_lng,
+          geofence_radius_m: input.geofence_radius_m,
+          is_active: true,
+        };
+        return { ...prev, labs: [...prev.labs, lab] };
+      });
+      return result.ok ? { ok: true, id } : result;
+    },
+    [guarded],
+  );
+
+  const updateLab = useCallback(
+    (labId: string, input: LabInput): ActionResult =>
+      guarded((prev) => {
+        if (!prev.labs.some((l) => l.id === labId)) return 'Laboratory not found.';
+        const err = validateLab(input, prev.labs, labId);
+        if (err) return err;
+        return {
+          ...prev,
+          labs: prev.labs.map((l) =>
+            l.id === labId
+              ? { ...l, ...input, kiosk_id: input.kiosk_id.trim(), room_name: input.room_name.trim() }
+              : l,
+          ),
+          // Keep denormalised room names on schedules and sessions in step
+          schedules: prev.schedules.map((x) => (x.lab_id === labId ? { ...x, room_name: input.room_name.trim() } : x)),
+          sessions: prev.sessions.map((x) => (x.lab_id === labId ? { ...x, room_name: input.room_name.trim() } : x)),
+        };
+      }),
+    [guarded],
+  );
+
+  const setLabActive = useCallback(
+    (labId: string, active: boolean): ActionResult =>
+      guarded((prev) => {
+        if (!prev.labs.some((l) => l.id === labId)) return 'Laboratory not found.';
+        if (!active) {
+          const block = lastActiveLabBlock(labId, prev.labs);
+          if (block) return block;
+        }
+        return { ...prev, labs: prev.labs.map((l) => (l.id === labId ? { ...l, is_active: active } : l)) };
+      }),
+    [guarded],
+  );
+
+  // Deleting cascades the lab's PCs, schedules and rosters (SPEC: ON DELETE CASCADE); history blocks it.
+  const deleteLab = useCallback(
+    (labId: string): ActionResult =>
+      guarded((prev) => {
+        const lab = prev.labs.find((l) => l.id === labId);
+        if (!lab) return 'Laboratory not found.';
+        const block = labDeleteBlock(labId, prev.sessions) || (isActive(lab) ? lastActiveLabBlock(labId, prev.labs) : null);
+        if (block) return block;
+        const goneSchedules = new Set(prev.schedules.filter((x) => x.lab_id === labId).map((x) => x.id));
+        const labs = prev.labs.filter((l) => l.id !== labId);
+        return {
+          ...prev,
+          labs,
+          workstations: prev.workstations.filter((w) => w.lab_id !== labId),
+          schedules: prev.schedules.filter((x) => x.lab_id !== labId),
+          enrollments: prev.enrollments.filter((e) => !goneSchedules.has(e.schedule_id)),
+          selectedLabId: prev.selectedLabId === labId ? (labs.find(isActive) ?? labs[0]).id : prev.selectedLabId,
+        };
+      }),
+    [guarded],
+  );
+
   const enrollStudentRfid = useCallback(
     (userId: string, rfidUid: string): ActionResult =>
       guarded((prev) => {
@@ -722,6 +800,10 @@ function useSmartLabStoreValue() {
     deleteSchedule,
     enrollStudentRfid,
     unenrollRfid,
+    addLab,
+    updateLab,
+    setLabActive,
+    deleteLab,
     updateLabGeofence,
     runTickerStep,
     resetToSeed,

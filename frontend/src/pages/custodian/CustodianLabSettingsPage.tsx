@@ -17,6 +17,7 @@ import {
   SelectValue,
 } from '@/components/ui/select';
 import { Modal } from '@/components/app/modal';
+import { LaboratoriesPanel } from './LaboratoriesPanel';
 import { findActiveSchedule, type ScheduleInput } from '../../lib/schedule';
 import { useNow } from '../../lib/useNow';
 import {
@@ -344,6 +345,8 @@ export const CustodianLabSettingsPage: React.FC = () => {
 
   return (
     <div className="space-y-6 max-w-7xl mx-auto font-sans">
+      <LaboratoriesPanel />
+
       <LabEditor key={currentLab.id} lab={currentLab} onSave={updateLabGeofence} />
 
       {/* Class Schedules for this Laboratory */}
