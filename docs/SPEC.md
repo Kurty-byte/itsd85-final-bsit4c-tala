@@ -1,9 +1,9 @@
 # Technical Specification (SPEC)
 
 ## 1. System Architecture & Data Flow
-- **Local LAN path:** ESP32 $\leftrightarrow$ Eclipse Mosquitto (`:1883`) $\leftrightarrow$ Go `paho.mqtt.golang` Worker Goroutine & `POST /api/v1/iot/telemetry` (`X-Kiosk-Secret`).
-- **Public HTTPS path:** Student/Instructor Browsers $\leftrightarrow$ Cloudflare Tunnel (`cloudflared`) $\leftrightarrow$ Caddy v2 Reverse Proxy $\leftrightarrow$ React 19 Vite SPA & Go Gin REST/WebSocket API.
-- **Shared Layer:** Shared `AttendanceService` layer inside the Go binary handling both MQTT live events and HTTP batch/simulation requests.
+- **Local LAN path:** ESP32 $\leftrightarrow$ Eclipse Mosquitto (`:1883`) $\leftrightarrow$ Fastify `mqtt.js` Subscriber Plugin & `POST /api/v1/iot/telemetry` (`X-Kiosk-Secret`).
+- **Public HTTPS path:** Student/Instructor Browsers $\leftrightarrow$ Cloudflare Tunnel (`cloudflared`) $\leftrightarrow$ Caddy v2 Reverse Proxy $\leftrightarrow$ React 19 Vite SPA & Fastify REST/WebSocket API.
+- **Shared Layer:** Shared `attendance` module inside the single Fastify process handling MQTT live events, HTTP batch/simulation requests, HTTP session actions, and the 1-minute ticker through one interface (`tap`, `claimSeat`, `remoteTimeout`, `review`, `tick`).
 
 ## 2. Session & Workstation State Machine
 - **Lifecycle States (`session_status`):** `PENDING_SEAT`, `OCCUPIED`, `AWAITING_TIMEOUT`, `COMPLETED`, `UNVERIFIED_EXIT`, `EXPIRED`.
@@ -17,6 +17,9 @@
   6. **30-Minute Grace Window:** Student can trigger Remote Time-Out (`PATCH /api/v1/attendance-sessions/{id}`) with GPS check to transition `AWAITING_TIMEOUT` to `COMPLETED` (flagging `GEOFENCE_TIMEOUT_EXCEEDED` if distance exceeds `geofence_radius_m`). If unclosed after 30 minutes, the 1-minute ticker transitions the session to `UNVERIFIED_EXIT` (`is_flagged = TRUE`, `review_status = 'PENDING_REVIEW'`).
   7. **Inactive Accounts & Laboratories:** A tap from a user with `is_active = FALSE` is rejected (`INVALID_CARD`, LCD `ACCOUNT INACTIVE`). A tap on a `kiosk_id` that is unknown or belongs to a laboratory with `is_active = FALSE` is rejected (`NO_SCHEDULE`, LCD `UNKNOWN KIOSK` / `LAB INACTIVE`). No session is created in either case.
   8. **Class Roster Check:** If the matched schedule has rows in `class_enrollments` and the student is not one of them, the tap-in still creates a `PENDING_SEAT` session but sets `is_flagged = TRUE`, `flag_reason = 'NOT_ON_ROSTER'`, `review_status = 'PENDING_REVIEW'` (flags never block check-in). A schedule with no enrollments is an open class and is never flagged for roster reasons. If the tap is also a `RAPID_CADENCE_PROXY` anomaly, `flag_reason` keeps `RAPID_CADENCE_PROXY`.
+  9. **Tap Idempotency:** Every RFID tap is identified by `(kiosk_id, uid_hash, recorded_at_ms)`, where `uid_hash` is the HMAC-SHA256 hash of the normalized UID. A tap whose identity already exists in `telemetry_logs` is a duplicate delivery (an ack that arrived after the kiosk's 1.5 s timeout and was re-sent from the LittleFS queue, or an MQTT QoS 1 redelivery): it creates no session, changes no state, raises no flags, and returns the ack stored for the first delivery. The check and the session write happen in one database transaction. This is distinct from `ALREADY_CHECKED_IN`, which answers a genuinely new tap (different `recorded_at_ms`) made while still in `PENDING_SEAT`.
+  10. **Device Clock Trust:** `recorded_at_ms` must be real Unix time. Firmware refuses to read cards until its first NTP sync (Section 6). As a backend safeguard, a live tap whose `recorded_at_ms` differs from server time by more than 5 minutes is processed with server time instead and flagged `is_flagged = TRUE`, `flag_reason = 'CLOCK_SKEW'`, `review_status = 'PENDING_REVIEW'`.
+  11. **Per-Kiosk Ordering:** Taps from the same `kiosk_id` are processed one at a time, in arrival order, so the cadence heuristic always compares against the true previous tap. A tap that fails internally still returns an ack so the kiosk does not fall back to its offline queue for a tap the server already saw.
 
 ## 3. PostgreSQL 17 Database Schema (DDL Specification)
 
@@ -103,9 +106,13 @@ CREATE TABLE telemetry_logs (
     cadence_delta_ms INT,
     distance_m NUMERIC(8, 2),
     anomaly_score NUMERIC(5, 2) DEFAULT 0.00,
+    uid_hash VARCHAR(64),
+    ack JSONB,
     recorded_at TIMESTAMPTZ NOT NULL,
     ingested_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+-- Tap idempotency (Section 2, rule 9). Taps only; QR_CLAIM and REMOTE_TIMEOUT rows have no uid_hash.
+CREATE UNIQUE INDEX idx_telemetry_tap_identity ON telemetry_logs(kiosk_id, uid_hash, recorded_at) WHERE uid_hash IS NOT NULL;
 ```
 
 ## 4. Cryptographic & Anomaly Detection Specifications
@@ -113,12 +120,15 @@ CREATE TABLE telemetry_logs (
 - **RFID UID Hashing:** `HMAC-SHA256(normalized_uppercase_uid, RFID_HMAC_SECRET)` stored as a 64-character hex string in `users.rfid_uid_hash`.
 - **Anti-Proxy Cadence Formula:** $\Delta t_{\text{ms}} = \text{recorded\_at\_ms}_{\text{current}} - \text{recorded\_at\_ms}_{\text{previous}}$ evaluated per `kiosk_id` only when $\text{UID}_{\text{current}} \neq \text{UID}_{\text{previous}}$. Flags anomaly (`is_flagged = TRUE`, `flag_reason = 'RAPID_CADENCE_PROXY'`, `review_status = 'PENDING_REVIEW'`) if $\Delta t_{\text{ms}} < 2000\text{ ms}$.
 - **Temporary Passwords:** Accounts created by a custodian receive a random temporary password, hashed like any other password, returned to the creator exactly once, with `must_change_password = TRUE` until the user sets their own via `POST /api/v1/auth/change-password`.
+- **Raw UID Handling:** The raw RFID UID is never written to logs, `telemetry_logs.payload`, or any table. Backends log and store only `uid_hash`. The single exception is the transient enrollment `CARD_TAPPED` WebSocket event (Section 5), sent only to armed custodian sockets and never persisted.
 - **Geodesic Distance Formula:** Haversine formula computing distance $d$ in meters between student $(\text{lat}, \text{lng})$ and laboratory $(\text{location\_lat}, \text{location\_lng})$. Flags anomaly if $d > \text{geofence\_radius\_m}$ (default $50.00\text{ m}$, configurable between $30.00\text{ m}$ and $50.00\text{ m}$ per laboratory to account for indoor GPS drift).
 
 ## 5. MQTT Topic Contract & REST API Payloads
-- **`smartlab/kiosk/{lab_id}/tap`** JSON payload (13-digit Unix epoch milliseconds):
+- **Topic segment:** `{kiosk_id}` is the laboratory's `kiosk_id` (for example `lab-1`). A `/tap` message whose payload `kiosk_id` differs from the topic segment is rejected. Taps use MQTT QoS 1.
+- **Broker security (production):** Mosquitto requires username/password with ACLs: a kiosk may publish only to its own `smartlab/kiosk/{kiosk_id}/tap` and subscribe only to its own `/ack`; only the backend publishes to `/ack` and subscribes to `/tap`. `allow_anonymous true` is for local development only.
+- **`smartlab/kiosk/{kiosk_id}/tap`** JSON payload (13-digit Unix epoch milliseconds):
   `{ "kiosk_id": "lab-1", "rfid_uid": "04A1B2C3", "recorded_at_ms": 1763164800125 }`
-- **`smartlab/kiosk/{lab_id}/ack`** JSON payload:
+- **`smartlab/kiosk/{kiosk_id}/ack`** JSON payload (a duplicate tap, rule 9, returns the stored ack unchanged):
   `{ "status": "CHECKED_IN" | "CHECKED_OUT" | "ALREADY_CHECKED_IN" | "INVALID_CARD" | "NO_SCHEDULE", "student_name": "Velasco, K.", "lcd_line_1": "CHECKED IN", "lcd_line_2": "SCAN PC QR CODE", "beep_pattern": "SHORT_DOUBLE" }`
 - **`POST /api/v1/iot/telemetry`** Offline batch flush schema:
   `{ "kiosk_id": "lab-1", "is_offline_batch": true, "scans": [{ "rfid_uid": "04A1B2C3", "recorded_at_ms": 1763164800125 }] }`
@@ -143,8 +153,12 @@ CREATE TABLE telemetry_logs (
 - **Deletes:** a laboratory, workstation, schedule or user referenced by `attendance_sessions` returns `409 Conflict` (use `is_active = false` for users and laboratories). Deleting a laboratory with no sessions cascades its workstations, schedules and enrollments.
 - **`GET /api/v1/attendance-sessions`** also accepts `from` and `to` (ISO dates, inclusive) to filter by `time_in` (FR-08).
 - **`GET /api/v1/iot/live`** WebSocket event envelope:
-  `{ "event": "SESSION_UPDATED" | "WORKSTATION_UPDATED" | "ANOMALY_FLAGGED", "payload": { ... } }`
+  `{ "event": "SESSION_UPDATED" | "WORKSTATION_UPDATED" | "ANOMALY_FLAGGED" | "CARD_TAPPED", "payload": { ... } }`
+- **Kiosk enrollment listening (CUSTODIAN sockets only):** A custodian arms listening with a client message `{ "event": "ENROLL_LISTEN", "payload": { "kiosk_id": "lab-1", "enabled": true } }`. Listening expires after 60 seconds or when sent with `"enabled": false` or when the socket closes. While armed, every tap on that `kiosk_id` additionally sends that socket `{ "event": "CARD_TAPPED", "payload": { "kiosk_id": "lab-1", "rfid_uid": "04A1B2C3", "recorded_at_ms": 1763164800125, "bound_to": null | { "id": "uuid", "full_name": "..." } } }` so the page shows a result for both unknown and already-enrolled cards. The custodian then confirms with `POST /api/v1/users/{id}/rfid`. Unarmed sockets never receive `CARD_TAPPED`. The normal tap flow and ack are unchanged.
 
 ## 6. ESP32 Firmware & Offline Sync Protocol
-- **Boot Sequence:** Connect Wi-Fi $\rightarrow$ Sync NTP (`pool.ntp.org`) to internal RTC $\rightarrow$ Mount LittleFS $\rightarrow$ If `/offline_queue.jsonl` exists, `POST /api/v1/iot/telemetry` with `X-Kiosk-Secret` and delete file on `HTTP 200 OK` $\rightarrow$ Connect to Mosquitto broker.
-- **Runtime Loop:** Read RC522 UID $\rightarrow$ Capture 13-digit `recorded_at_ms` $\rightarrow$ If MQTT connected, publish to `smartlab/kiosk/{lab_id}/tap` and await `/ack` (with $1.5\text{ s}$ timeout fallback to LittleFS) $\rightarrow$ If disconnected, append JSON line to `/offline_queue.jsonl` and display `"OFFLINE: SAVED"` on 16x2 I2C LCD.
+- **Boot Sequence:** Connect Wi-Fi $\rightarrow$ Sync NTP (`pool.ntp.org`) to internal RTC (the reader does not read cards until the first successful sync) $\rightarrow$ Mount LittleFS $\rightarrow$ If `/offline_queue.jsonl` exists, `POST /api/v1/iot/telemetry` with `X-Kiosk-Secret` and delete file on `HTTP 200 OK` $\rightarrow$ Connect to Mosquitto broker.
+- **Runtime Loop:** Read RC522 UID $\rightarrow$ Capture 13-digit `recorded_at_ms` $\rightarrow$ If MQTT connected, publish to `smartlab/kiosk/{kiosk_id}/tap` and await `/ack` without blocking the card reader (with $1.5\text{ s}$ timeout fallback to LittleFS; the queued line keeps the original `recorded_at_ms`, which makes the later batch flush idempotent) $\rightarrow$ If disconnected, append JSON line to `/offline_queue.jsonl` and display `"OFFLINE: SAVED"` on 16x2 I2C LCD.
+- **Unsynced Clock:** Until the first NTP sync the kiosk ignores cards and signals `NO TIME` (long buzzer pattern, plus the LCD line once an LCD is installed). A Wi-Fi outage after a successful sync does not stop scanning: the software RTC keeps time and taps go to the offline queue.
+- **Acknowledgment Feedback:** The buzzer sounds `beep_pattern` from the `/ack` message, not on publish. The 16x2 I2C LCD is not yet installed; until then the buzzer is the only feedback, and `lcd_line_1` / `lcd_line_2` are ignored by firmware. Set the MQTT client buffer to at least 512 bytes so the ack JSON is not truncated.
+- **Identity & Credentials:** `DEVICE_ID` equals the laboratory's `kiosk_id`. Wi-Fi and broker credentials are kept out of source control.

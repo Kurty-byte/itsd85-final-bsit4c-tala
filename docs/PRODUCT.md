@@ -17,7 +17,7 @@ Currently, college computer laboratories rely on paper logbooks for tracking stu
 **General Objective:** To design and deploy a technology-integrated software system that automates laboratory attendance, enforces workstation accountability, and detects attendance anomalies in real-time.
 
 **Specific Objectives:**
-1. To develop a REST API using Go (Gin) and a PostgreSQL database that manages class schedules, laboratory workstations, and user roles.
+1. To develop a REST API using Node.js/TypeScript (Fastify) and a PostgreSQL database that manages class schedules, laboratory workstations, and user roles.
 2. To integrate an ESP32-based RFID edge node that transmits live attendance taps to the server via MQTT, syncs time via internal NTP, and optimistically caches offline scans in LittleFS for batched HTTP synchronization.
 3. To implement a mobile-responsive React 19 web application where students claim specific PC workstations by scanning a physical static QR code on the terminal using a live camera stream (validated by the Browser Geolocation API) and perform geolocation-backed remote time-outs.
 4. To provide instructors with a live WebSocket-driven dashboard that visualizes PC occupancy and flags suspected proxy taps.
@@ -29,7 +29,7 @@ Currently, college computer laboratories rely on paper logbooks for tracking stu
 - **Student (Client):** Uses the mobile web application to scan the physical QR code on their assigned PC terminal after tapping in at the door, view their attendance history, and initiate a geolocation-verified remote time-out within the grace window if they forget to tap out at the kiosk.
 
 ## 4. Scope and Limitations
-**Scope:** The system covers room-level class schedule validation, RFID-based time-in and state-gated time-out, live-camera static QR code workstation claiming paired with geolocation verification, geolocation-backed remote time-outs with automatic class-end workstation release, and real-time dashboard visualization via WebSockets. The public web app is routed through a Caddy reverse proxy and Cloudflare Tunnel, while the ESP32 communicates with Mosquitto and the Go backend over the local laboratory LAN.
+**Scope:** The system covers room-level class schedule validation, RFID-based time-in and state-gated time-out, live-camera static QR code workstation claiming paired with geolocation verification, geolocation-backed remote time-outs with automatic class-end workstation release, and real-time dashboard visualization via WebSockets. The public web app is routed through a Caddy reverse proxy and Cloudflare Tunnel, while the ESP32 communicates with Mosquitto and the Fastify backend over the local laboratory LAN.
 
 **Limitations:** The system does not handle official university grading, tuition billing, or individual subject enrollment rosters (schedule validation verifies that the laboratory room has an active scheduled class block at the time of tap). Geolocation tracking is strictly ephemeral (captured only at the exact moment of physical PC QR claiming and Remote Time-Out requests). The ESP32 uses an internal NTP-synced software RTC without an external battery-backed RTC module, accepting taps optimistically while Wi-Fi is temporarily down and deferring schedule validation until batch upload.
 
@@ -43,14 +43,14 @@ Currently, college computer laboratories rely on paper logbooks for tracking stu
 7. **As a Lab Custodian**, I want to view the historical session logs of a specific PC, so that I know who used it last if hardware is reported missing.
 
 ## 6. Technology Integration
-- **Integration 1: Hybrid IoT Telemetry (MQTT + REST Batch Sync).** An ESP32 microcontroller with an RC522 RFID reader, I2C LCD, and buzzer communicates over the local LAN with an Eclipse Mosquitto container for real-time taps (sub-20ms pub/sub via a native Go `paho.mqtt.golang` subscriber goroutine) and publishes instant LCD/buzzer acknowledgments. If Wi-Fi drops, the ESP32 logs taps with internal NTP millisecond timestamps to LittleFS and flushes the queued JSON batch via `POST /api/v1/iot/telemetry` (authenticated with `X-Kiosk-Secret`) in a single database transaction upon reconnection.
-- **Integration 2: Live-Camera QR + Browser Geolocation API.** Students scan a static QR sticker on their PC using the HTML5 MediaDevices (`getUserMedia`) live camera stream (disallowing gallery image uploads) paired with an HTML5 Browser Geolocation capture. Geolocation is also captured during a fallback "Remote Time-Out", where the Go backend computes the Haversine geodesic distance against the laboratory's coordinates and geofence radius.
+- **Integration 1: Hybrid IoT Telemetry (MQTT + REST Batch Sync).** An ESP32 microcontroller with an RC522 RFID reader, I2C LCD, and buzzer communicates over the local LAN with an Eclipse Mosquitto container for real-time taps (sub-20ms pub/sub via a `mqtt.js` subscriber running inside the Fastify process) and publishes instant LCD/buzzer acknowledgments. If Wi-Fi drops, the ESP32 logs taps with internal NTP millisecond timestamps to LittleFS and flushes the queued JSON batch via `POST /api/v1/iot/telemetry` (authenticated with `X-Kiosk-Secret`) in a single database transaction upon reconnection. The reader refuses to scan until its first NTP sync, and queued taps keep their original timestamp so a retried tap is never counted twice.
+- **Integration 2: Live-Camera QR + Browser Geolocation API.** Students scan a static QR sticker on their PC using the HTML5 MediaDevices (`getUserMedia`) live camera stream (disallowing gallery image uploads) paired with an HTML5 Browser Geolocation capture. Geolocation is also captured during a fallback "Remote Time-Out", where the Fastify backend computes the Haversine geodesic distance against the laboratory's coordinates and geofence radius.
 - **Traceability & Evaluation (T4 & T5):** Every live tap, offline batch flush, QR seat claim, and remote time-out records telemetry metrics (inter-tap cadence delta in ms across distinct cards using 13-digit Unix millisecond timestamps, and geodesic distance in meters) into the `telemetry_logs` table.
 - **Responsible Use (T6):** Flagged anomalies (e.g., inter-card taps under $2000\text{ ms}$, geolocation beyond the lab radius, or expired `AWAITING_TIMEOUT` grace windows marked as `UNVERIFIED_EXIT`) set `is_flagged = true` and `review_status = 'PENDING_REVIEW'` on the session rather than automatically penalizing or blocking the student, queuing them on the instructor dashboard for human review.
 
 ## 7. Proposed Technology Stack
 - **Frontend Client:** React 19 with Vite and Tailwind CSS v4 (Mobile-responsive PWA and Admin/Instructor Dashboard).
-- **Backend API:** Go (using the Gin HTTP web framework, native `paho.mqtt.golang` worker goroutine, and 1-minute schedule ticker).
+- **Backend API:** Node.js/TypeScript (using the Fastify HTTP framework, an `mqtt.js` subscriber plugin, and an in-process 1-minute schedule ticker).
 - **Database:** PostgreSQL 17 (using Docker named volumes for persistence).
 - **IoT / Real-time:** Eclipse Mosquitto (MQTT broker) and WebSockets.
 - **Deployment (CI/CD):** Docker Engine, Docker Compose, GitHub Actions (Self-hosted runner on WSL2), Caddy v2 (Reverse Proxy), Cloudflare Tunnel (`cloudflared`) for free public HTTPS.
@@ -64,7 +64,7 @@ Currently, college computer laboratories rely on paper logbooks for tracking stu
 
 ## 9. Proposed REST & IoT Resources
 All REST endpoints follow standards prefixed with `/api/v1/`, complemented by local MQTT telemetry topics:
-- **MQTT `smartlab/kiosk/{lab_id}/tap` & `smartlab/kiosk/{lab_id}/ack`** - Bi-directional real-time RFID tap telemetry and LCD status acknowledgment.
+- **MQTT `smartlab/kiosk/{kiosk_id}/tap` & `smartlab/kiosk/{kiosk_id}/ack`** - Bi-directional real-time RFID tap telemetry and LCD status acknowledgment.
 - **`POST /api/v1/auth/login`** - Authenticate user and return JWT.
 - **`POST /api/v1/users/{id}/rfid`** - Custodian endpoint to register and HMAC-SHA256 hash an RFID card UID to a user profile.
 - **`GET /api/v1/workstations`** - List PCs and real-time statuses for a lab (supports pagination/filtering).
@@ -80,7 +80,7 @@ The system complies with the Philippine Data Privacy Act of 2012 (RA 10173). Per
 
 ## 11. Timeline
 - **Week 1-2:** Finalize proposal, secure instructor approval for sole developer status, create GitHub repository, setup CI/CD pipeline, and generate design artifacts (ERD, UI Wireframes, OpenAPI).
-- **Week 3-4 (MVP):** Implement Go backend CRUD, authentication, and the React web app. Establish base ESP32 MQTT/REST communication.
+- **Week 3-4 (MVP):** Implement Fastify backend CRUD, authentication, and the React web app. Establish base ESP32 MQTT/REST communication.
 - **Week 5-6:** Finalize live WebSocket dashboard, Geolocation distance calculation, and deploy to WSL2 server via Cloudflare Tunnel.
 - **Week 7:** Conduct User Acceptance Testing (UAT) with 5 target users, evaluate IoT latency metrics (T5), and complete draft documentation.
 - **Week 8:** Finalize v1.0 release, submit System Documentation and IEEE Research Paper, and conduct final defense.
