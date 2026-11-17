@@ -24,6 +24,7 @@ import { InstructorClassesPage } from './pages/instructor/InstructorClassesPage'
 import { CustodianWorkstationsPage } from './pages/custodian/CustodianWorkstationsPage';
 import { CustodianAuditLogsPage } from './pages/custodian/CustodianAuditLogsPage';
 import { CustodianPeoplePage } from './pages/custodian/CustodianPeoplePage';
+import { CustodianSchedulesPage } from './pages/custodian/CustodianSchedulesPage';
 import { CustodianLabSettingsPage } from './pages/custodian/CustodianLabSettingsPage';
 
 const HOME: Record<UserRole, string> = {
@@ -73,6 +74,7 @@ export default function App() {
             <Route path="people" element={<CustodianPeoplePage />} />
             <Route path="rfid" element={<Navigate to="/custodian/people" replace />} />
             <Route path="labs" element={<CustodianLabSettingsPage />} />
+            <Route path="schedules" element={<CustodianSchedulesPage />} />
           </Route>
 
           {/* Fallback & Root Navigation */}

@@ -18,7 +18,6 @@ import {
   EmptyTitle,
   EmptyDescription,
 } from '../../components/ui/empty';
-import { Alert, AlertDescription } from '../../components/ui/alert';
 import { toast } from 'sonner';
 import { flagReasonLabel } from '../../lib/utils';
 import {
@@ -29,7 +28,6 @@ import {
   MapPin,
   Clock,
   Search,
-  Check,
 } from 'lucide-react';
 
 export const InstructorAnomaliesPage: React.FC = () => {
@@ -39,7 +37,6 @@ export const InstructorAnomaliesPage: React.FC = () => {
     'PENDING',
   );
   const [searchQuery, setSearchQuery] = useState('');
-  const [actionSuccess, setActionSuccess] = useState<string | null>(null);
 
   // Filter flagged sessions or unverified exits in current lab
   const flaggedSessions = state.sessions.filter(
@@ -83,8 +80,6 @@ export const InstructorAnomaliesPage: React.FC = () => {
   const handleResolve = (sessionId: string, decision: 'APPROVED' | 'REJECTED') => {
     reviewSession(sessionId, decision);
     toast.success(`Session marked as ${decision}`);
-    setActionSuccess(`Session marked as ${decision}`);
-    setTimeout(() => setActionSuccess(null), 3000);
   };
 
   return (
@@ -121,13 +116,6 @@ export const InstructorAnomaliesPage: React.FC = () => {
           </InputGroup>
         </div>
       </div>
-
-      {actionSuccess && (
-        <Alert className="border-status-teal-dot/40 bg-status-teal-bg text-status-teal-text">
-          <Check className="w-4 h-4 text-status-teal-dot shrink-0" />
-          <AlertDescription className="text-xs">{actionSuccess}</AlertDescription>
-        </Alert>
-      )}
 
       {/* Filter Chips */}
       <div className="flex items-center gap-2 overflow-x-auto pb-1">

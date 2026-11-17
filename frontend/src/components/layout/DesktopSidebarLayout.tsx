@@ -11,6 +11,7 @@ import {
   Users,
   BookOpen,
   Settings,
+  CalendarDays,
   ExternalLink,
 } from 'lucide-react';
 import { cn } from '../../lib/utils';
@@ -316,6 +317,11 @@ export const CustodianLayout: React.FC = () => {
       to: '/custodian/labs',
       label: 'Rooms & Geofence Map',
       icon: Settings,
+    },
+    {
+      to: '/custodian/schedules',
+      label: 'Class Schedules',
+      icon: CalendarDays,
     },
   ];
 

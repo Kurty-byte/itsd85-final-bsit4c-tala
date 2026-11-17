@@ -1,7 +1,11 @@
 import React, { useState } from 'react';
 import { useSmartLabStore } from '../../store/useSmartLabStore';
 import { Button } from '@/components/ui/button';
+import { Calendar } from '@/components/ui/calendar';
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { StatusBadge } from '@/components/app/status-badge';
+import { format } from 'date-fns';
+import type { DateRange } from 'react-day-picker';
 import { Card } from '@/components/ui/card';
 import { TablePagination } from '@/components/app/table-pagination';
 import { usePagination } from '../../lib/usePagination';
@@ -42,7 +46,17 @@ import {
   Download,
   ShieldCheck,
   FileSpreadsheet,
+  CalendarDays,
 } from 'lucide-react';
+
+// Filter dates are YYYY-MM-DD strings; build local Dates to avoid UTC day shifts.
+const toDate = (s: string): Date | undefined => {
+  if (!s) return undefined;
+  const [y, m, d] = s.split('-').map(Number);
+  return new Date(y, m - 1, d);
+};
+const toIso = (d?: Date): string =>
+  d ? format(d, 'yyyy-MM-dd') : '';
 
 export const CustodianAuditLogsPage: React.FC = () => {
   const { state, currentLab } = useSmartLabStore();
@@ -80,8 +94,15 @@ export const CustodianAuditLogsPage: React.FC = () => {
   const { page, setPage, pageItems, totalPages, total, from, to, pageSize, setPageSize } = usePagination(filteredSessions, 10);
   const changeWorkstation = (id: string) => { setSelectedWorkstationId(id); setPage(1); };
   const changeSearch = (q: string) => { setSearchQuery(q); setPage(1); };
-  const changeFrom = (v: string) => { setDateFrom(v); setPage(1); };
-  const changeTo = (v: string) => { setDateTo(v); setPage(1); };
+  const dateRange: DateRange = { from: toDate(dateFrom), to: toDate(dateTo) };
+  const changeDateRange = (r?: DateRange) => {
+    setDateFrom(toIso(r?.from));
+    setDateTo(toIso(r?.to));
+    setPage(1);
+  };
+  const dateLabel = dateRange.from
+    ? `${format(dateRange.from, 'MMM d, yyyy')} – ${dateRange.to ? format(dateRange.to, 'MMM d, yyyy') : '…'}`
+    : 'Any date';
 
   const handleExportAuditCsv = () => {
     const headers = [
@@ -179,33 +200,38 @@ export const CustodianAuditLogsPage: React.FC = () => {
             </Select>
           </div>
 
-          {/* Search Input */}
-          <div className="sm:col-span-2">
-            <label htmlFor="audit-from" className="block text-xs uppercase text-ink-muted mb-1 font-semibold">
-              From
+          {/* Date Range Picker */}
+          <div className="sm:col-span-4">
+            <label htmlFor="audit-date-range" className="block text-xs uppercase text-ink-muted mb-1 font-semibold">
+              Date Range
             </label>
-            <input
-              id="audit-from"
-              type="date"
-              value={dateFrom}
-              max={dateTo || undefined}
-              onChange={(e) => changeFrom(e.target.value)}
-              className="w-full h-8 px-2.5 text-xs bg-surface border border-outline rounded-lg text-ink"
-            />
-          </div>
-
-          <div className="sm:col-span-2">
-            <label htmlFor="audit-to" className="block text-xs uppercase text-ink-muted mb-1 font-semibold">
-              To
-            </label>
-            <input
-              id="audit-to"
-              type="date"
-              value={dateTo}
-              min={dateFrom || undefined}
-              onChange={(e) => changeTo(e.target.value)}
-              className="w-full h-8 px-2.5 text-xs bg-surface border border-outline rounded-lg text-ink"
-            />
+            <Popover>
+              <PopoverTrigger
+                id="audit-date-range"
+                render={
+                  <Button
+                    variant="outline"
+                    className="w-full justify-start h-8 text-xs font-normal bg-surface border-outline text-ink"
+                  >
+                    <CalendarDays data-icon="inline-start" />
+                    {dateLabel}
+                  </Button>
+                }
+              />
+              <PopoverContent align="start" className="w-auto p-2">
+                <Calendar
+                  mode="range"
+                  selected={dateRange}
+                  defaultMonth={dateRange.from}
+                  onSelect={changeDateRange}
+                />
+                <div className="flex justify-end pt-1">
+                  <Button variant="ghost" size="sm" className="text-xs" onClick={() => changeDateRange(undefined)}>
+                    Clear
+                  </Button>
+                </div>
+              </PopoverContent>
+            </Popover>
           </div>
 
           <div className="sm:col-span-4">

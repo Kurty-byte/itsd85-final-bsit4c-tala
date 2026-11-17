@@ -22,7 +22,6 @@ import {
   Camera,
   MapPin,
   AlertCircle,
-  CheckCircle2,
   ChevronDown,
   ChevronUp,
   Cpu,
@@ -304,15 +303,6 @@ export const StudentScanPage: React.FC = () => {
         <Alert variant="destructive" className="py-2.5 px-3">
           <AlertCircle className="size-4 shrink-0 text-status-red-dot" />
           <AlertDescription className="text-xs">{claimError}</AlertDescription>
-        </Alert>
-      )}
-
-      {claimSuccess && (
-        <Alert className="py-2.5 px-3 bg-status-teal-bg border-status-teal-dot/40 text-status-teal-text">
-          <CheckCircle2 className="size-4 shrink-0 text-status-teal-dot" />
-          <AlertDescription className="text-xs font-semibold">
-            {claimSuccess} Redirecting to active session...
-          </AlertDescription>
         </Alert>
       )}
 

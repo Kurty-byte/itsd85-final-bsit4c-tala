@@ -8,6 +8,8 @@ import { Switch } from '@/components/ui/switch';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Modal } from '@/components/app/modal';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
+import { TablePagination } from '@/components/app/table-pagination';
+import { usePagination } from '../../lib/usePagination';
 import { isActive, type LabInput } from '../../lib/admin';
 import type { Laboratory } from '../../types/domain';
 import { toast } from 'sonner';
@@ -28,6 +30,7 @@ export const LaboratoriesPanel: React.FC<{
 }> = ({ form, setForm }) => {
   const { state, currentLab, setSelectedLabId, addLab, updateLab, setLabActive, deleteLab } = useSmartLabStore();
 
+  const { page, setPage, pageItems, totalPages, total, from, to, pageSize, setPageSize } = usePagination(state.labs, 5);
   const [formError, setFormError] = useState<string | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<Laboratory | null>(null);
   const [deleteError, setDeleteError] = useState<string | null>(null);
@@ -106,7 +109,7 @@ export const LaboratoriesPanel: React.FC<{
             </TableRow>
           </TableHeader>
           <TableBody className="divide-y divide-hairline">
-            {state.labs.map((lab) => {
+            {pageItems.map((lab) => {
               const selected = lab.id === currentLab.id;
               return (
                 <TableRow key={lab.id} className={selected ? 'bg-action/5' : 'hover:bg-surface-low/60'}>
@@ -114,7 +117,7 @@ export const LaboratoriesPanel: React.FC<{
                     {lab.room_name}
                     {selected && (
                       <span className="ml-2 px-1.5 py-0.5 rounded-full text-xs font-medium bg-status-blue-bg text-status-blue-text">
-                        Editing below
+                        Selected
                       </span>
                     )}
                   </TableCell>
@@ -160,6 +163,18 @@ export const LaboratoriesPanel: React.FC<{
             })}
           </TableBody>
         </Table>
+        <div className="px-4 pb-3">
+          <TablePagination
+            page={page}
+            totalPages={totalPages}
+            total={total}
+            from={from}
+            to={to}
+            onPageChange={setPage}
+            pageSize={pageSize}
+            onPageSizeChange={setPageSize}
+          />
+        </div>
       </Card>
 
       <Modal

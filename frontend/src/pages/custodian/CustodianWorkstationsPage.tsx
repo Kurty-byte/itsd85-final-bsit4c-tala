@@ -34,7 +34,6 @@ import {
   Wrench,
   History,
   QrCode,
-  CheckCircle2,
   Copy,
   Check,
   UserCheck,
@@ -61,7 +60,6 @@ export const CustodianWorkstationsPage: React.FC = () => {
   const [isHistoryDrawerOpen, setIsHistoryDrawerOpen] = useState(false);
   const [isPrintModalOpen, setIsPrintModalOpen] = useState(false);
   const [copiedToken, setCopiedToken] = useState<string | null>(null);
-  const [actionNotice, setActionNotice] = useState<string | null>(null);
 
   // Workstations in current lab
   const labWorkstations = state.workstations.filter((w) => w.lab_id === currentLab.id);
@@ -139,16 +137,11 @@ export const CustodianWorkstationsPage: React.FC = () => {
     const next = ws.status === 'MAINTENANCE' ? 'Available' : 'Maintenance';
     const msg = `PC-${ws.pc_number} status set to ${next}`;
     toast.success(msg);
-    setActionNotice(msg);
-    setTimeout(() => setActionNotice(null), 3000);
   };
 
   const handleRotateQr = (ws: Workstation) => {
     rotateWorkstationQr(ws.id);
-    const msg = `Rotated security QR token for PC-${ws.pc_number}`;
-    toast.success(msg);
-    setActionNotice(msg);
-    setTimeout(() => setActionNotice(null), 3000);
+    toast.success(`Rotated security QR token for PC-${ws.pc_number}`);
   };
 
   // Status counts
@@ -185,12 +178,6 @@ export const CustodianWorkstationsPage: React.FC = () => {
         </div>
       </div>
 
-      {actionNotice && (
-        <Alert className="border-status-teal-dot/40 bg-status-teal-bg text-status-teal-text">
-          <CheckCircle2 className="w-4 h-4 text-status-teal-dot shrink-0" />
-          <AlertDescription className="text-xs">{actionNotice}</AlertDescription>
-        </Alert>
-      )}
 
       {/* Metric Counters & Filters */}
       <div className="flex flex-wrap items-center justify-between gap-3">

@@ -11,7 +11,6 @@ import {
   SelectGroup,
   SelectItem,
 } from '../../components/ui/select';
-import { Alert, AlertDescription } from '../../components/ui/alert';
 import { Tooltip, TooltipTrigger, TooltipContent } from '../../components/ui/tooltip';
 import { toast } from 'sonner';
 import { flagReasonLabel } from '../../lib/utils';
@@ -40,7 +39,6 @@ export const InstructorLiveMapPage: React.FC = () => {
   const [selectedSession, setSelectedSession] = useState<AttendanceSession | null>(null);
   const [isDrawerOpen, setIsDrawerOpen] = useState(false);
   const [overrideTargetPcId, setOverrideTargetPcId] = useState<string>('');
-  const [actionSuccessMsg, setActionSuccessMsg] = useState<string | null>(null);
 
   // Live timer tick for countdowns
   const [now, setNow] = useState(() => Date.now());
@@ -79,7 +77,6 @@ export const InstructorLiveMapPage: React.FC = () => {
     );
     setSelectedSession(session || null);
     setOverrideTargetPcId('');
-    setActionSuccessMsg(null);
     setIsDrawerOpen(true);
   };
 
@@ -88,7 +85,6 @@ export const InstructorLiveMapPage: React.FC = () => {
     setSelectedSession(session);
     setSelectedWorkstation(null);
     setOverrideTargetPcId('');
-    setActionSuccessMsg(null);
     setIsDrawerOpen(true);
   };
 
@@ -97,11 +93,7 @@ export const InstructorLiveMapPage: React.FC = () => {
     if (!selectedSession) return;
     reviewSession(selectedSession.id, status, overrideTargetPcId || undefined);
     toast.success(`Session marked as ${status}!`);
-    setActionSuccessMsg(`Session marked as ${status}!`);
-    setTimeout(() => {
-      setIsDrawerOpen(false);
-      setActionSuccessMsg(null);
-    }, 1000);
+    setTimeout(() => setIsDrawerOpen(false), 1000);
   };
 
   // Instructor Manual Seat Override
@@ -113,11 +105,7 @@ export const InstructorLiveMapPage: React.FC = () => {
       overrideTargetPcId,
     );
     toast.success('Workstation reassigned successfully!');
-    setActionSuccessMsg('Workstation reassigned successfully!');
-    setTimeout(() => {
-      setIsDrawerOpen(false);
-      setActionSuccessMsg(null);
-    }, 1000);
+    setTimeout(() => setIsDrawerOpen(false), 1000);
   };
 
   // Metric counts
@@ -329,12 +317,6 @@ export const InstructorLiveMapPage: React.FC = () => {
         subtitle={currentLab.room_name}
       >
         <div className="space-y-5 text-sm">
-          {actionSuccessMsg && (
-            <Alert className="border-status-teal-dot/40 bg-status-teal-bg text-status-teal-text">
-              <CheckCircle2 className="w-4 h-4 text-status-teal-dot shrink-0" />
-              <AlertDescription className="text-xs">{actionSuccessMsg}</AlertDescription>
-            </Alert>
-          )}
 
           {/* Workstation & Session Status Summary */}
           <div className="p-4 bg-surface-low rounded-xl border border-hairline space-y-3">
