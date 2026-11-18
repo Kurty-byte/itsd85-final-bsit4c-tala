@@ -13,7 +13,8 @@
     "migrate:prod": "node dist/db/migrate.js",
     "seed": "tsx src/seed.ts",
     "db:reset": "tsx src/db/reset.ts",
-    "db:fresh": "npm run db:reset && npm run seed"
+    "db:fresh": "npm run db:reset && npm run seed",
+    "smoke:kiosk": "tsx scripts/kiosk-smoke.ts"
   },
   "dependencies": {
     "@fastify/cors": "^11.4.3",
