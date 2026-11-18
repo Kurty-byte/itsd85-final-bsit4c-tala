@@ -9,3 +9,19 @@ export function normalizeUid(raw: unknown): string | null {
 
 /** Log-safe form: raw UIDs must never reach logs. */
 export const maskUid = (uid: string): string => `${uid.slice(0, 4)}****`;
+
+const keys = new Map<string, Promise<CryptoKey>>();
+const hmacKey = (secret: string) => {
+  let k = keys.get(secret);
+  if (!k) {
+    k = crypto.subtle.importKey("raw", new TextEncoder().encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+    keys.set(secret, k);
+  }
+  return k;
+};
+
+/** HMAC-SHA256(normalized uid, secret) as 64-char hex. Async Web Crypto keeps the event loop free. */
+export async function hashUid(uid: string, secret: string): Promise<string> {
+  const sig = await crypto.subtle.sign("HMAC", await hmacKey(secret), new TextEncoder().encode(uid));
+  return Buffer.from(sig).toString("hex");
+}
