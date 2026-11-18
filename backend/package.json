@@ -8,14 +8,30 @@
     "build": "tsc",
     "start": "node dist/server.js",
     "typecheck": "tsc --noEmit",
-    "test": "node --import tsx --test \"test/**/*.test.ts\""
+    "test": "node --import tsx --test --test-concurrency=1 \"test/**/*.test.ts\"",
+    "migrate": "tsx src/db/migrate.ts",
+    "migrate:prod": "node dist/db/migrate.js",
+    "seed": "tsx src/seed.ts",
+    "db:reset": "tsx src/db/reset.ts",
+    "db:fresh": "npm run db:reset && npm run seed"
   },
   "dependencies": {
+    "@fastify/cors": "^11.4.3",
+    "@fastify/jwt": "^10.2.8",
+    "@fastify/rate-limit": "^11.2.2",
+    "@fastify/websocket": "^11.3.7",
+    "@node-rs/argon2": "^2.2.2",
+    "@sinclair/typebox": "^0.34.52",
+    "csv-parse": "^7.0.3",
     "fastify": "^5.12.8",
-    "mqtt": "^5.16.1"
+    "fastify-plugin": "^6.0.1",
+    "mqtt": "^5.16.1",
+    "pg": "^8.23.1"
   },
   "devDependencies": {
     "@types/node": "^26.6.6",
+    "@types/pg": "^8.23.1",
+    "@types/ws": "^8.18.2",
     "tsx": "^4.23.15",
     "typescript": "^7.0.2"
   }
