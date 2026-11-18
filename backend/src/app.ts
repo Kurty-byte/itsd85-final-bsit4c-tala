@@ -1,27 +1,76 @@
+import cors from "@fastify/cors";
+import rateLimit from "@fastify/rate-limit";
 import Fastify from "fastify";
-import { mqttPlugin } from "./adapters/mqtt/plugin.js";
-import { devRoutes } from "./adapters/http/routes/dev.js";
+import { authPlugin } from "./adapters/http/auth-plugin.js";
+import { installErrorHandler } from "./adapters/http/errors.js";
+import type { Services } from "./adapters/http/deps.js";
+import { attendanceSessionRoutes } from "./adapters/http/routes/attendance-sessions.js";
+import { authRoutes } from "./adapters/http/routes/auth.js";
+import { classScheduleRoutes } from "./adapters/http/routes/class-schedules.js";
 import { healthRoutes } from "./adapters/http/routes/health.js";
+import { iotRoutes } from "./adapters/http/routes/iot.js";
+import { laboratoryRoutes } from "./adapters/http/routes/laboratories.js";
+import { userRoutes } from "./adapters/http/routes/users.js";
+import { workstationRoutes } from "./adapters/http/routes/workstations.js";
+import { mqttPlugin } from "./adapters/mqtt/plugin.js";
+import { tickerPlugin } from "./adapters/ticker/plugin.js";
+import { createHub, wsPlugin } from "./adapters/ws/plugin.js";
 import { createAttendance } from "./attendance/index.js";
 import { loadConfig, type Config } from "./config.js";
+import { createPool, type Db } from "./db/pool.js";
+import { createFacilities } from "./facilities/index.js";
+import { createIdentity } from "./identity/index.js";
 import { systemClock, type Clock } from "./shared/clock.js";
+import type { Events } from "./shared/events.js";
 
 export interface BuildAppOptions {
   config?: Config;
+  /** Injected in tests; when omitted a pool is created from config and closed with the app. */
+  db?: Db;
   clock?: Clock;
+  /** Replaces the WebSocket hub as the modules' event sink (tests record events). */
+  events?: Events;
   logger?: boolean;
   mqtt?: boolean; // false in tests: no broker connection
+  ticker?: boolean; // false in tests: drive attendance.tick() by hand
 }
 
 export async function buildApp(opts: BuildAppOptions = {}) {
   const config = opts.config ?? loadConfig();
+  const clock = opts.clock ?? systemClock;
   const app = Fastify({ logger: opts.logger ?? true });
-  const attendance = createAttendance({ clock: opts.clock ?? systemClock, log: app.log });
 
-  await app.register(healthRoutes);
-  if (config.nodeEnv !== "production") await app.register(devRoutes, { attendance });
-  if (opts.mqtt !== false) {
-    await app.register(mqttPlugin, { url: config.mqttUrl, clientId: config.mqttClientId, attendance });
+  const db = opts.db ?? createPool(config.databaseUrl);
+  // Registered first so it runs last on close: workers must stop before the pool goes away.
+  if (!opts.db) app.addHook("onClose", async () => db.end());
+
+  const hub = createHub();
+  const events = opts.events ?? hub.events;
+  const identity = createIdentity({ db, rfidSecret: config.rfidHmacSecret });
+  const facilities = createFacilities({ db, events });
+  const attendance = createAttendance({ db, clock, events, log: app.log, rfidSecret: config.rfidHmacSecret, labTz: config.labTz });
+  const services: Services = { config, db, attendance, identity, facilities };
+
+  installErrorHandler(app);
+  await app.register(cors, { origin: config.corsOrigins });
+  await app.register(rateLimit, { global: false });
+  await app.register(authPlugin, { services });
+
+  await app.register(healthRoutes, { db, commit: config.gitSha });
+  for (const routes of [authRoutes, userRoutes, laboratoryRoutes, workstationRoutes, classScheduleRoutes, attendanceSessionRoutes, iotRoutes]) {
+    await app.register(routes, { services });
   }
+  await app.register(wsPlugin, { hub });
+
+  if (opts.mqtt !== false) {
+    await app.register(mqttPlugin, {
+      url: config.mqttUrl,
+      clientId: config.mqttClientId,
+      username: config.mqttUsername,
+      password: config.mqttPassword,
+      attendance,
+    });
+  }
+  if (opts.ticker !== false) await app.register(tickerPlugin, { attendance, clock });
   return app;
 }
