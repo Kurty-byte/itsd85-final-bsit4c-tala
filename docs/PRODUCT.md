@@ -1,11 +1,11 @@
 ITSD 85A - Special Topics in Software Development  
 Kurt Vincent M. Velasco
 
-# SmartLab: An IoT-Enabled RFID Laboratory Attendance, Workstation Seat-Mapping, and Anomaly Detection System
+# SmartLab: An IoT-Enabled RFID Laboratory Attendance, Workstation Seat-Mapping, and Attendance Enforcement System
 
 **Alternative Working Titles:**
 1. Real-Time Laboratory Occupancy and Equipment Accountability Platform Using ESP32 RFID Telemetry and WebSockets
-2. Schedule-Aware RFID Laboratory Access Logger with Anti-Proxy Tap Heuristics and Live Seat Visualization
+2. Schedule-Aware RFID Laboratory Access Logger with Late/Absent Classification, Geofence-Verified Claims and Live Seat Visualization
 
 ## Team Members and Roles
 - **Kurt Vincent M. Velasco** - Sole Developer (Project Lead, Full-Stack Development, IoT Integration, and DevOps) *(Note: Requires instructor's written approval for an individual project).*
@@ -14,14 +14,14 @@ Kurt Vincent M. Velasco
 Currently, college computer laboratories rely on paper logbooks for tracking student attendance and workstation usage. This manual process causes bottlenecks at the door, is highly susceptible to "buddy-punching" (proxy attendance), and makes it nearly impossible for Lab Custodians to trace hardware damage (e.g., missing peripherals) to the specific student who last used a machine. Instructors also lack a real-time overview of who is actually present and seated at which terminal during ongoing laboratory periods.
 
 ## 2. Objectives
-**General Objective:** To design and deploy a technology-integrated software system that automates laboratory attendance, enforces workstation accountability, and detects attendance anomalies in real-time.
+**General Objective:** To design and deploy a technology-integrated software system that automates laboratory attendance, enforces workstation accountability, and flags unverified exits for instructor review in real-time.
 
 **Specific Objectives:**
 1. To develop a REST API using Node.js/TypeScript (Fastify) and a PostgreSQL database that manages class schedules, laboratory workstations, and user roles.
 2. To integrate an ESP32-based RFID edge node that transmits live attendance taps to the server via MQTT, syncs time via internal NTP, and optimistically caches offline scans in LittleFS for batched HTTP synchronization.
 3. To implement a mobile-responsive React 19 web application where students claim specific PC workstations by scanning a physical static QR code on the terminal using a live camera stream (validated by the Browser Geolocation API) and perform geolocation-backed remote time-outs.
 4. To provide instructors with a live WebSocket-driven dashboard that visualizes PC occupancy and marks late and absent students.
-5. To evaluate the end-to-end latency of the IoT integration and the accuracy of the anomaly detection heuristics.
+5. To evaluate the end-to-end latency of the IoT integration and the accuracy of the late/absent classification and the unverified-exit review queue.
 
 ## 3. Target Users and Roles
 - **Lab Custodian (Admin):** Manages physical laboratory rooms, PC statuses (`AVAILABLE`, `OCCUPIED`, `MAINTENANCE`), generates printable static QR codes for workstations, registers ESP32 kiosks, and maps RFID cards to student ID numbers.
@@ -38,7 +38,7 @@ Currently, college computer laboratories rely on paper logbooks for tracking stu
 2. **As a Student**, I want to scan the physical QR code sticker on my PC using my phone's live camera (with GPS verification) to claim my workstation, so that I am accountable for that specific terminal and cannot claim a seat remotely from outside the lab.
 3. **As a Student**, I want a 30-minute "Awaiting Time-Out" grace window after class ends to use the "Remote Time-Out" button on my phone if I forget to tap out at the kiosk, so that my PC is immediately freed for the next class while I can still verify my exit via GPS distance.
 4. **As an Instructor**, I want to see a live visual seat map of the lab via WebSockets, so that I know who is seated at each PC and which students are in `PENDING_SEAT`, `OCCUPIED`, or `AWAITING_TIMEOUT` states.
-5. **As an Instructor**, I want unverified exits queued for my approval or rejection, students automatically marked present, late (after 10 minutes) or absent (after 30 minutes) with my override, and an absence report, so that attendance is accurate without manual logbooks.
+5. **As an Instructor**, I want unverified exits queued for my approval or rejection, students automatically marked present (up to 10 minutes after class start), late (up to 30 minutes) or absent (after that) with my override, and an absence report, so that attendance is accurate without manual logbooks.
 6. **As a Lab Custodian**, I want to mark specific PCs as "Under Maintenance" and manage workstation QR tokens, so that students cannot claim broken computers.
 7. **As a Lab Custodian**, I want to view the historical session logs of a specific PC, so that I know who used it last if hardware is reported missing.
 
@@ -71,7 +71,7 @@ All REST endpoints follow standards prefixed with `/api/v1/`, complemented by lo
 - **`PATCH /api/v1/workstations/{id}`** - Custodian endpoint to toggle PC status (`AVAILABLE` | `MAINTENANCE`) or rotate `qr_token`.
 - **`GET /api/v1/attendance-sessions`** - List/filter sessions (supports `?me=true&active=true` for Student PWA active session lookup, `?workstation_id={id}` for Custodian hardware accountability logs, and `?schedule_id={id}&export=csv` for Instructor attendance exports).
 - **`POST /api/v1/iot/telemetry`** - LAN endpoint (`X-Kiosk-Secret`) for flushing batched offline LittleFS scans (`is_offline_batch: true`) and executing CI/CD tap simulations.
-- **`PATCH /api/v1/attendance-sessions/{id}`** - Claim a workstation (`claim_seat`), submit a fallback exit (`remote_timeout`), or resolve flagged anomalies (`instructor_review`).
+- **`PATCH /api/v1/attendance-sessions/{id}`** - Claim a workstation (`claim_seat`), submit a fallback exit (`remote_timeout`), resolve unverified exits (`instructor_review`), or override results (`set_result`).
 - **`GET /api/v1/iot/live`** - WebSocket upgrade endpoint for the instructor dashboard.
 - **`GET /api/health`** - CI/CD health check returning build and commit metadata.
 
