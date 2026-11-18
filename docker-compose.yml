@@ -1,4 +1,23 @@
 services:
+  postgres:
+    image: postgres:17
+    container_name: smartlab-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: smartlab
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+      POSTGRES_DB: smartlab
+    ports:
+      # Loopback only: for running the backend and its tests from the host (npm run dev / npm test).
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U smartlab -d smartlab"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
   mosquitto:
     image: eclipse-mosquitto:2
     container_name: mosquitto
@@ -7,3 +26,31 @@ services:
       - "1883:1883"
     volumes:
       - ./broker/config:/mosquitto/config
+
+  backend:
+    build: .
+    container_name: smartlab-backend
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      mosquitto:
+        condition: service_started
+    environment:
+      NODE_ENV: production
+      PORT: 3000
+      DATABASE_URL: postgres://smartlab:${POSTGRES_PASSWORD}@postgres:5432/smartlab
+      MQTT_URL: mqtt://mosquitto:1883
+      MQTT_USERNAME: ${MQTT_USERNAME:-}
+      MQTT_PASSWORD: ${MQTT_PASSWORD:-}
+      JWT_SECRET: ${JWT_SECRET:?set JWT_SECRET in .env}
+      RFID_HMAC_SECRET: ${RFID_HMAC_SECRET:?set RFID_HMAC_SECRET in .env}
+      KIOSK_SECRET: ${KIOSK_SECRET:?set KIOSK_SECRET in .env}
+      LAB_TZ: ${LAB_TZ:-Asia/Manila}
+      GIT_SHA: ${GIT_SHA:-dev}
+      CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:5173}
+    ports:
+      - "3000:3000"
+
+volumes:
+  pgdata:
