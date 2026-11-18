@@ -1,22 +1,54 @@
+import { Type } from "@sinclair/typebox";
+import { Value } from "@sinclair/typebox/value";
 import type { FastifyPluginAsync } from "fastify";
 import mqtt from "mqtt";
-import type { Attendance } from "../../attendance/index.js";
+import { acks, type Ack, type Attendance } from "../../attendance/index.js";
 
-// shortcut: no ack publish or recorded_at_ms handling yet; add both with the real tap().
 const TAP_TOPIC_FILTER = "smartlab/kiosk/+/tap";
+const TAP_TOPIC = /^smartlab\/kiosk\/([^/+#]+)\/tap$/;
+
+const TapPayload = Type.Object({
+  kiosk_id: Type.String(),
+  rfid_uid: Type.String(),
+  recorded_at_ms: Type.Integer({ minimum: 0, maximum: 8_640_000_000_000_000 }),
+});
 
 export interface MqttPluginOptions {
   url: string;
   clientId: string;
+  username?: string;
+  password?: string;
   attendance: Attendance;
 }
 
-export const mqttPlugin: FastifyPluginAsync<MqttPluginOptions> = async (app, { url, clientId, attendance }) => {
-  const client = mqtt.connect(url, { clientId });
+/**
+ * Turns one /tap message into the ack to publish. Pure of broker I/O so tests call it directly.
+ * Anything that reached a kiosk topic gets an ack, even a malformed payload: otherwise the kiosk
+ * queues the tap offline and its batch upload would carry the bad line forever. The payload is never logged (raw UID).
+ */
+export async function handleTapMessage(attendance: Attendance, topic: string, payload: Buffer | string): Promise<{ topic: string; ack: Ack } | null> {
+  const kioskId = TAP_TOPIC.exec(topic)?.[1];
+  if (!kioskId) return null;
+  const ackTopic = `smartlab/kiosk/${kioskId}/ack`;
+
+  let data: unknown;
+  try {
+    data = JSON.parse(payload.toString());
+  } catch {
+    return { topic: ackTopic, ack: acks.invalidCard("BAD DATA") };
+  }
+  if (!Value.Check(TapPayload, data) || data.kiosk_id !== kioskId) return { topic: ackTopic, ack: acks.invalidCard("BAD DATA") };
+
+  const ack = await attendance.tap({ kioskId, rawUid: data.rfid_uid, recordedAtMs: data.recorded_at_ms });
+  return { topic: ackTopic, ack };
+}
+
+export const mqttPlugin: FastifyPluginAsync<MqttPluginOptions> = async (app, { url, clientId, username, password, attendance }) => {
+  const client = mqtt.connect(url, { clientId, username, password });
 
   client.on("connect", () => {
     app.log.info(`MQTT connected to ${url}`);
-    client.subscribe(TAP_TOPIC_FILTER, (err) => {
+    client.subscribe(TAP_TOPIC_FILTER, { qos: 1 }, (err) => {
       if (err) app.log.error(err, "subscribe failed");
       else app.log.info(`subscribed to ${TAP_TOPIC_FILTER}`);
     });
@@ -26,17 +58,9 @@ export const mqttPlugin: FastifyPluginAsync<MqttPluginOptions> = async (app, { u
   client.on("reconnect", () => app.log.warn("MQTT reconnecting..."));
 
   client.on("message", (topic, payload) => {
-    // topic looks like: smartlab/kiosk/<KIOSK_ID>/tap
-    const deviceId = topic.split("/")[2];
-    try {
-      const data = JSON.parse(payload.toString());
-      if (data.kiosk_id !== deviceId) throw new Error("kiosk_id does not match topic");
-      const result = attendance.tap({ deviceId, rawUid: data.rfid_uid });
-      if (!result.ok) throw new Error(result.error);
-    } catch (err) {
-      // the payload is not logged: it may contain a raw UID
-      app.log.warn({ topic, reason: err instanceof Error ? err.message : "unknown" }, "bad payload ignored");
-    }
+    handleTapMessage(attendance, topic, payload)
+      .then((out) => out && client.publishAsync(out.topic, JSON.stringify(out.ack), { qos: 1 }))
+      .catch((err) => app.log.error({ topic, reason: err instanceof Error ? err.message : "unknown" }, "tap handling failed"));
   });
 
   // Close the MQTT connection when Fastify shuts down
