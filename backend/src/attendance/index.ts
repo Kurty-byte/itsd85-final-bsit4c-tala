@@ -1,23 +1,28 @@
-import type { Clock } from "../shared/clock.js";
-import { latestScan, recentScans } from "./queries.js";
-import { createScanStore } from "./store.js";
-import { tap, type TapInput } from "./tap.js";
-import type { Logger, Scan } from "./types.js";
+import type { Principal } from "../shared/principal.js";
+import * as actions from "./actions.js";
+import * as queries from "./queries.js";
+import { ingestBatch, tap } from "./tap.js";
+import { tick } from "./tick.js";
+import type { AttendanceDeps, SessionFilters } from "./types.js";
 
-export type { Logger, Scan } from "./types.js";
+export type * from "./types.js";
+export type { AbsenceReport, ExportRow } from "./queries.js";
+export type Attendance = ReturnType<typeof createAttendance>;
 
-export interface Attendance {
-  tap(input: TapInput): ReturnType<typeof tap>;
-  recentScans(limit: number): Scan[];
-  latestScan(): Scan | undefined;
-}
-
-export function createAttendance(deps: { clock: Clock; log: Logger }): Attendance {
-  const store = createScanStore();
-  const all = { ...deps, store };
+export function createAttendance(deps: AttendanceDeps) {
   return {
-    tap: (input) => tap(all, input),
-    recentScans: (limit) => recentScans(store, limit),
-    latestScan: () => latestScan(store),
+    /** Live tap (MQTT, or HTTP simulation). Always returns an ack. */
+    tap: (input: { kioskId: string; rawUid: unknown; recordedAtMs: number }) => tap(deps, { ...input, mode: "LIVE" }),
+    ingestBatch: (kioskId: string, scans: { rfidUid: unknown; recordedAtMs: number }[]) => ingestBatch(deps, kioskId, scans),
+    claimSeat: (who: Principal, sessionId: string, input: { qrToken: string; lat: number; lng: number }) => actions.claimSeat(deps, who, sessionId, input),
+    remoteTimeout: (who: Principal, sessionId: string, input: { lat: number; lng: number }) => actions.remoteTimeout(deps, who, sessionId, input),
+    review: (who: Principal, sessionId: string, decision: "APPROVED" | "REJECTED") => actions.review(deps, who, sessionId, decision),
+    setResult: (who: Principal, sessionId: string, result: "PRESENT" | "LATE" | "ABSENT") => actions.setResult(deps, who, sessionId, result),
+    tick: (now: Date = deps.clock.now()) => tick(deps, now),
+    listSessions: (who: Principal, f: SessionFilters) => queries.listSessions(deps, who, f),
+    exportSessions: (who: Principal, f: Omit<SessionFilters, "limit" | "offset">) => queries.exportSessions(deps, who, f),
+    absences: (who: Principal, scheduleId: string, date?: string) => queries.absences(deps, who, scheduleId, date),
   };
 }
+
+export { acks } from "./acks.js";

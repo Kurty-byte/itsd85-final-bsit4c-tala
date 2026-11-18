@@ -1,26 +1,222 @@
-import type { Clock } from "../shared/clock.js";
-import type { Result } from "../shared/result.js";
-import { maskUid, normalizeUid } from "../identity/rfid.js";
-import type { ScanStore } from "./store.js";
-import type { Logger, Scan } from "./types.js";
+import type pg from "pg";
+import { savepoint, tx } from "../db/tx.js";
+import { hashUid, maskUid, normalizeUid } from "../identity/rfid.js";
+import type { LiveEvent } from "../shared/events.js";
+import { acks, shortName } from "./acks.js";
+import { decide, type SessionRow } from "./decide.js";
+import { classEnd, loadViews, PENDING_SEAT_MINUTES } from "./sql.js";
+import type { Ack, AttendanceDeps, AttendanceResult, TapInput } from "./types.js";
 
-export interface TapDeps {
-  store: ScanStore;
-  clock: Clock;
-  log: Logger;
+const MIN = 60_000;
+const CLOCK_SKEW_LIMIT_MS = 5 * MIN;
+const EARLY_WINDOW_MIN = 15;
+
+interface TapOutcome {
+  ack: Ack;
+  events: LiveEvent[];
 }
 
-export interface TapInput {
-  deviceId: string;
-  rawUid: unknown;
+const errMessage = (err: unknown) => (err instanceof Error ? err.message : "unknown");
+
+/** One live tap in its own transaction. Never throws: a failure still yields an ack (rule 11). */
+export async function tap(deps: AttendanceDeps, input: TapInput): Promise<Ack> {
+  try {
+    const { ack, events } = await tx(deps.db, (c) => tapInTx(deps, c, input));
+    events.forEach((e) => deps.events.emit(e));
+    return ack;
+  } catch (err) {
+    deps.log.warn({ kiosk: input.kioskId, reason: errMessage(err) }, "tap failed");
+    return acks.failure();
+  }
 }
 
-export function tap({ store, clock, log }: TapDeps, { deviceId, rawUid }: TapInput): Result<Scan, "invalid_uid"> {
-  const uid = normalizeUid(rawUid);
-  if (!uid) return { ok: false, error: "invalid_uid" };
+/** Offline batch: one transaction, scans in recorded order, one savepoint each so a bad scan cannot sink the rest. */
+export async function ingestBatch(deps: AttendanceDeps, kioskId: string, scans: { rfidUid: unknown; recordedAtMs: number }[]): Promise<Ack[]> {
+  const sorted = [...scans].sort((a, b) => a.recordedAtMs - b.recordedAtMs);
+  const { acksOut, events } = await tx(deps.db, async (c) => {
+    const acksOut: Ack[] = [];
+    const events: LiveEvent[] = [];
+    for (const s of sorted) {
+      try {
+        const out = await savepoint(c, () => tapInTx(deps, c, { kioskId, rawUid: s.rfidUid, recordedAtMs: s.recordedAtMs, mode: "BATCH" }));
+        acksOut.push(out.ack);
+        events.push(...out.events);
+      } catch (err) {
+        deps.log.warn({ kiosk: kioskId, reason: errMessage(err) }, "batch scan failed");
+        acksOut.push(acks.failure());
+      }
+    }
+    return { acksOut, events };
+  });
+  events.forEach((e) => deps.events.emit(e));
+  return acksOut;
+}
 
-  const scan: Scan = { deviceId, uid, receivedAt: clock.now().toISOString() };
-  store.add(scan);
-  log.info({ deviceId, uid: maskUid(uid) }, "card scanned");
-  return { ok: true, value: scan };
+async function tapInTx(deps: AttendanceDeps, c: pg.PoolClient, input: TapInput): Promise<TapOutcome> {
+  const { clock, log, rfidSecret, labTz } = deps;
+  const uid = normalizeUid(input.rawUid);
+  if (!uid) return { ack: acks.invalidCard("BAD CARD"), events: [] };
+
+  const lab = (await c.query<{ id: string; is_active: boolean }>("SELECT id, is_active FROM laboratories WHERE kiosk_id = $1", [input.kioskId])).rows[0];
+  if (!lab) return { ack: acks.noSchedule("UNKNOWN KIOSK"), events: [] };
+
+  const uidHash = await hashUid(uid, rfidSecret);
+  const recordedAt = new Date(input.recordedAtMs);
+  const now = clock.now();
+  // Live taps from a drifting kiosk clock are processed at server time; batch taps keep their recorded time.
+  const skewed = input.mode === "LIVE" && Math.abs(recordedAt.getTime() - now.getTime()) > CLOCK_SKEW_LIMIT_MS;
+  const t = skewed ? now : recordedAt;
+
+  // Rule 9: the unique index on (kiosk_id, uid_hash, recorded_at) decides, so concurrent duplicates are safe.
+  const inserted = await c.query<{ id: string }>(
+    `INSERT INTO telemetry_logs (kiosk_id, event_type, payload, uid_hash, recorded_at)
+     VALUES ($1, $2, $3, $4, $5)
+     ON CONFLICT (kiosk_id, uid_hash, recorded_at) WHERE uid_hash IS NOT NULL DO NOTHING
+     RETURNING id`,
+    [input.kioskId, input.mode === "LIVE" ? "LIVE_TAP" : "OFFLINE_BATCH", { recorded_at_ms: input.recordedAtMs }, uidHash, recordedAt],
+  );
+  if (!inserted.rowCount) {
+    const prev = await c.query<{ ack: Ack | null }>("SELECT ack FROM telemetry_logs WHERE kiosk_id = $1 AND uid_hash = $2 AND recorded_at = $3", [
+      input.kioskId,
+      uidHash,
+      recordedAt,
+    ]);
+    log.info({ kiosk: input.kioskId, uid: maskUid(uid) }, "duplicate tap");
+    return { ack: prev.rows[0]?.ack ?? acks.failure(), events: [] };
+  }
+  const telemetryId = inserted.rows[0].id;
+  const events: LiveEvent[] = [];
+  const done = async (ack: Ack): Promise<TapOutcome> => {
+    await c.query("UPDATE telemetry_logs SET ack = $1 WHERE id = $2", [JSON.stringify(ack), telemetryId]);
+    return { ack, events };
+  };
+
+  // FOR UPDATE serializes one student's concurrent taps.
+  const user = (
+    await c.query<{ id: string; full_name: string; role: string; is_active: boolean; rfid_blocked_at: Date | null }>(
+      "SELECT id, full_name, role, is_active, rfid_blocked_at FROM users WHERE rfid_uid_hash = $1 FOR UPDATE",
+      [uidHash],
+    )
+  ).rows[0];
+  if (input.mode === "LIVE") {
+    events.push({
+      event: "CARD_TAPPED",
+      payload: { kiosk_id: input.kioskId, rfid_uid: uid, recorded_at_ms: input.recordedAtMs, bound_to: user ? { id: user.id, full_name: user.full_name } : null },
+    });
+  }
+
+  if (!lab.is_active) return done(acks.noSchedule("LAB INACTIVE"));
+  if (!user) return done(acks.invalidCard("UNKNOWN CARD"));
+  const name = shortName(user.full_name);
+  if (!user.is_active) return done(acks.invalidCard("ACCOUNT INACTIVE", name));
+  if (user.role !== "STUDENT") return done(acks.invalidCard("NOT A STUDENT", name));
+  if (user.rfid_blocked_at) return done(acks.invalidCard("CARD BLOCKED", name));
+
+  const sessions = (
+    await c.query<SessionRow>(
+      `SELECT s.id, s.status, s.time_in, s.workstation_id, s.notes, s.review_status, ${classEnd("s", "cs", "$2")} AS class_end
+       FROM attendance_sessions s JOIN class_schedules cs ON cs.id = s.schedule_id
+       WHERE s.user_id = $1 AND s.time_in <= $3::timestamptz AND s.time_in > $3::timestamptz - interval '1 day'
+       ORDER BY s.time_in DESC
+       FOR UPDATE OF s`,
+      [user.id, labTz, t],
+    )
+  ).rows;
+
+  const decision = decide(sessions, t);
+  const touched: string[] = [];
+
+  switch (decision.kind) {
+    case "CLOSE": {
+      const s = decision.session;
+      // A rejected or approved review stands; only a still-pending one is cleared by the late proof of exit.
+      await c.query(
+        `UPDATE attendance_sessions
+         SET status = 'COMPLETED', time_out = $2,
+             review_status = CASE WHEN review_status = 'PENDING_REVIEW' THEN 'NONE'::review_state ELSE review_status END
+         WHERE id = $1`,
+        [s.id, t],
+      );
+      if (decision.freePc && s.workstation_id) await releasePc(c, s.workstation_id, events);
+      touched.push(s.id);
+      await pushViews(deps, c, touched, events);
+      return done(acks.checkedOut(name));
+    }
+
+    case "CONFIRM":
+      return done(acks.alreadyCheckedIn(name));
+
+    case "UNCLAIMED_EXIT": {
+      const s = decision.session;
+      await c.query(
+        `UPDATE attendance_sessions
+         SET status = 'UNVERIFIED_EXIT', time_out = $2, review_status = 'PENDING_REVIEW', notes = array_append(notes, 'UNCLAIMED_SEAT_EXIT')
+         WHERE id = $1`,
+        [s.id, t],
+      );
+      await pushViews(deps, c, [s.id], events);
+      return done(acks.checkedOut(name, "NO PC CLAIMED"));
+    }
+
+    case "TAP_IN": {
+      // Class window: [start - 15 min, end). On overlap the roster that has the student wins, else the later class.
+      const cls = (
+        await c.query<{ id: string; start_at: Date; has_roster: boolean; on_roster: boolean }>(
+          `WITH x AS (SELECT $3::timestamptz AT TIME ZONE $2 AS lt)
+           SELECT cs.id, ((x.lt::date + cs.start_time) AT TIME ZONE $2) AS start_at,
+                  EXISTS (SELECT 1 FROM class_enrollments e WHERE e.schedule_id = cs.id) AS has_roster,
+                  EXISTS (SELECT 1 FROM class_enrollments e WHERE e.schedule_id = cs.id AND e.user_id = $4) AS on_roster
+           FROM class_schedules cs, x
+           WHERE cs.lab_id = $1 AND cs.day_of_week = EXTRACT(DOW FROM x.lt)::int
+             AND x.lt >= (x.lt::date + cs.start_time) - interval '${EARLY_WINDOW_MIN} minutes'
+             AND x.lt < (x.lt::date + cs.end_time)
+           ORDER BY on_roster DESC, cs.start_time DESC
+           LIMIT 1`,
+          [lab.id, labTz, t, user.id],
+        )
+      ).rows[0];
+      if (!cls) return done(acks.noSchedule("NO CLASS NOW", name));
+
+      // Re-entry keeps the day's first result: a restroom break must not turn into LATE or ABSENT.
+      const first = (
+        await c.query<{ result: AttendanceResult }>(
+          `SELECT result FROM attendance_sessions
+           WHERE user_id = $1 AND schedule_id = $2
+             AND time_in >= (($3::timestamptz AT TIME ZONE $4)::date)::timestamp AT TIME ZONE $4
+             AND time_in < ((($3::timestamptz AT TIME ZONE $4)::date + 1)::timestamp AT TIME ZONE $4)
+           ORDER BY time_in LIMIT 1`,
+          [user.id, cls.id, t, labTz],
+        )
+      ).rows[0];
+      const result = first?.result ?? classify(t, cls.start_at);
+
+      const notes: string[] = [];
+      if (cls.has_roster && !cls.on_roster) notes.push("NOT_ON_ROSTER");
+      if (skewed) notes.push("CLOCK_SKEW");
+
+      // A batch tap-in already past the seat window goes in expired, so it cannot collide with a live PENDING_SEAT session.
+      const status = input.mode === "BATCH" && now.getTime() - t.getTime() > PENDING_SEAT_MINUTES * MIN ? "EXPIRED" : "PENDING_SEAT";
+      const created = await c.query<{ id: string }>(
+        "INSERT INTO attendance_sessions (user_id, schedule_id, time_in, status, result, notes) VALUES ($1, $2, $3, $4, $5, $6) RETURNING id",
+        [user.id, cls.id, t, status, result, notes],
+      );
+      await pushViews(deps, c, [created.rows[0].id], events);
+      return done(acks.checkedIn(name, result));
+    }
+  }
+}
+
+/** SPEC rule 12: PRESENT up to start + 10 min, LATE up to start + 30 min, ABSENT after. */
+function classify(t: Date, startAt: Date): AttendanceResult {
+  const late = (t.getTime() - startAt.getTime()) / MIN;
+  return late <= 10 ? "PRESENT" : late <= 30 ? "LATE" : "ABSENT";
+}
+
+async function releasePc(c: pg.PoolClient, workstationId: string, events: LiveEvent[]) {
+  const { rows } = await c.query("UPDATE workstations SET status = 'AVAILABLE' WHERE id = $1 AND status = 'OCCUPIED' RETURNING id, lab_id, pc_number, status", [workstationId]);
+  if (rows[0]) events.push({ event: "WORKSTATION_UPDATED", payload: rows[0] });
+}
+
+async function pushViews(deps: AttendanceDeps, c: pg.PoolClient, ids: string[], events: LiveEvent[]) {
+  for (const view of await loadViews(c, deps.labTz, ids)) events.push({ event: "SESSION_UPDATED", payload: { ...view } });
 }

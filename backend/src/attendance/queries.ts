@@ -1,5 +1,93 @@
-import type { ScanStore } from "./store.js";
-import type { Scan } from "./types.js";
+import type { Principal } from "../shared/principal.js";
+import { fail, ok, type Failure, type Result } from "../shared/result.js";
+import { SESSION_VIEW } from "./sql.js";
+import type { AttendanceDeps, SessionFilters, SessionView } from "./types.js";
 
-export const recentScans = (store: ScanStore, limit: number): Scan[] => store.recent(limit);
-export const latestScan = (store: ScanStore): Scan | undefined => store.latest();
+/** Scoping (SPEC Section 5): students see their own, instructors their classes', custodians all. */
+function sessionWhere(who: Principal, f: SessionFilters, tz: string) {
+  const params: unknown[] = [tz];
+  const where: string[] = [];
+  const add = (sql: string, v: unknown) => where.push(sql.replace("?", `$${params.push(v)}`));
+
+  if (who.role === "STUDENT" || f.me) add("s.user_id = ?", who.id);
+  if (who.role === "INSTRUCTOR") add("cs.instructor_id = ?", who.id);
+  if (f.active) where.push("s.status IN ('PENDING_SEAT', 'OCCUPIED', 'AWAITING_TIMEOUT')");
+  if (f.workstation_id) add("s.workstation_id = ?", f.workstation_id);
+  if (f.schedule_id) add("s.schedule_id = ?", f.schedule_id);
+  // Inclusive ISO dates read in the lab time zone.
+  if (f.from) add("s.time_in >= (?::date)::timestamp AT TIME ZONE $1", f.from);
+  if (f.to) add("s.time_in < ((?::date + 1)::timestamp AT TIME ZONE $1)", f.to);
+  return { params, where: where.length ? `WHERE ${where.join(" AND ")}` : "" };
+}
+
+export async function listSessions(deps: AttendanceDeps, who: Principal, f: SessionFilters) {
+  const { params, where } = sessionWhere(who, f, deps.labTz);
+  const items = await deps.db.query<SessionView>(`${SESSION_VIEW} ${where} ORDER BY s.time_in DESC, s.id LIMIT $${params.length + 1} OFFSET $${params.length + 2}`, [...params, f.limit, f.offset]);
+  const total = await deps.db.query<{ n: number }>(
+    `SELECT count(*)::int AS n FROM (SELECT $1::text AS tz) t, attendance_sessions s JOIN class_schedules cs ON cs.id = s.schedule_id ${where}`,
+    params,
+  );
+  return { items: items.rows, total: total.rows[0].n };
+}
+
+export interface ExportRow {
+  student_id: string | null;
+  full_name: string;
+  date: string;
+  time_in: string;
+  time_out: string | null;
+  pc_number: number | null;
+  status: string;
+  result: string;
+  review_status: string;
+  notes: string;
+}
+
+/** Same scoping and filters as listSessions, no pagination, dates and times in LAB_TZ. */
+export async function exportSessions(deps: AttendanceDeps, who: Principal, f: Omit<SessionFilters, "limit" | "offset">): Promise<ExportRow[]> {
+  const { params, where } = sessionWhere(who, { ...f, limit: 0, offset: 0 }, deps.labTz);
+  const { rows } = await deps.db.query<ExportRow>(
+    `SELECT u.student_id, u.full_name,
+            to_char(s.time_in AT TIME ZONE $1, 'YYYY-MM-DD') AS date,
+            to_char(s.time_in AT TIME ZONE $1, 'HH24:MI:SS') AS time_in,
+            to_char(s.time_out AT TIME ZONE $1, 'HH24:MI:SS') AS time_out,
+            w.pc_number, s.status, s.result, s.review_status, array_to_string(s.notes, ';') AS notes
+     FROM attendance_sessions s
+     JOIN users u ON u.id = s.user_id
+     JOIN class_schedules cs ON cs.id = s.schedule_id
+     LEFT JOIN workstations w ON w.id = s.workstation_id
+     ${where} ORDER BY s.time_in, u.full_name`,
+    params,
+  );
+  return rows;
+}
+
+export interface AbsenceReport {
+  date: string;
+  absent: { user_id: string; full_name: string; student_id: string | null; reason: "NO_TAP" | "ABSENT_RESULT" }[];
+}
+
+/** FR-14: roster students with no session that day, plus students whose sessions that day are all ABSENT. */
+export async function absences(deps: AttendanceDeps, who: Principal, scheduleId: string, date?: string): Promise<Result<AbsenceReport, Failure>> {
+  const sched = (await deps.db.query<{ instructor_id: string; day_of_week: number }>("SELECT instructor_id, day_of_week FROM class_schedules WHERE id = $1", [scheduleId])).rows[0];
+  if (!sched) return fail("NOT_FOUND", "schedule not found");
+  if (!(who.role === "CUSTODIAN" || (who.role === "INSTRUCTOR" && sched.instructor_id === who.id))) return fail("FORBIDDEN", "not your class");
+
+  const day = (await deps.db.query<{ day: string; dow: number }>("SELECT d::text AS day, EXTRACT(DOW FROM d)::int AS dow FROM (SELECT COALESCE($1::date, ($2::timestamptz AT TIME ZONE $3)::date) AS d) x", [date ?? null, deps.clock.now(), deps.labTz])).rows[0];
+  if (day.dow !== sched.day_of_week) return fail("VALIDATION_ERROR", "date is not a day this class meets", { day_of_week: sched.day_of_week });
+
+  const sessionsThatDay = `SELECT 1 FROM attendance_sessions s WHERE s.schedule_id = $1 AND s.user_id = u.id
+    AND s.time_in >= $2::date::timestamp AT TIME ZONE $3 AND s.time_in < ($2::date + 1)::timestamp AT TIME ZONE $3`;
+  const { rows } = await deps.db.query<AbsenceReport["absent"][number]>(
+    `SELECT u.id AS user_id, u.full_name, u.student_id, 'NO_TAP' AS reason
+     FROM class_enrollments e JOIN users u ON u.id = e.user_id
+     WHERE e.schedule_id = $1 AND NOT EXISTS (${sessionsThatDay})
+     UNION ALL
+     SELECT u.id, u.full_name, u.student_id, 'ABSENT_RESULT'
+     FROM users u
+     WHERE EXISTS (${sessionsThatDay}) AND NOT EXISTS (${sessionsThatDay} AND s.result <> 'ABSENT')
+     ORDER BY full_name`,
+    [scheduleId, day.day, deps.labTz],
+  );
+  return ok({ date: day.day, absent: rows });
+}
