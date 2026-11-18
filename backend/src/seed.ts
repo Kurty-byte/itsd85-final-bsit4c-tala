@@ -35,7 +35,7 @@ export async function seed(db: Db, opts: { rfidSecret: string; labTz: string }) 
   const lab = (
     await db.query<{ id: string }>(
       `INSERT INTO laboratories (kiosk_id, room_name, location_lat, location_lng, geofence_radius_m)
-       VALUES ('lab-1', 'CISC - Lab25', 7.8596, 125.0515, 50)
+       VALUES ('kiosk-lab25', 'CISC - Lab25', 7.8596, 125.0515, 50)
        ON CONFLICT (kiosk_id) DO UPDATE SET kiosk_id = EXCLUDED.kiosk_id RETURNING id`,
     )
   ).rows[0];
