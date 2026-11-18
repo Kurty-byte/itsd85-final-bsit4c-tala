@@ -1,11 +1,14 @@
 /**
  * Live kiosk path check against the RUNNING stack: kiosk -> Mosquitto -> backend -> ack, and CARD_TAPPED over a real socket.
- * Uses an unbound card, so no attendance session is created. Reads root .env; never prints secrets or raw UIDs.
+ * Phase 1 uses an unbound card (no session). Phase 2 runs only when DATABASE_URL is set: it taps the seeded student's card
+ * during the DEMO101 window, times the SESSION_UPDATED broadcast, and deletes the sessions and telemetry it created.
+ * Reads root .env; never prints secrets or raw UIDs.
  *   npm run smoke:kiosk            (stack up, DB seeded)
  */
 import { randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
 import mqtt from "mqtt";
+import pg from "pg";
 import WebSocket from "ws";
 
 const env = Object.fromEntries(
@@ -19,6 +22,7 @@ const BROKER = process.env.MQTT_URL ?? "mqtt://localhost:1883";
 const KIOSK = process.env.KIOSK_ID ?? "kiosk-lab25";
 const ROUNDS = Number(process.env.ROUNDS ?? 20);
 const BUDGET_MS = 250; // NFR-01
+const runStart = new Date(Date.now() - 1000);
 
 const login = await fetch(`${API}/api/v1/auth/login`, {
   method: "POST",
@@ -37,7 +41,7 @@ ws.on("message", (d) => {
 const arm = () => ws.send(JSON.stringify({ event: "ENROLL_LISTEN", payload: { kiosk_id: KIOSK, enabled: true } }));
 arm();
 
-const kiosk = await mqtt.connectAsync(BROKER, { clientId: KIOSK, username: KIOSK, password: env.KIOSK_MQTT_PASSWORD });
+const kiosk = await mqtt.connectAsync(BROKER, { clientId: `${KIOSK}-smoke`, username: KIOSK, password: env.KIOSK_MQTT_PASSWORD });
 const ackTopic = `smartlab/kiosk/${KIOSK}/ack`;
 const acks: ((at: number, ack: { status: string }) => void)[] = [];
 kiosk.on("message", (_t, p) => acks.shift()?.(performance.now(), JSON.parse(p.toString())));
@@ -66,9 +70,49 @@ const pct = (a: number[], p: number) => [...a].sort((x, y) => x - y)[Math.min(a.
 console.log(`rounds=${ROUNDS} kiosk=${KIOSK}`);
 console.log(`publish -> ack          p50=${pct(ackMs, 0.5)}ms p95=${pct(ackMs, 0.95)}ms`);
 console.log(`publish -> CARD_TAPPED  p50=${pct(tapMs, 0.5)}ms p95=${pct(tapMs, 0.95)}ms (NFR-01 budget ${BUDGET_MS}ms)`);
+let failed = Number(pct(tapMs, 0.95)) > BUDGET_MS;
+
+if (process.env.DATABASE_URL) {
+  const db = new pg.Client({ connectionString: process.env.DATABASE_URL });
+  await db.connect();
+  const STUDENT_UID = process.env.STUDENT_UID ?? "04A1B2C3"; // seeded student1
+  const sessionMs: number[] = [];
+  const sessionWaiters: ((at: number) => void)[] = [];
+  const ins = await fetch(`${API}/api/v1/auth/login`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ email: "instructor@smartlab.test", password: "smartlab123" }),
+  });
+  const { token: itoken } = (await ins.json()) as { token: string };
+  const iws = new WebSocket(`${API.replace("http", "ws")}/api/v1/iot/live?token=${itoken}`);
+  await new Promise<void>((res, rej) => (iws.once("open", res), iws.once("error", rej)));
+  iws.on("message", (d) => {
+    if (JSON.parse(d.toString()).event === "SESSION_UPDATED") sessionWaiters.shift()?.(performance.now());
+  });
+  try {
+    for (let i = 0; i < ROUNDS; i++) {
+      await db.query("DELETE FROM attendance_sessions WHERE user_id = (SELECT id FROM users WHERE email = 'student1@smartlab.test')");
+      const gotAck = new Promise<[number, { status: string }]>((res) => acks.push((at, a) => res([at, a])));
+      const gotSession = new Promise<number>((res) => sessionWaiters.push(res));
+      const t0 = performance.now();
+      await kiosk.publishAsync(`smartlab/kiosk/${KIOSK}/tap`, JSON.stringify({ kiosk_id: KIOSK, rfid_uid: STUDENT_UID, recorded_at_ms: Date.now() }), { qos: 1 });
+      const [, ack] = await timeout(gotAck, "ack");
+      if (ack.status !== "CHECKED_IN") throw new Error(`expected CHECKED_IN (is the DEMO101 window active? re-run npm run seed), got ${ack.status}`);
+      sessionMs.push((await timeout(gotSession, "SESSION_UPDATED")) - t0);
+    }
+    console.log(`publish -> SESSION_UPDATED p50=${pct(sessionMs, 0.5)}ms p95=${pct(sessionMs, 0.95)}ms (NFR-01 budget ${BUDGET_MS}ms)`);
+    if (Number(pct(sessionMs, 0.95)) > BUDGET_MS) failed = true;
+  } finally {
+    await db.query("DELETE FROM attendance_sessions WHERE user_id = (SELECT id FROM users WHERE email = 'student1@smartlab.test')");
+    await db.query("DELETE FROM telemetry_logs WHERE kiosk_id = $1 AND ingested_at >= $2", [KIOSK, runStart]);
+    await db.end();
+    iws.close();
+  }
+}
+
 await kiosk.endAsync();
 ws.close();
-if (Number(pct(tapMs, 0.95)) > BUDGET_MS) {
+if (failed) {
   console.error("FAIL: NFR-01 budget exceeded");
   process.exit(1);
 }
