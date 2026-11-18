@@ -80,3 +80,10 @@ export async function makeApp(db: pg.Pool, clock = fakeClock(at("08:00"))) {
   const app = await buildApp({ config, db, clock, events, logger: false, mqtt: false, ticker: false });
   return { app, events, clock };
 }
+
+/** Same app but with the real WebSocket hub as the event sink (no recorder), for socket-level tests. */
+export async function makeLiveApp(db: pg.Pool, clock = fakeClock(at("08:00"))) {
+  const app = await buildApp({ config, db, clock, logger: false, mqtt: false, ticker: false });
+  await app.ready();
+  return { app, clock };
+}

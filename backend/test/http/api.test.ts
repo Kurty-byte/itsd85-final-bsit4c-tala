@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import { after, afterEach, before, beforeEach, describe, test } from "node:test";
 import type pg from "pg";
+import WebSocket from "ws";
 import { closeDb, dbSkip, resetDb, testDb } from "../helpers/db.js";
-import { at, makeApp, makeWorld, ms, UIDS, type World } from "../helpers/world.js";
+import { at, makeApp, makeLiveApp, makeWorld, ms, UIDS, type World } from "../helpers/world.js";
 
 type App = Awaited<ReturnType<typeof makeApp>>;
 
@@ -198,5 +199,77 @@ describe("REST API end to end (inject)", { skip: dbSkip }, () => {
   test("web socket events reach the recorder: a tap emits SESSION_UPDATED", async () => {
     await w.tapAt(UIDS.ana, "08:00");
     assert.equal(w.events.of("SESSION_UPDATED").length, 1);
+  });
+
+  describe("live WebSocket (real hub, real sockets)", () => {
+    // Collects every frame so a test can wait for one event without racing the others.
+    const frames = (ws: { on(e: "message", f: (d: Buffer) => void): void }) => {
+      const seen: { event: string; payload: Record<string, unknown> }[] = [];
+      ws.on("message", (d) => seen.push(JSON.parse(d.toString())));
+      const waitFor = async (event: string) => {
+        for (let i = 0; i < 100; i++) {
+          const hit = seen.find((f) => f.event === event);
+          if (hit) return hit;
+          await new Promise((r) => setTimeout(r, 20));
+        }
+        return undefined;
+      };
+      return { seen, waitFor };
+    };
+    const tapViaHttp = (app: App["app"], uid: string, hhmm: string) =>
+      app.inject({
+        method: "POST",
+        url: "/api/v1/iot/telemetry",
+        headers: { "x-kiosk-secret": "test-kiosk" },
+        payload: { kiosk_id: "lab-1", is_offline_batch: false, scans: [{ rfid_uid: uid, recorded_at_ms: ms(hhmm) }] },
+      });
+    const connect = async (app: App["app"], email: string) => {
+      const base = (app.server.address() as { port: number }).port;
+      const ws = new WebSocket(`ws://127.0.0.1:${base}/api/v1/iot/live?token=${await tokenFor(app, email)}`);
+      await new Promise<void>((res, rej) => (ws.once("open", res), ws.once("error", rej)));
+      return ws;
+    };
+    const tokenFor = async (app: App["app"], email: string) =>
+      (await app.inject({ method: "POST", url: "/api/v1/auth/login", payload: { email, password: "password1" } })).json().token as string;
+
+    test("an instructor socket receives SESSION_UPDATED when a student taps", async () => {
+      const live = await makeLiveApp(db, w.clock);
+      await live.app.listen({ port: 0, host: "127.0.0.1" });
+      try {
+        const ws = await connect(live.app, "gil@t.test");
+        const f = frames(ws);
+        assert.equal((await tapViaHttp(live.app, UIDS.ana, "08:00")).statusCode, 200);
+        const got = await f.waitFor("SESSION_UPDATED");
+        assert.ok(got, "no SESSION_UPDATED frame");
+        assert.equal(got.payload.status, "PENDING_SEAT");
+        ws.terminate();
+      } finally {
+        await live.app.close();
+      }
+    });
+
+    test("CARD_TAPPED reaches only the custodian socket that armed ENROLL_LISTEN", async () => {
+      const live = await makeLiveApp(db, w.clock);
+      await live.app.listen({ port: 0, host: "127.0.0.1" });
+      try {
+        const armed = await connect(live.app, "cust@t.test");
+        const idle = await connect(live.app, "cust@t.test");
+        const fa = frames(armed);
+        const fi = frames(idle);
+        armed.send(JSON.stringify({ event: "ENROLL_LISTEN", payload: { kiosk_id: "lab-1", enabled: true } }));
+        await new Promise((r) => setTimeout(r, 100));
+        await tapViaHttp(live.app, UIDS.stranger, "08:00");
+        const got = await fa.waitFor("CARD_TAPPED");
+        assert.ok(got, "armed socket got no CARD_TAPPED");
+        assert.equal(got.payload.kiosk_id, "lab-1");
+        assert.equal(got.payload.bound_to, null);
+        await new Promise((r) => setTimeout(r, 100));
+        assert.equal(fi.seen.some((x) => x.event === "CARD_TAPPED"), false, "unarmed socket must not get CARD_TAPPED");
+        armed.terminate();
+        idle.terminate();
+      } finally {
+        await live.app.close();
+      }
+    });
   });
 });
