@@ -1,0 +1,81 @@
+import type { Conn, Db } from "../db/pool.js";
+import { tx } from "../db/tx.js";
+import { fail, ok, type Failure, type Result } from "../shared/result.js";
+import type { Schedule, ScheduleInput } from "./types.js";
+
+export const SCHEDULE_SELECT = `
+  SELECT cs.id, cs.instructor_id, u.full_name AS instructor_name, cs.lab_id, l.room_name, cs.subject_code,
+         cs.day_of_week, cs.start_time::text AS start_time, cs.end_time::text AS end_time,
+         (SELECT count(*)::int FROM class_enrollments e WHERE e.schedule_id = cs.id) AS roster_size
+  FROM class_schedules cs
+  JOIN users u ON u.id = cs.instructor_id
+  JOIN laboratories l ON l.id = cs.lab_id`;
+
+type R = Promise<Result<Schedule, Failure>>;
+
+export function createSchedules(db: Db) {
+  const get = async (id: string, conn: Conn = db): Promise<Schedule | null> => (await conn.query<Schedule>(`${SCHEDULE_SELECT} WHERE cs.id = $1`, [id])).rows[0] ?? null;
+
+  /** Validates and writes under a per-lab advisory lock so two overlapping creates cannot both pass the check. */
+  async function write(id: string | null, raw: ScheduleInput): R {
+    const hms = (t: string) => (t.length === 5 ? `${t}:00` : t); // "09:00" and "09:00:00" must compare equal
+    const input = { ...raw, start_time: hms(raw.start_time), end_time: hms(raw.end_time) };
+    if (input.end_time <= input.start_time) return fail("VALIDATION_ERROR", "end_time must be after start_time");
+    return tx(db, async (c) => {
+      await c.query("SELECT pg_advisory_xact_lock(hashtext($1))", [input.lab_id]);
+      const lab = await c.query("SELECT 1 FROM laboratories WHERE id = $1", [input.lab_id]);
+      if (!lab.rowCount) return fail("NOT_FOUND", "laboratory not found");
+      const instructor = await c.query("SELECT 1 FROM users WHERE id = $1 AND role = 'INSTRUCTOR' AND is_active", [input.instructor_id]);
+      if (!instructor.rowCount) return fail("VALIDATION_ERROR", "instructor_id must be an active instructor");
+      const clash = await c.query(
+        `SELECT 1 FROM class_schedules WHERE lab_id = $1 AND day_of_week = $2 AND start_time < $4::time AND end_time > $3::time AND id IS DISTINCT FROM $5::uuid`,
+        [input.lab_id, input.day_of_week, input.start_time, input.end_time, id],
+      );
+      if (clash.rowCount) return fail("SCHEDULE_OVERLAP", "another class already uses this lab at that time");
+      const cols = [input.lab_id, input.instructor_id, input.subject_code.trim(), input.day_of_week, input.start_time, input.end_time];
+      const { rows } = id
+        ? await c.query<{ id: string }>(
+            "UPDATE class_schedules SET lab_id=$1, instructor_id=$2, subject_code=$3, day_of_week=$4, start_time=$5, end_time=$6 WHERE id=$7 RETURNING id",
+            [...cols, id],
+          )
+        : await c.query<{ id: string }>(
+            "INSERT INTO class_schedules (lab_id, instructor_id, subject_code, day_of_week, start_time, end_time) VALUES ($1,$2,$3,$4,$5,$6) RETURNING id",
+            cols,
+          );
+      if (!rows[0]) return fail("NOT_FOUND", "schedule not found");
+      return ok((await get(rows[0].id, c))!);
+    });
+  }
+
+  return {
+    get,
+
+    async list(f: { lab_id?: string; instructor_id?: string; day_of_week?: number; limit: number; offset: number }) {
+      const where: string[] = [];
+      const params: unknown[] = [];
+      if (f.lab_id) where.push(`cs.lab_id = $${params.push(f.lab_id)}`);
+      if (f.instructor_id) where.push(`cs.instructor_id = $${params.push(f.instructor_id)}`);
+      if (f.day_of_week !== undefined) where.push(`cs.day_of_week = $${params.push(f.day_of_week)}`);
+      const w = where.length ? `WHERE ${where.join(" AND ")}` : "";
+      const items = await db.query<Schedule>(
+        `${SCHEDULE_SELECT} ${w} ORDER BY cs.day_of_week, cs.start_time LIMIT $${params.length + 1} OFFSET $${params.length + 2}`,
+        [...params, f.limit, f.offset],
+      );
+      const total = await db.query<{ n: number }>(`SELECT count(*)::int AS n FROM class_schedules cs ${w}`, params);
+      return { items: items.rows, total: total.rows[0].n };
+    },
+
+    create: (input: ScheduleInput) => write(null, input),
+    update: (id: string, input: ScheduleInput) => write(id, input),
+
+    async remove(id: string): Promise<Result<null, Failure>> {
+      try {
+        const r = await db.query("DELETE FROM class_schedules WHERE id = $1", [id]);
+        return r.rowCount ? ok(null) : fail("NOT_FOUND", "schedule not found");
+      } catch (err) {
+        if ((err as { code?: string }).code === "23503") return fail("HAS_HISTORY", "schedule has attendance history");
+        throw err;
+      }
+    },
+  };
+}
