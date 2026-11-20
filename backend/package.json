@@ -4,17 +4,19 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "tsx watch src/server.ts",
+    "dev": "tsx watch --env-file-if-exists=../.env --env-file-if-exists=.env src/server.ts",
     "build": "tsc",
     "start": "node dist/server.js",
     "typecheck": "tsc --noEmit",
     "test": "node --import tsx --test --test-concurrency=1 \"test/**/*.test.ts\"",
-    "migrate": "tsx src/db/migrate.ts",
+    "migrate": "tsx --env-file-if-exists=../.env --env-file-if-exists=.env src/db/migrate.ts",
     "migrate:prod": "node dist/db/migrate.js",
-    "seed": "tsx src/seed.ts",
-    "db:reset": "tsx src/db/reset.ts",
+    "db:seed": "tsx --env-file-if-exists=../.env --env-file-if-exists=.env src/seed.ts",
+    "db:seed:custodian": "tsx --env-file-if-exists=../.env --env-file-if-exists=.env src/seed-custodian.ts",
+    "db:reset": "tsx --env-file-if-exists=../.env --env-file-if-exists=.env src/db/reset.ts",
     "db:fresh": "npm run db:reset && npm run seed",
-    "smoke:kiosk": "tsx scripts/kiosk-smoke.ts"
+    "smoke:kiosk": "tsx --env-file-if-exists=../.env --env-file-if-exists=.env scripts/kiosk-smoke.ts",
+    "enroll:card": "tsx --env-file-if-exists=../.env --env-file-if-exists=.env scripts/enroll-card.ts"
   },
   "dependencies": {
     "@fastify/cors": "^11.4.3",
