@@ -67,6 +67,7 @@ export interface SessionFilters {
   schedule_id?: string;
   from?: string;
   to?: string;
+  review_status?: ReviewState;
   limit: number;
   offset: number;
 }

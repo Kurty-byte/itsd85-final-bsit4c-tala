@@ -15,6 +15,7 @@ const ListQuery = Type.Object({
   schedule_id: Type.Optional(Uuid),
   from: Type.Optional(IsoDate),
   to: Type.Optional(IsoDate),
+  review_status: Type.Optional(Type.Union([Type.Literal("NONE"), Type.Literal("PENDING_REVIEW"), Type.Literal("APPROVED"), Type.Literal("REJECTED")])),
   export: Type.Optional(Type.Literal("csv")),
 });
 

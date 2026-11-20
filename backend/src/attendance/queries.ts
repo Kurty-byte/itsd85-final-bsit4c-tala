@@ -14,6 +14,7 @@ function sessionWhere(who: Principal, f: SessionFilters, tz: string) {
   if (f.active) where.push("s.status IN ('PENDING_SEAT', 'OCCUPIED', 'AWAITING_TIMEOUT')");
   if (f.workstation_id) add("s.workstation_id = ?", f.workstation_id);
   if (f.schedule_id) add("s.schedule_id = ?", f.schedule_id);
+  if (f.review_status) add("s.review_status = ?", f.review_status);
   // Inclusive ISO dates read in the lab time zone.
   if (f.from) add("s.time_in >= (?::date)::timestamp AT TIME ZONE $1", f.from);
   if (f.to) add("s.time_in < ((?::date + 1)::timestamp AT TIME ZONE $1)", f.to);

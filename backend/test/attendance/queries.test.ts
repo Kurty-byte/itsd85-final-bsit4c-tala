@@ -48,6 +48,9 @@ describe("listSessions, exportSessions, absences", { skip: dbSkip }, () => {
     assert.equal((await f({ from: "2026-11-16", to: "2026-11-16" })).total, 2, "to is inclusive");
     assert.equal((await f({ from: "2026-11-17" })).total, 0);
     assert.equal((await f({ to: "2026-11-15" })).total, 0);
+    assert.equal((await f({ review_status: "PENDING_REVIEW" })).total, 0);
+    assert.equal((await f({ review_status: "NONE" })).total, 2);
+    assert.equal((await w.attendance.exportSessions(custodian(), { review_status: "APPROVED" })).length, 0);
     const first = await f({ limit: 1, offset: 0 });
     assert.deepEqual([first.items.length, first.total], [1, 2]);
     assert.notEqual((await f({ limit: 1, offset: 1 })).items[0].id, first.items[0].id);
