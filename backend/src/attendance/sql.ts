@@ -9,12 +9,13 @@ export const PENDING_SEAT_MINUTES = 10;
 
 /** One row per session, in the shape clients see. `$1` must be the lab time zone. */
 export const SESSION_VIEW = `
-  SELECT s.id, s.user_id, u.full_name, u.student_id, s.schedule_id, cs.subject_code, s.workstation_id, w.pc_number,
+  SELECT s.id, s.user_id, u.full_name, u.student_id, s.schedule_id, sj.code AS subject_code, s.workstation_id, w.pc_number,
          s.time_in, s.time_out, s.status, s.result, s.notes, s.review_status,
          CASE WHEN s.status = 'AWAITING_TIMEOUT' THEN ${classEnd("s", "cs", "$1")} + interval '${GRACE_MINUTES} minutes' END AS grace_expires_at
   FROM attendance_sessions s
   JOIN users u ON u.id = s.user_id
   JOIN class_schedules cs ON cs.id = s.schedule_id
+  JOIN subjects sj ON sj.id = cs.subject_id
   LEFT JOIN workstations w ON w.id = s.workstation_id`;
 
 export async function loadViews(c: pg.Pool | pg.PoolClient, tz: string, ids: string[]): Promise<SessionView[]> {
@@ -28,14 +29,15 @@ const MAX_LOGGED_DISTANCE_M = 999_999.99;
 /** Geofence attempts are logged without coordinates (RA 10173): outcome and distance only. */
 export async function logAttempt(
   c: pg.PoolClient,
-  kioskId: string,
+  lab: { kiosk_id: string | null; lab_id: string },
   event: "QR_CLAIM" | "REMOTE_TIMEOUT",
   recordedAt: Date,
   distance: number,
   payload: Record<string, unknown>,
 ) {
-  await c.query("INSERT INTO telemetry_logs (kiosk_id, event_type, payload, distance_m, recorded_at) VALUES ($1, $2, $3, $4, $5)", [
-    kioskId,
+  await c.query("INSERT INTO telemetry_logs (kiosk_id, lab_id, event_type, payload, distance_m, recorded_at) VALUES ($1, $2, $3, $4, $5, $6)", [
+    lab.kiosk_id,
+    lab.lab_id,
     event,
     payload,
     Math.min(distance, MAX_LOGGED_DISTANCE_M),

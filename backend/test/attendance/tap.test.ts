@@ -99,15 +99,21 @@ describe("tap (SPEC section 2, rules 1 and 7 to 14)", { skip: dbSkip }, () => {
     assert.equal((await w.sessionsOf(w.ids.ana)).length, 0);
   });
 
-  test("rule 8: a student off a non-empty roster is tagged NOT_ON_ROSTER; open classes tag nobody", async () => {
-    await w.tapAt(UIDS.ben, "08:00");
-    assert.deepEqual((await w.sessionsOf(w.ids.ben))[0].notes, []); // empty roster = open class
+  test("rule 8: a student who is not on the roster is rejected with NOT ON ROSTER and gets no session", async () => {
     await w.facilities.rosters.replace(w.ids.cs101, w.principal(w.ids.custodian, "CUSTODIAN"), [w.ids.ana]);
-    await w.tapAt(UIDS.carla, "08:00");
-    await w.tapAt(UIDS.ana, "08:00");
-    assert.deepEqual((await w.sessionsOf(w.ids.carla))[0].notes, ["NOT_ON_ROSTER"]);
-    assert.deepEqual((await w.sessionsOf(w.ids.ana))[0].notes, []);
-    assert.equal((await w.sessionsOf(w.ids.carla))[0].review_status, "NONE"); // info only, never queued
+    const ack = await w.tapAt(UIDS.carla, "08:00");
+    assert.deepEqual([ack.status, ack.lcd_line_2], ["NO_SCHEDULE", "NOT ON ROSTER"]);
+    assert.equal((await w.sessionsOf(w.ids.carla)).length, 0);
+    assert.equal((await w.db.query("SELECT 1 FROM telemetry_logs WHERE uid_hash IS NOT NULL AND ack->>'lcd_line_2' = 'NOT ON ROSTER'")).rowCount, 1); // still logged
+    assert.equal((await w.tapAt(UIDS.ana, "08:00")).status, "CHECKED_IN");
+  });
+
+  test("rule 8: an offline batch scan of a student off the roster is rejected the same way", async () => {
+    await w.facilities.rosters.replace(w.ids.cs101, w.principal(w.ids.custodian, "CUSTODIAN"), [w.ids.ana]);
+    w.clock.set(at("08:05"));
+    const acks = await w.attendance.ingestBatch("lab-1", [{ rfidUid: UIDS.carla, recordedAtMs: at("08:00").getTime() }]);
+    assert.equal(acks[0].lcd_line_2, "NOT ON ROSTER");
+    assert.equal((await w.sessionsOf(w.ids.carla)).length, 0);
   });
 
   test("rule 10: a live tap more than 5 minutes off server time is processed at server time with CLOCK_SKEW", async () => {
@@ -122,11 +128,15 @@ describe("tap (SPEC section 2, rules 1 and 7 to 14)", { skip: dbSkip }, () => {
   });
 
   test("overlapping windows: the roster that has the student wins, otherwise the later class", async () => {
-    await w.tapAt(UIDS.carla, "09:50"); // CS101 ends 10:00, CS102 opens 09:45; no rosters -> later class
-    assert.equal((await w.sessionsOf(w.ids.carla))[0].schedule_id, w.ids.cs102);
-    await w.facilities.rosters.replace(w.ids.cs101, w.principal(w.ids.custodian, "CUSTODIAN"), [w.ids.ana]);
-    await w.tapAt(UIDS.ana, "09:50"); // on CS101's roster -> CS101
+    const cust = w.principal(w.ids.custodian, "CUSTODIAN");
+    await w.facilities.rosters.replace(w.ids.cs101, cust, [w.ids.ana, w.ids.ben]);
+    await w.facilities.rosters.replace(w.ids.cs102, cust, [w.ids.ben, w.ids.carla]);
+    await w.tapAt(UIDS.ana, "09:50"); // CS101 ends 10:00, CS102 opens 09:45; only CS101 lists Ana
     assert.equal((await w.sessionsOf(w.ids.ana))[0].schedule_id, w.ids.cs101);
+    await w.tapAt(UIDS.carla, "09:50"); // only CS102 lists Carla
+    assert.equal((await w.sessionsOf(w.ids.carla))[0].schedule_id, w.ids.cs102);
+    await w.tapAt(UIDS.ben, "09:50"); // both list Ben -> the later class
+    assert.equal((await w.sessionsOf(w.ids.ben))[0].schedule_id, w.ids.cs102);
   });
 
   test("full cycle: tap-in, claim a PC, tap-out completes the session and frees the PC", async () => {

@@ -6,6 +6,7 @@ import { installErrorHandler } from "./adapters/http/errors.js";
 import type { Services } from "./adapters/http/deps.js";
 import { attendanceSessionRoutes } from "./adapters/http/routes/attendance-sessions.js";
 import { authRoutes } from "./adapters/http/routes/auth.js";
+import { catalogRoutes } from "./adapters/http/routes/catalog.js";
 import { classScheduleRoutes } from "./adapters/http/routes/class-schedules.js";
 import { healthRoutes } from "./adapters/http/routes/health.js";
 import { iotRoutes } from "./adapters/http/routes/iot.js";
@@ -57,7 +58,7 @@ export async function buildApp(opts: BuildAppOptions = {}) {
   await app.register(authPlugin, { services });
 
   await app.register(healthRoutes, { db, commit: config.gitSha });
-  for (const routes of [authRoutes, userRoutes, laboratoryRoutes, workstationRoutes, classScheduleRoutes, attendanceSessionRoutes, iotRoutes]) {
+  for (const routes of [authRoutes, userRoutes, laboratoryRoutes, workstationRoutes, classScheduleRoutes, catalogRoutes, attendanceSessionRoutes, iotRoutes]) {
     await app.register(routes, { services });
   }
   await app.register(wsPlugin, { hub });

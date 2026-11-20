@@ -1,14 +1,24 @@
 export interface Laboratory {
   id: string;
-  kiosk_id: string;
+  kiosk_id: string | null;
   room_name: string;
   location_lat: number;
   location_lng: number;
   geofence_radius_m: number;
   is_active: boolean;
+  kiosk_last_seen_at: string | null;
 }
 
-export type LaboratoryPatch = Partial<Omit<Laboratory, "id">>;
+export type LaboratoryPatch = Partial<Omit<Laboratory, "id" | "kiosk_last_seen_at">>;
+
+export interface LaboratoryInput {
+  room_name: string;
+  location_lat: number;
+  location_lng: number;
+  kiosk_id?: string | null;
+  geofence_radius_m?: number;
+  is_active?: boolean;
+}
 
 export interface Workstation {
   id: string;
@@ -30,7 +40,11 @@ export interface Schedule {
   instructor_name: string;
   lab_id: string;
   room_name: string;
+  subject_id: string;
   subject_code: string;
+  subject_title: string;
+  section_id: string | null;
+  section: string | null;
   day_of_week: number;
   start_time: string;
   end_time: string;
@@ -40,10 +54,15 @@ export interface Schedule {
 export interface ScheduleInput {
   lab_id: string;
   instructor_id: string;
-  subject_code: string;
+  subject_id: string;
+  section_id?: string | null;
   day_of_week: number;
   start_time: string;
   end_time: string;
+}
+
+export interface ScheduleCreateInput extends ScheduleInput {
+  user_ids: string[]; // the roster: required, at least one active student
 }
 
 export interface RosterStudent {
@@ -51,4 +70,17 @@ export interface RosterStudent {
   full_name: string;
   student_id: string | null;
   email: string;
+}
+
+export interface Subject {
+  id: string;
+  code: string;
+  title: string;
+  schedule_count: number;
+}
+
+export interface Section {
+  id: string;
+  name: string;
+  schedule_count: number;
 }

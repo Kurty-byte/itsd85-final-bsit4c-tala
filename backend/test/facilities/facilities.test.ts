@@ -25,17 +25,67 @@ describe("facilities: laboratories, workstations, schedules, rosters", { skip: d
       assert.deepEqual([r.value.room_name, r.value.geofence_radius_m, r.value.is_active], ["CISC - Lab25", 30, false]);
     });
 
-    test("the radius stays between 30 and 50 m and kiosk_id stays unique", async () => {
+    test("the radius stays between 30 and 50 m and a missing lab is NOT_FOUND", async () => {
       assert.equal(code(await w.facilities.laboratories.update(w.ids.lab, { geofence_radius_m: 80 })), "VALIDATION_ERROR");
-      await db.query("INSERT INTO laboratories (kiosk_id, room_name, location_lat, location_lng) VALUES ('lab-2', 'Other', 1, 1)");
-      assert.equal(code(await w.facilities.laboratories.update(w.ids.lab, { kiosk_id: "lab-2" })), "KIOSK_TAKEN");
       assert.equal(code(await w.facilities.laboratories.update("00000000-0000-0000-0000-000000000000", { room_name: "x" })), "NOT_FOUND");
     });
 
-    test("renaming the kiosk keeps its telemetry history", async () => {
+    test("create: a lab with and without a kiosk; defaults to a 50 m fence and active", async () => {
+      const a = await w.facilities.laboratories.create({ room_name: " Lab B ", location_lat: 7.1, location_lng: 125.1 });
+      assert.ok(a.ok);
+      assert.deepEqual([a.value.room_name, a.value.kiosk_id, a.value.geofence_radius_m, a.value.is_active, a.value.kiosk_last_seen_at], ["Lab B", null, 50, true, null]);
+      const b = await w.facilities.laboratories.create({ room_name: "Lab C", location_lat: 7.2, location_lng: 125.2, kiosk_id: "lab-3", geofence_radius_m: 30 });
+      assert.ok(b.ok && b.value.kiosk_id === "lab-3" && b.value.geofence_radius_m === 30);
+      assert.equal(code(await w.facilities.laboratories.create({ room_name: "Bad", location_lat: 1, location_lng: 1, geofence_radius_m: 99 })), "VALIDATION_ERROR");
+    });
+
+    test("assigning a kiosk that another lab holds moves it; unassigning leaves the lab without one", async () => {
+      const b = await w.facilities.laboratories.create({ room_name: "Lab B", location_lat: 7.1, location_lng: 125.1 });
+      assert.ok(b.ok);
+      const moved = await w.facilities.laboratories.update(b.value.id, { kiosk_id: "lab-1" });
+      assert.ok(moved.ok && moved.value.kiosk_id === "lab-1");
+      const labs = await w.facilities.laboratories.list();
+      assert.deepEqual(labs.map((l) => [l.room_name, l.kiosk_id]).sort(), [["Lab 25", null], ["Lab B", "lab-1"]]);
+      const cleared = await w.facilities.laboratories.update(b.value.id, { kiosk_id: null });
+      assert.ok(cleared.ok && cleared.value.kiosk_id === null);
+    });
+
+    test("updating a missing lab does not take the kiosk from the lab that holds it", async () => {
+      assert.equal(code(await w.facilities.laboratories.update("00000000-0000-0000-0000-000000000000", { kiosk_id: "lab-1" })), "NOT_FOUND");
+      assert.equal((await w.facilities.laboratories.list())[0].kiosk_id, "lab-1");
+    });
+
+    test("taps follow the kiosk to its new lab; old telemetry keeps the lab it was written for", async () => {
       await w.tapAt(UIDS.ana, "08:00");
-      assert.equal(code(await w.facilities.laboratories.update(w.ids.lab, { kiosk_id: "kiosk-lab25" })), "OK");
-      assert.equal((await db.query("SELECT 1 FROM telemetry_logs WHERE kiosk_id = 'kiosk-lab25'")).rowCount, 1);
+      const b = await w.facilities.laboratories.create({ room_name: "Lab B", location_lat: 7.1, location_lng: 125.1, kiosk_id: "lab-1" });
+      assert.ok(b.ok);
+      const logs = (await db.query("SELECT kiosk_id, lab_id FROM telemetry_logs")).rows;
+      assert.deepEqual(logs, [{ kiosk_id: "lab-1", lab_id: w.ids.lab }]);
+      assert.equal((await w.tapAt(UIDS.ben, "08:01")).lcd_line_2, "NO CLASS NOW"); // Lab B has no classes
+      assert.equal((await db.query("SELECT 1 FROM telemetry_logs WHERE lab_id = $1", [b.value.id])).rowCount, 1);
+    });
+
+    test("kiosk_last_seen_at follows the kiosk's taps and ignores phone events", async () => {
+      const seen = async () => (await w.facilities.laboratories.list())[0].kiosk_last_seen_at;
+      assert.equal(await seen(), null);
+      await db.query("INSERT INTO telemetry_logs (kiosk_id, lab_id, event_type, payload, recorded_at) VALUES ('lab-1', $1, 'QR_CLAIM', '{}', now())", [w.ids.lab]);
+      assert.equal(await seen(), null);
+      await w.tapAt(UIDS.ana, "08:00");
+      assert.ok(await seen());
+    });
+
+    test("delete: blocked by schedules and by history, otherwise removes the lab and its PCs", async () => {
+      assert.equal(code(await w.facilities.laboratories.remove(w.ids.lab)), "LAB_HAS_SCHEDULES");
+      const b = await w.facilities.laboratories.create({ room_name: "Lab B", location_lat: 7.1, location_lng: 125.1 });
+      assert.ok(b.ok);
+      await w.facilities.workstations.create({ lab_id: b.value.id, pc_number: 1 });
+      assert.equal(code(await w.facilities.laboratories.remove(b.value.id)), "OK");
+      assert.equal((await db.query("SELECT 1 FROM workstations WHERE lab_id = $1", [b.value.id])).rowCount, 0);
+      assert.equal(code(await w.facilities.laboratories.remove(b.value.id)), "NOT_FOUND");
+      // history without schedules: sessions of a lab whose schedules were removed cannot exist (FK), so delete the schedules' sessions' lab last
+      await db.query("DELETE FROM class_schedules WHERE lab_id = $1 AND id <> $2", [w.ids.lab, w.ids.cs101]);
+      await w.tapAt(UIDS.ana, "08:00");
+      assert.equal(code(await w.facilities.laboratories.remove(w.ids.lab)), "LAB_HAS_SCHEDULES");
     });
   });
 
@@ -77,13 +127,31 @@ describe("facilities: laboratories, workstations, schedules, rosters", { skip: d
   });
 
   describe("class schedules", () => {
-    const base = () => ({ lab_id: w.ids.lab, instructor_id: w.ids.instructor, subject_code: "IT200", day_of_week: 1 });
+    const base = () => ({ lab_id: w.ids.lab, instructor_id: w.ids.instructor, subject_id: w.ids.cs101Subject, day_of_week: 1 });
+    const create = (extra: Record<string, unknown>) => w.facilities.schedules.create({ ...base(), user_ids: [w.ids.ana], ...extra } as never);
+
+    test("create needs a roster of active students and stores the optional section", async () => {
+      const times = { start_time: "07:00", end_time: "08:00" };
+      assert.equal(code(await create({ ...times, user_ids: [] })), "INVALID_ROSTER");
+      assert.equal(code(await create({ ...times, user_ids: undefined })), "INVALID_ROSTER");
+      assert.equal(code(await create({ ...times, user_ids: [w.ids.instructor] })), "INVALID_ROSTER");
+      assert.equal((await db.query("SELECT 1 FROM class_schedules WHERE start_time = '07:00'")).rowCount, 0); // nothing half-created
+      const sec = await w.facilities.sections.create({ name: " BSIT 3A " });
+      assert.ok(sec.ok);
+      assert.equal(code(await create({ ...times, section_id: "00000000-0000-4000-8000-000000000000" })), "VALIDATION_ERROR");
+      assert.equal(code(await create({ ...times, subject_id: "00000000-0000-4000-8000-000000000000" })), "VALIDATION_ERROR");
+      const r = await create({ ...times, section_id: sec.value.id, user_ids: [w.ids.ana, w.ids.ben] });
+      assert.ok(r.ok);
+      assert.deepEqual([r.value.section, r.value.roster_size], ["BSIT 3A", 2]);
+      const plain = await create({ start_time: "12:00", end_time: "13:00" });
+      assert.ok(plain.ok && plain.value.section === null);
+    });
 
     test("overlapping slots in the same lab and day are rejected; touching slots and other days are fine", async () => {
-      assert.equal(code(await w.facilities.schedules.create({ ...base(), start_time: "09:00", end_time: "11:00" })), "SCHEDULE_OVERLAP");
-      assert.equal(code(await w.facilities.schedules.create({ ...base(), start_time: "07:00", end_time: "08:00" })), "OK");
-      assert.equal(code(await w.facilities.schedules.create({ ...base(), day_of_week: 2, start_time: "08:00", end_time: "10:00" })), "OK");
-      assert.equal(code(await w.facilities.schedules.create({ ...base(), start_time: "12:00:00", end_time: "13:00" })), "OK");
+      assert.equal(code(await create({ start_time: "09:00", end_time: "11:00" })), "SCHEDULE_OVERLAP");
+      assert.equal(code(await create({ start_time: "07:00", end_time: "08:00" })), "OK");
+      assert.equal(code(await create({ day_of_week: 2, start_time: "08:00", end_time: "10:00" })), "OK");
+      assert.equal(code(await create({ start_time: "12:00:00", end_time: "13:00" })), "OK");
     });
 
     test("an update may keep its own slot but not move into another class", async () => {
@@ -92,9 +160,9 @@ describe("facilities: laboratories, workstations, schedules, rosters", { skip: d
     });
 
     test("validates times, the instructor and the lab", async () => {
-      assert.equal(code(await w.facilities.schedules.create({ ...base(), start_time: "10:00", end_time: "10:00:00" })), "VALIDATION_ERROR");
-      assert.equal(code(await w.facilities.schedules.create({ ...base(), instructor_id: w.ids.ana, start_time: "13:00", end_time: "14:00" })), "VALIDATION_ERROR");
-      assert.equal(code(await w.facilities.schedules.create({ ...base(), lab_id: "00000000-0000-0000-0000-000000000000", start_time: "13:00", end_time: "14:00" })), "NOT_FOUND");
+      assert.equal(code(await create({ start_time: "10:00", end_time: "10:00:00" })), "VALIDATION_ERROR");
+      assert.equal(code(await create({ instructor_id: w.ids.ana, start_time: "13:00", end_time: "14:00" })), "VALIDATION_ERROR");
+      assert.equal(code(await create({ lab_id: "00000000-0000-0000-0000-000000000000", start_time: "13:00", end_time: "14:00" })), "NOT_FOUND");
     });
 
     test("list shows instructor, room and roster size; delete is blocked once sessions exist", async () => {
@@ -108,12 +176,13 @@ describe("facilities: laboratories, workstations, schedules, rosters", { skip: d
   });
 
   describe("rosters", () => {
-    test("replace stores only active students; an empty list makes the class open again", async () => {
+    test("replace stores only active students; an empty list is rejected", async () => {
       const r = await w.facilities.rosters.replace(w.ids.cs101, custodian(), [w.ids.ana, w.ids.ben, w.ids.ana]);
       assert.ok(r.ok);
       assert.deepEqual(r.value.map((s) => s.full_name), ["Reyes, Ana", "Santos, Ben"]);
-      const open = await w.facilities.rosters.replace(w.ids.cs101, custodian(), []);
-      assert.ok(open.ok && open.value.length === 0);
+      const empty = await w.facilities.rosters.replace(w.ids.cs101, custodian(), []);
+      assert.ok(!empty.ok && empty.error.code === "INVALID_ROSTER"); // every class keeps at least one student
+      assert.equal((await w.facilities.rosters.get(w.ids.cs101, custodian()) as { ok: true; value: unknown[] }).value.length, 2);
     });
 
     test("instructors, inactive users and non-students are rejected and the roster is unchanged", async () => {

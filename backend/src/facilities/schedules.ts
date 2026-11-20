@@ -1,15 +1,18 @@
 import type { Conn, Db } from "../db/pool.js";
 import { tx } from "../db/tx.js";
 import { fail, ok, type Failure, type Result } from "../shared/result.js";
-import type { Schedule, ScheduleInput } from "./types.js";
+import { checkRoster, setRoster } from "./rosters.js";
+import type { Schedule, ScheduleCreateInput, ScheduleInput } from "./types.js";
 
 export const SCHEDULE_SELECT = `
-  SELECT cs.id, cs.instructor_id, u.full_name AS instructor_name, cs.lab_id, l.room_name, cs.subject_code,
+  SELECT cs.id, cs.instructor_id, u.full_name AS instructor_name, cs.lab_id, l.room_name, cs.subject_id, sj.code AS subject_code, sj.title AS subject_title, cs.section_id, sc.name AS section,
          cs.day_of_week, cs.start_time::text AS start_time, cs.end_time::text AS end_time,
          (SELECT count(*)::int FROM class_enrollments e WHERE e.schedule_id = cs.id) AS roster_size
   FROM class_schedules cs
   JOIN users u ON u.id = cs.instructor_id
-  JOIN laboratories l ON l.id = cs.lab_id`;
+  JOIN laboratories l ON l.id = cs.lab_id
+  JOIN subjects sj ON sj.id = cs.subject_id
+  LEFT JOIN sections sc ON sc.id = cs.section_id`;
 
 type R = Promise<Result<Schedule, Failure>>;
 
@@ -17,7 +20,7 @@ export function createSchedules(db: Db) {
   const get = async (id: string, conn: Conn = db): Promise<Schedule | null> => (await conn.query<Schedule>(`${SCHEDULE_SELECT} WHERE cs.id = $1`, [id])).rows[0] ?? null;
 
   /** Validates and writes under a per-lab advisory lock so two overlapping creates cannot both pass the check. */
-  async function write(id: string | null, raw: ScheduleInput): R {
+  async function write(id: string | null, raw: ScheduleInput, roster?: string[]): R {
     const hms = (t: string) => (t.length === 5 ? `${t}:00` : t); // "09:00" and "09:00:00" must compare equal
     const input = { ...raw, start_time: hms(raw.start_time), end_time: hms(raw.end_time) };
     if (input.end_time <= input.start_time) return fail("VALIDATION_ERROR", "end_time must be after start_time");
@@ -32,17 +35,26 @@ export function createSchedules(db: Db) {
         [input.lab_id, input.day_of_week, input.start_time, input.end_time, id],
       );
       if (clash.rowCount) return fail("SCHEDULE_OVERLAP", "another class already uses this lab at that time");
-      const cols = [input.lab_id, input.instructor_id, input.subject_code.trim(), input.day_of_week, input.start_time, input.end_time];
+      const subject = await c.query("SELECT 1 FROM subjects WHERE id = $1", [input.subject_id]);
+      if (!subject.rowCount) return fail("VALIDATION_ERROR", "subject_id must be an existing subject");
+      if (input.section_id) {
+        const section = await c.query("SELECT 1 FROM sections WHERE id = $1", [input.section_id]);
+        if (!section.rowCount) return fail("VALIDATION_ERROR", "section_id must be an existing section");
+      }
+      const checked = roster ? await checkRoster(c, roster) : null; // before the INSERT: a failure Result would still commit it
+      if (checked && !checked.ok) return checked;
+      const cols = [input.lab_id, input.instructor_id, input.subject_id, input.section_id || null, input.day_of_week, input.start_time, input.end_time];
       const { rows } = id
         ? await c.query<{ id: string }>(
-            "UPDATE class_schedules SET lab_id=$1, instructor_id=$2, subject_code=$3, day_of_week=$4, start_time=$5, end_time=$6 WHERE id=$7 RETURNING id",
+            "UPDATE class_schedules SET lab_id=$1, instructor_id=$2, subject_id=$3, section_id=$4, day_of_week=$5, start_time=$6, end_time=$7 WHERE id=$8 RETURNING id",
             [...cols, id],
           )
         : await c.query<{ id: string }>(
-            "INSERT INTO class_schedules (lab_id, instructor_id, subject_code, day_of_week, start_time, end_time) VALUES ($1,$2,$3,$4,$5,$6) RETURNING id",
+            "INSERT INTO class_schedules (lab_id, instructor_id, subject_id, section_id, day_of_week, start_time, end_time) VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING id",
             cols,
           );
       if (!rows[0]) return fail("NOT_FOUND", "schedule not found");
+      if (checked?.ok) await setRoster(c, rows[0].id, checked.value);
       return ok((await get(rows[0].id, c))!);
     });
   }
@@ -65,7 +77,7 @@ export function createSchedules(db: Db) {
       return { items: items.rows, total: total.rows[0].n };
     },
 
-    create: (input: ScheduleInput) => write(null, input),
+    create: ({ user_ids, ...input }: ScheduleCreateInput) => write(null, input, user_ids ?? []), // a missing roster is as invalid as an empty one
     update: (id: string, input: ScheduleInput) => write(id, input),
 
     async remove(id: string): Promise<Result<null, Failure>> {

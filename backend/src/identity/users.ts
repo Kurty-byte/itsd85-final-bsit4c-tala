@@ -45,10 +45,11 @@ export function createUsers({ db, rfidSecret }: UserDeps) {
   return {
     getUser,
 
-    async list(f: { role?: string; q?: string; limit: number; offset: number }) {
+    async list(f: { role?: string; q?: string; student_ids?: string[]; limit: number; offset: number }) {
       const where: string[] = [];
       const params: unknown[] = [];
       if (f.role) where.push(`role = $${params.push(f.role)}`);
+      if (f.student_ids) where.push(`student_id = ANY($${params.push(f.student_ids)}::text[])`);
       if (f.q) {
         const p = params.push(`%${f.q}%`);
         where.push(`(full_name ILIKE $${p} OR email ILIKE $${p} OR student_id ILIKE $${p})`);

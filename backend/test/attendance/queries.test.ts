@@ -57,11 +57,11 @@ describe("listSessions, exportSessions, absences", { skip: dbSkip }, () => {
   });
 
   test("CSV export rows carry LAB_TZ dates and times, the PC number and joined notes", async () => {
-    await w.facilities.rosters.replace(w.ids.cs101, custodian(), [w.ids.ana]);
-    await w.tapAt(UIDS.ben, "08:15"); // not on roster, LATE
+    w.clock.set(at("08:15"));
+    await w.attendance.tap({ kioskId: "lab-1", rawUid: UIDS.ben, recordedAtMs: at("08:30").getTime() }); // kiosk clock 15 min fast: processed at 08:15, LATE, CLOCK_SKEW
     const rows = await w.attendance.exportSessions(instructor(), { schedule_id: w.ids.cs101 });
     assert.deepEqual(rows, [
-      { student_id: "S-2", full_name: "Santos, Ben", date: "2026-11-16", time_in: "08:15:00", time_out: null, pc_number: null, status: "PENDING_SEAT", result: "LATE", review_status: "NONE", notes: "NOT_ON_ROSTER" },
+      { student_id: "S-2", full_name: "Santos, Ben", date: "2026-11-16", time_in: "08:15:00", time_out: null, pc_number: null, status: "PENDING_SEAT", result: "LATE", review_status: "NONE", notes: "CLOCK_SKEW" },
     ]);
   });
 
@@ -89,11 +89,6 @@ describe("listSessions, exportSessions, absences", { skip: dbSkip }, () => {
       assert.deepEqual(names(await report("2026-11-16")), ["Cruz, Carla:NO_TAP", "Santos, Ben:ABSENT_RESULT"]);
       await w.attendance.setResult(instructor(), s.id, "LATE");
       assert.deepEqual(names(await report("2026-11-16")), ["Cruz, Carla:NO_TAP"]);
-    });
-
-    test("an open class (empty roster) lists only ABSENT_RESULT rows", async () => {
-      await w.tapAt(UIDS.ben, "08:45");
-      assert.deepEqual(names(await report("2026-11-16")), ["Santos, Ben:ABSENT_RESULT"]);
     });
 
     test("the date defaults to today in LAB_TZ; a date on another weekday is rejected", async () => {

@@ -15,14 +15,23 @@ const Fields = {
 };
 const CreateBody = Type.Object({ ...Fields, student_id: Type.Optional(Fields.student_id), rfid_uid: Type.Optional(Fields.rfid_uid), is_active: Type.Optional(Fields.is_active) });
 const PatchBody = Type.Partial(Type.Object(Fields));
-const ListQuery = Type.Object({ ...Page, role: Type.Optional(Role), q: Type.Optional(Type.String({ maxLength: 100 })) });
+const ListQuery = Type.Object({
+  ...Page,
+  role: Type.Optional(Role),
+  q: Type.Optional(Type.String({ maxLength: 100 })),
+  student_ids: Type.Optional(Type.String({ maxLength: 4000 })), // comma-separated student numbers, for pasting a class list
+});
 const RfidBody = Type.Object({ rfid_uid: Type.String({ minLength: 1, maxLength: 20 }) });
 
 export const userRoutes: FastifyPluginAsync<{ services: Services }> = async (app, { services: { identity } }) => {
   const users = identity.users;
   const custodian = { preHandler: app.requireRole("CUSTODIAN") };
 
-  app.get<{ Querystring: Static<typeof ListQuery> }>("/api/v1/users", { ...custodian, schema: { querystring: ListQuery } }, (req) => users.list(req.query));
+  app.get<{ Querystring: Static<typeof ListQuery> }>("/api/v1/users", { ...custodian, schema: { querystring: ListQuery } }, (req) => {
+    const { student_ids, ...rest } = req.query;
+    const ids = student_ids?.split(",").map((s) => s.trim()).filter(Boolean).slice(0, 200);
+    return users.list({ ...rest, ...(ids ? { student_ids: ids } : {}) });
+  });
 
   app.post<{ Body: Static<typeof CreateBody> }>("/api/v1/users", { ...custodian, schema: { body: CreateBody } }, async (req, reply) =>
     respond(reply, await users.create(req.body), 201),

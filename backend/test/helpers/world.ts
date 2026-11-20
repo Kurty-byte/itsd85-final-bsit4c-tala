@@ -52,10 +52,17 @@ export async function makeWorld(db: pg.Pool, startAt = "08:00") {
     const id = (await db.query<{ id: string }>("INSERT INTO workstations (lab_id, pc_number, qr_token) VALUES ($1,$2,$3) RETURNING id", [lab, n, token])).rows[0].id;
     pcs.push({ id, token, n });
   }
-  const schedule = async (code: string, start: string, end: string, instr = instructor) =>
-    (await db.query<{ id: string }>("INSERT INTO class_schedules (instructor_id, lab_id, subject_code, day_of_week, start_time, end_time) VALUES ($1,$2,$3,1,$4,$5) RETURNING id", [instr, lab, code, start, end])).rows[0].id;
-  const cs101 = await schedule("CS101", "08:00", "10:00");
-  const cs102 = await schedule("CS102", "10:00", "12:00", otherInstructor);
+  // Every class needs a roster, so the three students are enrolled in each. Tests that need an outsider remove them.
+  const subject = async (code: string, title: string) => (await db.query<{ id: string }>("INSERT INTO subjects (code, title) VALUES ($1,$2) RETURNING id", [code, title])).rows[0].id;
+  const cs101Subject = await subject("CS101", "Intro to Computing");
+  const cs102Subject = await subject("CS102", "Data Structures");
+  const schedule = async (subjectId: string, start: string, end: string, instr = instructor) => {
+    const id = (await db.query<{ id: string }>("INSERT INTO class_schedules (instructor_id, lab_id, subject_id, day_of_week, start_time, end_time) VALUES ($1,$2,$3,1,$4,$5) RETURNING id", [instr, lab, subjectId, start, end])).rows[0].id;
+    await db.query("INSERT INTO class_enrollments (schedule_id, user_id) SELECT $1::uuid, unnest($2::uuid[])", [id, [ana, ben, carla]]);
+    return id;
+  };
+  const cs101 = await schedule(cs101Subject, "08:00", "10:00");
+  const cs102 = await schedule(cs102Subject, "10:00", "12:00", otherInstructor);
 
   const principal = (id: string, role: "STUDENT" | "INSTRUCTOR" | "CUSTODIAN") => ({ id, role });
   /** A live tap at `hhmm`: the server clock moves there first, so the tap is not clock-skewed. */
@@ -67,7 +74,7 @@ export async function makeWorld(db: pg.Pool, startAt = "08:00") {
 
   return {
     db, clock, events, attendance, identity, facilities, deps,
-    ids: { custodian, instructor, otherInstructor, ana, ben, carla, lab, cs101, cs102 },
+    ids: { custodian, instructor, otherInstructor, ana, ben, carla, lab, cs101, cs102, cs101Subject, cs102Subject },
     pcs, principal, tapAt, sessionsOf,
     liveTap: tapAt,
   };

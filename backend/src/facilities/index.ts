@@ -1,5 +1,6 @@
 import type { Db } from "../db/pool.js";
 import type { Events } from "../shared/events.js";
+import { createSections, createSubjects } from "./catalog.js";
 import { createLaboratories } from "./laboratories.js";
 import { createRosters } from "./rosters.js";
 import { createSchedules } from "./schedules.js";
@@ -14,5 +15,7 @@ export function createFacilities(deps: { db: Db; events: Events }) {
     workstations: createWorkstations(deps),
     schedules: createSchedules(deps.db),
     rosters: createRosters(deps.db),
+    subjects: createSubjects(deps.db),
+    sections: createSections(deps.db),
   };
 }

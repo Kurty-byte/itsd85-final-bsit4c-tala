@@ -20,7 +20,7 @@ export async function testDb(): Promise<pg.Pool> {
 }
 
 export async function resetDb(db: pg.Pool) {
-  await db.query("TRUNCATE telemetry_logs, attendance_sessions, class_enrollments, class_schedules, workstations, laboratories, users RESTART IDENTITY CASCADE");
+  await db.query("TRUNCATE telemetry_logs, attendance_sessions, class_enrollments, class_schedules, subjects, sections, workstations, laboratories, users RESTART IDENTITY CASCADE");
 }
 
 export async function closeDb() {

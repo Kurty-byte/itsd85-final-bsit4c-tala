@@ -177,6 +177,50 @@ describe("REST API end to end (inject)", { skip: dbSkip }, () => {
     assert.equal((await call(gil, "GET", `/api/v1/class-schedules/${w.ids.cs101}/absences?date=2026-11-17`)).statusCode, 422);
   });
 
+  test("laboratories: custodian create, move the kiosk, delete with 409 reasons; schedules need a roster", async () => {
+    const cust = await login("cust@t.test");
+    const gil = await login("gil@t.test");
+    const body = { room_name: "Lab B", location_lat: 7.1, location_lng: 125.1 };
+    assert.equal((await call(gil, "POST", "/api/v1/laboratories", body)).statusCode, 403);
+    const created = await call(cust, "POST", "/api/v1/laboratories", { ...body, kiosk_id: "lab-1" });
+    assert.equal(created.statusCode, 201); // the kiosk moves here from Lab 25
+    const labs = (await call(cust, "GET", "/api/v1/laboratories")).json();
+    assert.deepEqual(labs.map((l: { room_name: string; kiosk_id: string | null }) => [l.room_name, l.kiosk_id]), [["Lab 25", null], ["Lab B", "lab-1"]]);
+    assert.equal((await call(cust, "PATCH", `/api/v1/laboratories/${created.json().id}`, { kiosk_id: null })).json().kiosk_id, null);
+    assert.equal((await call(cust, "PATCH", `/api/v1/laboratories/${created.json().id}`, { kiosk_id: "bad/topic" })).statusCode, 400);
+
+    const del = await call(cust, "DELETE", `/api/v1/laboratories/${w.ids.lab}`);
+    assert.deepEqual([del.statusCode, del.json().error.code], [409, "LAB_HAS_SCHEDULES"]);
+    assert.equal((await call(cust, "DELETE", `/api/v1/laboratories/${created.json().id}`)).statusCode, 204);
+
+    const sec = await call(cust, "POST", "/api/v1/sections", { name: "BSIT 3A" });
+    assert.equal(sec.statusCode, 201);
+    const sched = { lab_id: w.ids.lab, instructor_id: w.ids.instructor, subject_id: w.ids.cs101Subject, section_id: sec.json().id, day_of_week: 2, start_time: "08:00", end_time: "09:00" };
+    const noRoster = await call(cust, "POST", "/api/v1/class-schedules", { ...sched, user_ids: [] });
+    assert.deepEqual([noRoster.statusCode, noRoster.json().error.code], [422, "INVALID_ROSTER"]);
+    const ok = await call(cust, "POST", "/api/v1/class-schedules", { ...sched, user_ids: [w.ids.ana] });
+    assert.deepEqual([ok.statusCode, ok.json().section, ok.json().subject_code, ok.json().roster_size], [201, "BSIT 3A", "CS101", 1]);
+    const unknown = await call(cust, "POST", "/api/v1/class-schedules", { ...sched, subject_id: "00000000-0000-4000-8000-000000000000", day_of_week: 3, user_ids: [w.ids.ana] });
+    assert.deepEqual([unknown.statusCode, unknown.json().error.code], [422, "VALIDATION_ERROR"]);
+    assert.equal((await call(cust, "PUT", `/api/v1/class-schedules/${ok.json().id}/roster`, { user_ids: [] })).statusCode, 422);
+    const byId = await call(cust, "GET", "/api/v1/users?role=STUDENT&student_ids=S-1,S-3,S-99");
+    assert.deepEqual(byId.json().items.map((u: { student_id: string }) => u.student_id), ["S-3", "S-1"]); // ordered by name: Cruz, Reyes
+  });
+
+  test("subjects and sections are custodian-only; CSV import works", async () => {
+    const cust = await login("cust@t.test");
+    assert.equal((await call(await login("gil@t.test"), "GET", "/api/v1/subjects")).statusCode, 403);
+    assert.equal((await call(await login("gil@t.test"), "GET", "/api/v1/sections")).statusCode, 403);
+    const csv = (url: string, payload: string) => api.app.inject({ method: "POST", url, headers: { ...cust, "content-type": "text/csv" }, payload });
+    const good = await csv("/api/v1/subjects/import", "code,title\nIT300,Networks\n");
+    assert.deepEqual([good.statusCode, good.json().created[0].code], [201, "IT300"]);
+    const dup = await csv("/api/v1/subjects/import", "code,title\nit300,Again\n");
+    assert.deepEqual([dup.statusCode, dup.json().error.code], [422, "IMPORT_INVALID"]);
+    assert.equal((await csv("/api/v1/sections/import", "name\nBSIT 1A\n")).statusCode, 201);
+    const list = (await call(cust, "GET", "/api/v1/subjects?q=net")).json();
+    assert.deepEqual([list.total, list.items[0].schedule_count], [1, 0]);
+  });
+
   test("custodian CSV import: 201 with passwords, or 422 with per-row errors", async () => {
     const cust = await login("cust@t.test");
     const good = await api.app.inject({ method: "POST", url: "/api/v1/users/import", headers: { ...cust, "content-type": "text/csv" }, payload: "full_name,email,student_id\nA One,a1@t.test,S-70\n" });

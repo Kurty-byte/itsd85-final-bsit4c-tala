@@ -6,6 +6,25 @@ import type { RosterStudent } from "./types.js";
 
 type R<T> = Promise<Result<T, Failure>>;
 
+/**
+ * A class always keeps at least one student, and only active students. Call this before any write:
+ * tx() commits whatever the callback returns, so a failure Result must not follow an INSERT.
+ */
+export async function checkRoster(c: Conn, userIds: string[]): Promise<Result<string[], Failure>> {
+  const ids = [...new Set(userIds)];
+  if (!ids.length) return fail("INVALID_ROSTER", "a class roster needs at least one student");
+  const good = await c.query<{ id: string }>("SELECT id FROM users WHERE id = ANY($1::uuid[]) AND role = 'STUDENT' AND is_active", [ids]);
+  const goodIds = new Set(good.rows.map((r) => r.id));
+  const bad = ids.filter((i) => !goodIds.has(i));
+  if (bad.length) return fail("INVALID_ROSTER", "roster accepts active students only", { user_ids: bad });
+  return ok(ids);
+}
+
+export async function setRoster(c: Conn, scheduleId: string, ids: string[]) {
+  await c.query("DELETE FROM class_enrollments WHERE schedule_id = $1", [scheduleId]);
+  await c.query("INSERT INTO class_enrollments (schedule_id, user_id) SELECT $1::uuid, unnest($2::uuid[])", [scheduleId, ids]);
+}
+
 export function createRosters(db: Db) {
   /** Custodian, or the instructor who owns the schedule. */
   async function authorize(scheduleId: string, who: Principal): R<null> {
@@ -30,20 +49,14 @@ export function createRosters(db: Db) {
       return auth.ok ? ok(await read(scheduleId)) : auth;
     },
 
-    /** Replaces the roster. An empty list makes the class open (nobody is tagged NOT_ON_ROSTER). */
+    /** Replaces the roster. It can never be emptied: every class needs at least one student. */
     async replace(scheduleId: string, who: Principal, userIds: string[]): R<RosterStudent[]> {
       const auth = await authorize(scheduleId, who);
       if (!auth.ok) return auth;
-      const ids = [...new Set(userIds)];
       return tx(db, async (c) => {
-        if (ids.length) {
-          const good = await c.query<{ id: string }>("SELECT id FROM users WHERE id = ANY($1::uuid[]) AND role = 'STUDENT' AND is_active", [ids]);
-          const goodIds = new Set(good.rows.map((r) => r.id));
-          const bad = ids.filter((i) => !goodIds.has(i));
-          if (bad.length) return fail("INVALID_ROSTER", "roster accepts active students only", { user_ids: bad });
-        }
-        await c.query("DELETE FROM class_enrollments WHERE schedule_id = $1", [scheduleId]);
-        if (ids.length) await c.query("INSERT INTO class_enrollments (schedule_id, user_id) SELECT $1::uuid, unnest($2::uuid[])", [scheduleId, ids]);
+        const checked = await checkRoster(c, userIds);
+        if (!checked.ok) return checked;
+        await setRoster(c, scheduleId, checked.value);
         return ok(await read(scheduleId, c)); // the pool cannot see this transaction's uncommitted rows
       });
     },

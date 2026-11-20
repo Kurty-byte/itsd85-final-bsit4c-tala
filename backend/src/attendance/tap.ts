@@ -69,11 +69,11 @@ async function tapInTx(deps: AttendanceDeps, c: pg.PoolClient, input: TapInput):
 
   // Rule 9: the unique index on (kiosk_id, uid_hash, recorded_at) decides, so concurrent duplicates are safe.
   const inserted = await c.query<{ id: string }>(
-    `INSERT INTO telemetry_logs (kiosk_id, event_type, payload, uid_hash, recorded_at)
-     VALUES ($1, $2, $3, $4, $5)
+    `INSERT INTO telemetry_logs (kiosk_id, lab_id, event_type, payload, uid_hash, recorded_at)
+     VALUES ($1, $2, $3, $4, $5, $6)
      ON CONFLICT (kiosk_id, uid_hash, recorded_at) WHERE uid_hash IS NOT NULL DO NOTHING
      RETURNING id`,
-    [input.kioskId, input.mode === "LIVE" ? "LIVE_TAP" : "OFFLINE_BATCH", { recorded_at_ms: input.recordedAtMs }, uidHash, recordedAt],
+    [input.kioskId, lab.id, input.mode === "LIVE" ? "LIVE_TAP" : "OFFLINE_BATCH", { recorded_at_ms: input.recordedAtMs }, uidHash, recordedAt],
   );
   if (!inserted.rowCount) {
     const prev = await c.query<{ ack: Ack | null }>("SELECT ack FROM telemetry_logs WHERE kiosk_id = $1 AND uid_hash = $2 AND recorded_at = $3", [
@@ -161,10 +161,9 @@ async function tapInTx(deps: AttendanceDeps, c: pg.PoolClient, input: TapInput):
     case "TAP_IN": {
       // Class window: [start - 15 min, end). On overlap the roster that has the student wins, else the later class.
       const cls = (
-        await c.query<{ id: string; start_at: Date; has_roster: boolean; on_roster: boolean }>(
+        await c.query<{ id: string; start_at: Date; on_roster: boolean }>(
           `WITH x AS (SELECT $3::timestamptz AT TIME ZONE $2 AS lt)
            SELECT cs.id, ((x.lt::date + cs.start_time) AT TIME ZONE $2) AS start_at,
-                  EXISTS (SELECT 1 FROM class_enrollments e WHERE e.schedule_id = cs.id) AS has_roster,
                   EXISTS (SELECT 1 FROM class_enrollments e WHERE e.schedule_id = cs.id AND e.user_id = $4) AS on_roster
            FROM class_schedules cs, x
            WHERE cs.lab_id = $1 AND cs.day_of_week = EXTRACT(DOW FROM x.lt)::int
@@ -176,6 +175,8 @@ async function tapInTx(deps: AttendanceDeps, c: pg.PoolClient, input: TapInput):
         )
       ).rows[0];
       if (!cls) return done(acks.noSchedule("NO CLASS NOW", name));
+      // Rosters are required: a class is only open to the students listed on it.
+      if (!cls.on_roster) return done(acks.noSchedule("NOT ON ROSTER", name));
 
       // Re-entry keeps the day's first result: a restroom break must not turn into LATE or ABSENT.
       const first = (
@@ -191,7 +192,6 @@ async function tapInTx(deps: AttendanceDeps, c: pg.PoolClient, input: TapInput):
       const result = first?.result ?? classify(t, cls.start_at);
 
       const notes: string[] = [];
-      if (cls.has_roster && !cls.on_roster) notes.push("NOT_ON_ROSTER");
       if (skewed) notes.push("CLOCK_SKEW");
 
       // A batch tap-in already past the seat window goes in expired, so it cannot collide with a live PENDING_SEAT session.

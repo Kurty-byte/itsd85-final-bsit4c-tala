@@ -10,13 +10,14 @@ import type { AttendanceDeps, ReviewState, SessionView } from "./types.js";
 type R = Promise<Result<SessionView, Failure>>;
 
 interface Lab {
-  kiosk_id: string;
+  lab_id: string;
+  kiosk_id: string | null;
   lat: number;
   lng: number;
   radius: number;
 }
 
-const LAB_COLUMNS = `l.kiosk_id, l.location_lat::float8 AS lat, l.location_lng::float8 AS lng, l.geofence_radius_m::float8 AS radius`;
+const LAB_COLUMNS = `cs.lab_id, l.kiosk_id, l.location_lat::float8 AS lat, l.location_lng::float8 AS lng, l.geofence_radius_m::float8 AS radius`;
 const SESSION_JOIN = `FROM attendance_sessions s JOIN class_schedules cs ON cs.id = s.schedule_id JOIN laboratories l ON l.id = cs.lab_id`;
 
 /** Runs fn in a transaction and emits its events only after COMMIT. */
@@ -37,8 +38,8 @@ async function emitView(deps: AttendanceDeps, c: pg.PoolClient, id: string, even
 export function claimSeat(deps: AttendanceDeps, who: Principal, sessionId: string, input: { qrToken: string; lat: number; lng: number }): R {
   return withEvents(deps, async (c, events) => {
     const s = (
-      await c.query<{ user_id: string; status: string; lab_id: string } & Lab>(
-        `SELECT s.user_id, s.status, cs.lab_id, ${LAB_COLUMNS} ${SESSION_JOIN} WHERE s.id = $1 FOR UPDATE OF s`,
+      await c.query<{ user_id: string; status: string } & Lab>(
+        `SELECT s.user_id, s.status, ${LAB_COLUMNS} ${SESSION_JOIN} WHERE s.id = $1 FOR UPDATE OF s`,
         [sessionId],
       )
     ).rows[0];
@@ -53,7 +54,7 @@ export function claimSeat(deps: AttendanceDeps, who: Principal, sessionId: strin
     const now = deps.clock.now();
     const distance = round2(haversineMeters(input.lat, input.lng, s.lat, s.lng));
     if (distance > s.radius) {
-      await logAttempt(c, s.kiosk_id, "QR_CLAIM", now, distance, { outcome: "BLOCKED", session_id: sessionId, workstation_id: pc.id });
+      await logAttempt(c, s, "QR_CLAIM", now, distance, { outcome: "BLOCKED", session_id: sessionId, workstation_id: pc.id });
       return fail("OUT_OF_GEOFENCE", "you are too far from the laboratory", { distance_m: distance });
     }
     if (pc.status !== "AVAILABLE") return fail("WORKSTATION_UNAVAILABLE", "this PC is not available");
@@ -64,7 +65,7 @@ export function claimSeat(deps: AttendanceDeps, who: Principal, sessionId: strin
     );
     if (!taken.rowCount) return fail("WORKSTATION_UNAVAILABLE", "this PC is not available");
     await c.query("UPDATE attendance_sessions SET status = 'OCCUPIED', workstation_id = $2, claim_lat = $3, claim_lng = $4 WHERE id = $1", [sessionId, pc.id, input.lat, input.lng]);
-    await logAttempt(c, s.kiosk_id, "QR_CLAIM", now, distance, { outcome: "OK", session_id: sessionId, workstation_id: pc.id });
+    await logAttempt(c, s, "QR_CLAIM", now, distance, { outcome: "OK", session_id: sessionId, workstation_id: pc.id });
 
     events.push({ event: "WORKSTATION_UPDATED", payload: taken.rows[0] });
     return ok(await emitView(deps, c, sessionId, events));
@@ -84,11 +85,11 @@ export function remoteTimeout(deps: AttendanceDeps, who: Principal, sessionId: s
     const now = deps.clock.now();
     const distance = round2(haversineMeters(input.lat, input.lng, s.lat, s.lng));
     if (distance > s.radius) {
-      await logAttempt(c, s.kiosk_id, "REMOTE_TIMEOUT", now, distance, { outcome: "BLOCKED", session_id: sessionId });
+      await logAttempt(c, s, "REMOTE_TIMEOUT", now, distance, { outcome: "BLOCKED", session_id: sessionId });
       return fail("OUT_OF_GEOFENCE", "you are too far from the laboratory", { distance_m: distance });
     }
     await c.query("UPDATE attendance_sessions SET status = 'COMPLETED', time_out = $2, timeout_lat = $3, timeout_lng = $4 WHERE id = $1", [sessionId, now, input.lat, input.lng]);
-    await logAttempt(c, s.kiosk_id, "REMOTE_TIMEOUT", now, distance, { outcome: "OK", session_id: sessionId });
+    await logAttempt(c, s, "REMOTE_TIMEOUT", now, distance, { outcome: "OK", session_id: sessionId });
     return ok(await emitView(deps, c, sessionId, events));
   });
 }

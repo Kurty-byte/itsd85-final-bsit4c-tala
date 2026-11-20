@@ -8,12 +8,15 @@ const ListQuery = Type.Object({ ...Page, lab_id: Type.Optional(Uuid), instructor
 const Body = Type.Object({
   lab_id: Uuid,
   instructor_id: Uuid,
-  subject_code: Type.String({ minLength: 1, maxLength: 50 }),
+  subject_id: Uuid,
+  section_id: Type.Optional(Type.Union([Uuid, Type.Null()])),
   day_of_week: Type.Integer({ minimum: 0, maximum: 6 }), // 0 = Sunday, as PostgreSQL EXTRACT(DOW)
   start_time: Time,
   end_time: Time,
 });
 const RosterBody = Type.Object({ user_ids: Type.Array(Uuid, { maxItems: 500 }) });
+// The roster is required, but emptiness is checked by the service so it answers 422 like every other roster error.
+const CreateBody = Type.Composite([Body, RosterBody]);
 const AbsenceQuery = Type.Object({ date: Type.Optional(IsoDate) });
 
 export const classScheduleRoutes: FastifyPluginAsync<{ services: Services }> = async (app, { services: { facilities, attendance } }) => {
@@ -26,7 +29,7 @@ export const classScheduleRoutes: FastifyPluginAsync<{ services: Services }> = a
     schedules.list({ ...req.query, ...(req.principal.role === "INSTRUCTOR" ? { instructor_id: req.principal.id } : {}) }),
   );
 
-  app.post<{ Body: Static<typeof Body> }>("/api/v1/class-schedules", { ...custodian, schema: { body: Body } }, async (req, reply) =>
+  app.post<{ Body: Static<typeof CreateBody> }>("/api/v1/class-schedules", { ...custodian, schema: { body: CreateBody } }, async (req, reply) =>
     respond(reply, await schedules.create(req.body), 201),
   );
   app.patch<{ Params: Static<typeof IdParams>; Body: Static<typeof Body> }>(
