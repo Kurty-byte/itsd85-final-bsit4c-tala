@@ -22,6 +22,9 @@ export async function loadViews(c: pg.Pool | pg.PoolClient, tz: string, ids: str
   return (await c.query<SessionView>(`${SESSION_VIEW} WHERE s.id = ANY($2::uuid[]) ORDER BY s.time_in`, [tz, ids])).rows;
 }
 
+// telemetry_logs.distance_m is numeric(8,2); farther attempts (> ~1000 km) must not crash the log.
+const MAX_LOGGED_DISTANCE_M = 999_999.99;
+
 /** Geofence attempts are logged without coordinates (RA 10173): outcome and distance only. */
 export async function logAttempt(
   c: pg.PoolClient,
@@ -35,7 +38,7 @@ export async function logAttempt(
     kioskId,
     event,
     payload,
-    distance,
+    Math.min(distance, MAX_LOGGED_DISTANCE_M),
     recordedAt,
   ]);
 }

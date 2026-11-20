@@ -45,6 +45,12 @@ describe("claimSeat, remoteTimeout, review, setResult", { skip: dbSkip }, () => 
       assert.equal((w.events.of("SESSION_UPDATED").at(-1)?.payload as { status: string }).status, "OCCUPIED");
     });
 
+    test("a claim from the other side of the planet is still a clean 422 (distance column must not overflow)", async () => {
+      const id = await checkIn(UIDS.ana, w.ids.ana);
+      const r = await claim(w.ids.ana, id, w.pcs[0].token, { lat: -LAB.lat, lng: LAB.lng + 180 });
+      assert.ok(!r.ok && r.error.code === "OUT_OF_GEOFENCE");
+    });
+
     test("outside the geofence: 422 OUT_OF_GEOFENCE with the distance, nothing changes, the attempt is logged without coordinates", async () => {
       const id = await checkIn(UIDS.ana, w.ids.ana);
       const r = await claim(w.ids.ana, id, w.pcs[0].token, FAR);
