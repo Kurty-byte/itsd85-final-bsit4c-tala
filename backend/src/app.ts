@@ -52,7 +52,7 @@ export async function buildApp(opts: BuildAppOptions = {}) {
   const services: Services = { config, db, attendance, identity, facilities };
 
   installErrorHandler(app);
-  await app.register(cors, { origin: config.corsOrigins });
+  await app.register(cors, { origin: config.corsOrigins, methods: ['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE'] });
   await app.register(rateLimit, { global: false });
   await app.register(authPlugin, { services });
 
