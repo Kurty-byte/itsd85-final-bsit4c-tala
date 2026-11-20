@@ -31,11 +31,18 @@ export const StudentMobileLayout: React.FC = () => {
     activeStudentSession?.status === 'AWAITING_TIMEOUT';
 
   return (
-    <div className="min-h-screen bg-canvas flex flex-col font-sans select-none sm:py-6">
+    <div className="min-h-dvh bg-canvas flex flex-col font-sans sm:py-6">
+      <a
+        href="#main-content"
+        className="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-50 focus:rounded-lg focus:bg-navy focus:px-3 focus:py-2 focus:text-xs focus:font-semibold focus:text-white focus:shadow-md"
+      >
+        Skip to main content
+      </a>
+
       {/* Mobile container centered on desktop */}
-      <div className="w-full max-w-md mx-auto bg-surface sm:rounded-2xl sm:border sm:border-hairline sm:shadow-lg flex-1 flex flex-col overflow-hidden relative">
+      <div className="w-full max-w-md mx-auto bg-surface sm:rounded-2xl sm:border sm:border-hairline sm:shadow-lg flex-1 flex flex-col sm:overflow-x-clip relative">
         {/* Compact Top Bar */}
-        <header className="bg-navy text-white px-4 pb-3 pt-[calc(0.75rem+env(safe-area-inset-top))] flex items-center justify-between shadow-xs sticky top-0 z-30">
+        <header className="bg-navy text-white px-4 pb-3 pt-[calc(0.75rem+env(safe-area-inset-top))] sm:rounded-t-2xl flex items-center justify-between shadow-xs sticky top-0 z-30 select-none">
           <div className="flex items-center gap-2.5">
             <img src="/logo.png" alt="SmartLab logo" className="w-7 h-7 rounded-lg bg-white p-0.5 object-contain shadow-xs" />
             <div>
@@ -55,7 +62,7 @@ export const StudentMobileLayout: React.FC = () => {
               size="icon"
               aria-label="Sign out"
               onClick={() => setConfirmLogout(true)}
-              className="size-10 text-white/70 hover:text-white hover:bg-white/10 rounded-lg cursor-pointer"
+              className="size-11 text-white/75 hover:text-white hover:bg-white/10 rounded-lg cursor-pointer"
             >
               <LogOut className="size-5" />
             </Button>
@@ -63,12 +70,15 @@ export const StudentMobileLayout: React.FC = () => {
         </header>
 
         {/* Dynamic Page Outlet with scroll */}
-        <main className="flex-1 overflow-y-auto pb-[calc(5rem+env(safe-area-inset-bottom))]">
+        <main id="main-content" tabIndex={-1} className="flex-1 overflow-y-auto pb-[calc(5.5rem+env(safe-area-inset-bottom))] focus:outline-none">
           <Outlet />
         </main>
 
         {/* Fixed Mobile Bottom Navigation Bar (48-56px touch targets) */}
-        <nav className="fixed bottom-0 left-0 right-0 sm:absolute sm:bottom-0 bg-surface/95 backdrop-blur-md border-t border-hairline pt-1 pb-[calc(0.25rem+env(safe-area-inset-bottom))] px-4 z-40 shadow-lg max-w-md mx-auto">
+        <nav
+          aria-label="Student navigation"
+          className="fixed bottom-0 left-0 right-0 sm:sticky sm:bottom-0 bg-surface/95 backdrop-blur-md border-t border-hairline sm:rounded-b-2xl pt-1 pb-[calc(0.25rem+env(safe-area-inset-bottom))] px-4 z-40 shadow-lg max-w-md mx-auto select-none"
+        >
           <div className="flex items-center justify-around h-14">
             {/* Tab 1: Active Session */}
             <NavLink

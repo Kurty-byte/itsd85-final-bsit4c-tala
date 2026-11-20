@@ -1,66 +1,88 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { errorMessage } from '@/lib/api';
 import { useLab } from '@/lib/lab';
 import { useCardTapped, useLiveSocket } from '@/lib/live';
-import { useBindRfid, useLabs, useUnbindRfid } from '@/lib/queries';
+import { useBindRfid, useLabs, useSchedules, useUnbindRfid } from '@/lib/queries';
+import { useNow } from '@/lib/useNow';
 import { Button } from '@/components/ui/button';
 import { Modal } from '@/components/app/modal';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { ConfirmDialog } from '@/components/app/confirm-dialog';
 import { toast } from 'sonner';
 import type { PublicUser } from '../../types/api';
-import { Check, Keyboard, Radio, Trash2, UserCheck, WifiOff } from 'lucide-react';
+import { Check, Keyboard, Radio, Trash2, TriangleAlert, UserCheck, WifiOff } from 'lucide-react';
 
 interface CardEnrollModalProps {
   student: PublicUser | null;
   onClose: () => void;
 }
 
-const REARM_MS = 50_000; // server stops listening after 60 s
+const ENROLL_MS = 60_000; // the server ends ENROLL mode after 60 s; no re-arming, so the kiosk is never stuck out of attendance
+const TAP_WINDOW_LEAD_MIN = 15; // a class takes taps from 15 min before it starts (SPEC rule 1)
+
+const minutesOf = (hhmm: string) => Number(hhmm.slice(0, 2)) * 60 + Number(hhmm.slice(3, 5));
 
 // Bind, replace or remove a student's RFID card. Remount per student (key) so state starts clean.
 const CardEnrollForm: React.FC<{ student: PublicUser; onClose: () => void }> = ({ student, onClose }) => {
   const { selectedLabId } = useLab();
   const labs = useLabs();
-  const kioskId = labs.data?.find((l) => l.id === selectedLabId)?.kiosk_id ?? labs.data?.[0]?.kiosk_id;
+  const kioskLabs = (labs.data ?? []).filter((l) => l.kiosk_id);
   const { connected, armEnrollListen } = useLiveSocket();
   const bind = useBindRfid();
   const unbind = useUnbindRfid();
+  const now = useNow(1000);
 
   const [confirmRemove, setConfirmRemove] = useState(false);
   const [mode, setMode] = useState<'keyboard' | 'kiosk'>('keyboard');
   const [manualUid, setManualUid] = useState('');
   const [takenBy, setTakenBy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const listening = mode === 'kiosk' && Boolean(kioskId) && connected;
+  const [pickedKiosk, setPickedKiosk] = useState<string | null>(null);
+  const [armedUntil, setArmedUntil] = useState<number | null>(null);
+  const armedKiosk = useRef<string | null>(null);
 
-  // Arm while listening, re-arm before the server timeout, disarm on stop/close/unmount.
-  useEffect(() => {
-    if (!listening || !kioskId) return;
+  const kioskId = pickedKiosk ?? (kioskLabs.find((l) => l.id === selectedLabId) ?? kioskLabs[0])?.kiosk_id ?? null;
+  const kioskLab = kioskLabs.find((l) => l.kiosk_id === kioskId);
+  const listening = armedUntil !== null && now < armedUntil;
+  const secondsLeft = armedUntil ? Math.max(0, Math.ceil((armedUntil - now) / 1000)) : 0;
+
+  // Ends ENROLL mode on the kiosk (the server also ends it after 60 s or when the socket closes).
+  const stopListening = useCallback(() => {
+    if (armedKiosk.current) armEnrollListen(armedKiosk.current, false);
+    armedKiosk.current = null;
+    setArmedUntil(null);
+  }, [armEnrollListen]);
+  const startListening = () => {
+    if (!kioskId) return;
+    if (armedKiosk.current && armedKiosk.current !== kioskId) armEnrollListen(armedKiosk.current, false);
     armEnrollListen(kioskId, true);
-    const timer = setInterval(() => armEnrollListen(kioskId, true), REARM_MS);
-    return () => {
-      clearInterval(timer);
-      armEnrollListen(kioskId, false);
-    };
-  }, [listening, kioskId, armEnrollListen]);
+    armedKiosk.current = kioskId;
+    setArmedUntil(Date.now() + ENROLL_MS);
+  };
+  useEffect(() => stopListening, [stopListening]); // closing the modal returns the kiosk to attendance
+
+  // Attendance pauses on that kiosk while ENROLL runs: warn if a class is taking taps in its lab right now.
+  const schedules = useSchedules({ lab_id: kioskLab?.id, day_of_week: new Date(now).getDay(), limit: 50 });
+  const minuteNow = new Date(now).getHours() * 60 + new Date(now).getMinutes();
+  const classRunning = (schedules.data?.items ?? []).find((c) => minuteNow >= minutesOf(c.start_time) - TAP_WINDOW_LEAD_MIN && minuteNow < minutesOf(c.end_time));
 
   useCardTapped(useCallback((p) => {
-    if (!listening) return;
+    if (!armedKiosk.current) return;
     setManualUid(p.rfid_uid);
     setTakenBy(p.bound_to && p.bound_to.id !== student.id ? p.bound_to.full_name : null);
     setError(null);
-    setMode('keyboard'); // switch to review & confirm; this stops listening
-  }, [listening, student.id]));
+    setMode('keyboard'); // review & confirm; the kiosk stays in ENROLL until the countdown ends, Stop or a successful bind
+  }, [student.id]));
 
   const handleSave = () =>
     bind.mutate(
       { id: student.id, rfid_uid: manualUid.trim() },
       {
-        onSuccess: () => { toast.success(`Card bound to ${student.full_name}`); onClose(); },
+        onSuccess: () => { stopListening(); toast.success(`Card bound to ${student.full_name}`); onClose(); },
         onError: (err) => setError(errorMessage(err)),
       },
     );
@@ -125,19 +147,46 @@ const CardEnrollForm: React.FC<{ student: PublicUser; onClose: () => void }> = (
           )}
         </TabsContent>
 
-        <TabsContent value="kiosk" className="pt-3">
+        <TabsContent value="kiosk" className="space-y-3 pt-3">
+          <div>
+            <Label htmlFor="enroll-kiosk" className="block text-xs font-medium text-ink-secondary mb-1">Kiosk</Label>
+            <Select value={kioskId ?? ''} onValueChange={(v) => { if (!listening) setPickedKiosk(v); }} disabled={listening || kioskLabs.length === 0}>
+              <SelectTrigger id="enroll-kiosk" className="w-full text-xs h-9 bg-surface border-outline text-ink">
+                <SelectValue placeholder="No laboratory has a kiosk assigned" />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectGroup>
+                  {kioskLabs.map((l) => (
+                    <SelectItem key={l.id} value={l.kiosk_id as string}>
+                      {l.room_name} · {l.kiosk_id} · {l.kiosk_last_seen_at ? `last tap ${Math.max(0, Math.round((now - Date.parse(l.kiosk_last_seen_at)) / 60_000))} min ago` : 'no taps yet'}
+                    </SelectItem>
+                  ))}
+                </SelectGroup>
+              </SelectContent>
+            </Select>
+          </div>
+
+          {classRunning && (
+            <Alert className="py-2 px-3">
+              <AlertDescription className="text-xs flex items-start gap-1.5">
+                <TriangleAlert className="w-3.5 h-3.5 mt-0.5 shrink-0 text-status-amber-text" />
+                <span>{classRunning.subject_code} is taking attendance in {kioskLab?.room_name} now. Students cannot tap in on this kiosk until enrollment mode ends.</span>
+              </AlertDescription>
+            </Alert>
+          )}
+
           <div className="p-6 text-center space-y-3 bg-surface-low/50 rounded-xl border border-hairline">
             <div className={`w-14 h-14 rounded-full bg-status-blue-bg text-action mx-auto flex items-center justify-center ${listening ? 'animate-pulse' : 'opacity-50'}`}>
               <Radio className="w-7 h-7" />
             </div>
             <div className="space-y-1">
               <div className="font-semibold text-sm text-ink">
-                {listening ? `Waiting for a tap on ${kioskId}...` : 'Not listening'}
+                {listening ? `${kioskId} is in enrollment mode` : 'Enrollment mode is off'}
               </div>
               <p className="text-xs text-ink-muted max-w-xs mx-auto">
                 {listening
-                  ? "Tap the student's card on the door kiosk to capture the UID. Listening stops when you leave this tab."
-                  : 'Needs the live connection and a kiosk id for this laboratory.'}
+                  ? `Tap the student's card on the kiosk (LCD: ENROLL MODE). It returns to taking attendance in ${secondsLeft} s, when you stop, or after a successful bind.`
+                  : 'Starting it pauses attendance on that kiosk for up to 60 seconds.'}
               </p>
               {!connected && (
                 <p className="text-xs text-status-red-text flex items-center justify-center gap-1">
@@ -145,6 +194,13 @@ const CardEnrollForm: React.FC<{ student: PublicUser; onClose: () => void }> = (
                 </p>
               )}
             </div>
+            {listening ? (
+              <Button variant="subtle" size="sm" onClick={stopListening}>Stop</Button>
+            ) : (
+              <Button variant="primary" size="sm" onClick={startListening} disabled={!kioskId || !connected}>
+                {armedUntil ? 'Listen again' : 'Start enrollment mode'}
+              </Button>
+            )}
           </div>
         </TabsContent>
       </Tabs>

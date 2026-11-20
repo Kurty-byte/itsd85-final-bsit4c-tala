@@ -5,6 +5,7 @@ import { errorMessage } from '../../lib/api';
 import type { Role } from '../../types/api';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupInput } from '@/components/ui/input-group';
 import { Field, FieldLabel } from '@/components/ui/field';
 import { isDemo } from '../../lib/utils';
 import {
@@ -17,7 +18,7 @@ import {
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Badge } from '@/components/ui/badge';
 import { Spinner } from '@/components/ui/spinner';
-import { ShieldCheck, UserCheck, Radio, AlertCircle } from 'lucide-react';
+import { ShieldCheck, UserCheck, Radio, AlertCircle, Eye, EyeOff } from 'lucide-react';
 
 const HOME: Record<Role, string> = { STUDENT: '/student', INSTRUCTOR: '/instructor', CUSTODIAN: '/custodian' };
 
@@ -39,6 +40,8 @@ export const LoginPage: React.FC = () => {
   const [currentPassword, setCurrentPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
+  const [showNewPasswords, setShowNewPasswords] = useState(false);
 
   // A freshly created account must set its own password before going anywhere.
   const needsPassword = Boolean(user?.must_change_password);
@@ -77,7 +80,7 @@ export const LoginPage: React.FC = () => {
   if (user && !needsPassword) return <Navigate to={HOME[user.role]} replace />;
 
   return (
-    <div className="min-h-screen bg-canvas flex flex-col p-4 sm:p-6 lg:p-8 font-sans">
+    <div className="min-h-dvh bg-canvas flex flex-col p-4 sm:p-6 lg:p-8 font-sans">
       {/* Top Bar */}
       <header className="max-w-6xl w-full mx-auto flex items-center justify-between pb-6 border-b border-hairline">
         <div className="flex items-center gap-2.5">
@@ -97,7 +100,7 @@ export const LoginPage: React.FC = () => {
           <h2 className="font-display font-bold text-2xl sm:text-3xl text-ink tracking-tight">
             Laboratory Portal
           </h2>
-          <p className="text-xs text-ink-secondary">
+          <p className="text-[13px] text-ink-secondary">
             Sign in to access your attendance, workstation claiming, or laboratory console.
           </p>
         </div>
@@ -106,7 +109,7 @@ export const LoginPage: React.FC = () => {
           <Card className="border border-hairline shadow-md ring-0 py-0 gap-0 overflow-hidden">
             <CardHeader className="p-6 pb-2 text-center">
               <CardTitle className="text-base text-ink font-display font-semibold">Set a new password</CardTitle>
-              <CardDescription className="text-xs text-ink-muted">
+              <CardDescription className="text-[13px] text-ink-muted">
                 Your account was created with a temporary password. Choose your own to continue.
               </CardDescription>
             </CardHeader>
@@ -114,35 +117,47 @@ export const LoginPage: React.FC = () => {
               <form onSubmit={handleSetPassword} className="space-y-3.5">
                 <Field className="gap-1">
                   <FieldLabel htmlFor="current-password" className="text-xs font-medium text-ink-secondary">Current (temporary) password</FieldLabel>
-                  <Input
-                    id="current-password"
-                    type="password"
-                    autoComplete="current-password"
-                    value={currentPassword}
-                    onChange={(e) => setCurrentPassword(e.target.value)}
-                    className="w-full h-8 px-2.5 text-xs bg-surface border-outline rounded-lg text-ink"
-                  />
+                  <InputGroup className="h-11 sm:h-9 bg-surface border-outline rounded-lg">
+                    <InputGroupInput
+                      id="current-password"
+                      type={showNewPasswords ? 'text' : 'password'}
+                      autoComplete="current-password"
+                      value={currentPassword}
+                      onChange={(e) => setCurrentPassword(e.target.value)}
+                      className="text-base sm:text-sm text-ink placeholder:text-ink-muted"
+                    />
+                    <InputGroupAddon align="inline-end">
+                      <InputGroupButton
+                        size="icon-sm"
+                        aria-label={showNewPasswords ? 'Hide passwords' : 'Show passwords'}
+                        onClick={() => setShowNewPasswords((v) => !v)}
+                        className="text-ink-muted hover:text-ink"
+                      >
+                        {showNewPasswords ? <EyeOff className="size-4" /> : <Eye className="size-4" />}
+                      </InputGroupButton>
+                    </InputGroupAddon>
+                  </InputGroup>
                 </Field>
                 <Field className="gap-1">
                   <FieldLabel htmlFor="new-password" className="text-xs font-medium text-ink-secondary">New password</FieldLabel>
                   <Input
                     id="new-password"
-                    type="password"
+                    type={showNewPasswords ? 'text' : 'password'}
                     autoComplete="new-password"
                     value={newPassword}
                     onChange={(e) => setNewPassword(e.target.value)}
-                    className="w-full h-8 px-2.5 text-xs bg-surface border-outline rounded-lg text-ink"
+                    className="w-full h-11 sm:h-9 px-3 text-base sm:text-sm bg-surface border-outline rounded-lg text-ink"
                   />
                 </Field>
                 <Field className="gap-1">
                   <FieldLabel htmlFor="confirm-password" className="text-xs font-medium text-ink-secondary">Confirm password</FieldLabel>
                   <Input
                     id="confirm-password"
-                    type="password"
+                    type={showNewPasswords ? 'text' : 'password'}
                     autoComplete="new-password"
                     value={confirmPassword}
                     onChange={(e) => setConfirmPassword(e.target.value)}
-                    className="w-full h-8 px-2.5 text-xs bg-surface border-outline rounded-lg text-ink"
+                    className="w-full h-11 sm:h-9 px-3 text-base sm:text-sm bg-surface border-outline rounded-lg text-ink"
                   />
                 </Field>
                 {error && (
@@ -151,7 +166,7 @@ export const LoginPage: React.FC = () => {
                     <AlertDescription className="text-xs leading-relaxed">{error}</AlertDescription>
                   </Alert>
                 )}
-                <Button type="submit" variant="primary" size="lg" className="w-full mt-2" disabled={busy}>{busy && <Spinner />}Save and continue</Button>
+                <Button type="submit" variant="primary" size="lg" className="w-full h-11 sm:h-10 mt-2" disabled={busy}>{busy && <Spinner />}Save and continue</Button>
               </form>
             </CardContent>
           </Card>
@@ -161,17 +176,17 @@ export const LoginPage: React.FC = () => {
         {!needsPassword && <Card className="border border-hairline shadow-md ring-0 py-0 gap-0 overflow-hidden">
           <CardHeader className="p-6 pb-2 text-center">
             <CardTitle className="text-base text-ink font-display font-semibold">User Credentials</CardTitle>
-            <CardDescription className="text-xs text-ink-muted">Sign in with your university account</CardDescription>
+            <CardDescription className="text-[13px] text-ink-muted">Sign in with your university account</CardDescription>
           </CardHeader>
           <CardContent className="p-6 pt-2 space-y-4">
             <form onSubmit={handleStandardLogin} className="space-y-3.5">
-<Field className="gap-1">
+              <Field className="gap-1">
                 <FieldLabel htmlFor="login-email" className="text-xs font-medium text-ink-secondary">
                   University Email
                 </FieldLabel>
                 <Input
                   id="login-email"
-                  className="w-full h-8 px-2.5 text-xs bg-surface border-outline rounded-lg text-ink placeholder:text-ink-muted hover:border-ink-muted focus-visible:border-navy focus-visible:ring-2 focus-visible:ring-action/25"
+                  className="w-full h-11 sm:h-9 px-3 text-base sm:text-sm bg-surface border-outline rounded-lg text-ink placeholder:text-ink-muted hover:border-ink-muted focus-visible:border-navy focus-visible:ring-2 focus-visible:ring-action/25"
                   type="email"
                   placeholder="name@university.edu"
                   value={email}
@@ -180,19 +195,31 @@ export const LoginPage: React.FC = () => {
                 />
               </Field>
 
-<Field className="gap-1">
+              <Field className="gap-1">
                 <FieldLabel htmlFor="login-password" className="text-xs font-medium text-ink-secondary">
                   Password
                 </FieldLabel>
-                <Input
-                  id="login-password"
-                  className="w-full h-8 px-2.5 text-xs bg-surface border-outline rounded-lg text-ink placeholder:text-ink-muted hover:border-ink-muted focus-visible:border-navy focus-visible:ring-2 focus-visible:ring-action/25"
-                  type="password"
-                  placeholder="Enter your password"
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  autoComplete="current-password"
-                />
+                <InputGroup className="h-11 sm:h-9 bg-surface border-outline rounded-lg hover:border-ink-muted">
+                  <InputGroupInput
+                    id="login-password"
+                    className="text-base sm:text-sm text-ink placeholder:text-ink-muted"
+                    type={showPassword ? 'text' : 'password'}
+                    placeholder="Enter your password"
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    autoComplete="current-password"
+                  />
+                  <InputGroupAddon align="inline-end">
+                    <InputGroupButton
+                      size="icon-sm"
+                      aria-label={showPassword ? 'Hide password' : 'Show password'}
+                      onClick={() => setShowPassword((v) => !v)}
+                      className="text-ink-muted hover:text-ink"
+                    >
+                      {showPassword ? <EyeOff className="size-4" /> : <Eye className="size-4" />}
+                    </InputGroupButton>
+                  </InputGroupAddon>
+                </InputGroup>
               </Field>
 
               {error && (
@@ -202,7 +229,7 @@ export const LoginPage: React.FC = () => {
                 </Alert>
               )}
 
-              <Button type="submit" variant="primary" size="lg" className="w-full mt-2" disabled={busy}>
+              <Button type="submit" variant="primary" size="lg" className="w-full h-11 sm:h-10 mt-2" disabled={busy}>
                 {busy && <Spinner />}
                 Sign In
               </Button>

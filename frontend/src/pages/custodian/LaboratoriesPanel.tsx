@@ -17,7 +17,7 @@ import { Badge } from '@/components/ui/badge';
 import { ConfirmDialog } from '@/components/app/confirm-dialog';
 import { SetupChecklist } from './SetupChecklist';
 import { toast } from 'sonner';
-import { Building2, LocateFixed, Pencil, Plus, Trash2 } from 'lucide-react';
+import { Building2, LocateFixed, MapPin, Pencil, Plus, Trash2 } from 'lucide-react';
 
 const INPUT_CLS = 'w-full h-8 px-2.5 text-xs bg-surface border-outline rounded-lg text-ink';
 
@@ -57,7 +57,10 @@ const KioskStatus: React.FC<{ lab: Laboratory; now: number }> = ({ lab, now }) =
   );
 };
 
-export const LaboratoriesPanel: React.FC<{ labs: Laboratory[] }> = ({ labs }) => {
+export const LaboratoriesPanel: React.FC<{
+  labs: Laboratory[];
+  onCalibrateGeofence?: (lab: Laboratory) => void;
+}> = ({ labs, onCalibrateGeofence }) => {
   const { selectedLabId, setSelectedLabId } = useLab();
   const now = useNow();
   const createLab = useCreateLab();
@@ -143,12 +146,12 @@ export const LaboratoriesPanel: React.FC<{ labs: Laboratory[] }> = ({ labs }) =>
   const canSave = form && form.room_name.trim() !== '' && (!adding || (validLat(form.lat) && validLng(form.lng)));
 
   return (
-    <div className="space-y-3">
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-2 border-b border-hairline">
+    <div className="space-y-4">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
-          <h1 className="font-display font-bold text-xl text-ink">Laboratories</h1>
-          <p className="text-xs text-ink-muted mt-0.5">
-            Add laboratories, assign each its kiosk, and activate or remove them.
+          <h2 className="font-display font-semibold text-base text-ink">Registered Rooms</h2>
+          <p className="text-[13px] text-ink-muted mt-0.5">
+            Assign each laboratory its ESP32 door kiosk and toggle active availability.
           </p>
         </div>
         <Button variant="primary" className="text-xs gap-2 shadow-xs cursor-pointer self-start sm:self-auto" onClick={openAdd}>
@@ -178,7 +181,7 @@ export const LaboratoriesPanel: React.FC<{ labs: Laboratory[] }> = ({ labs }) =>
       ) : (
         <Card className="border border-hairline shadow-sm overflow-hidden">
           <Table>
-            <TableHeader className="bg-surface-low border-b border-hairline text-ink-muted uppercase text-xs tracking-wider select-none">
+            <TableHeader sticky className="bg-surface-low border-b border-hairline text-ink-muted uppercase text-xs tracking-wider select-none">
               <TableRow>
                 <TableHead className="py-3 px-4">Room</TableHead>
                 <TableHead className="py-3 px-4">Kiosk</TableHead>
@@ -209,6 +212,17 @@ export const LaboratoriesPanel: React.FC<{ labs: Laboratory[] }> = ({ labs }) =>
                         {!selected && lab.is_active && (
                           <Button variant="subtle" size="sm" className="text-xs" onClick={() => setSelectedLabId(lab.id)}>
                             Select
+                          </Button>
+                        )}
+                        {onCalibrateGeofence && (
+                          <Button
+                            variant="subtle"
+                            size="sm"
+                            className="text-xs gap-1"
+                            onClick={() => onCalibrateGeofence(lab)}
+                          >
+                            <MapPin className="size-3 text-action" />
+                            Geofence
                           </Button>
                         )}
                         <Button variant="ghost" size="icon-sm" aria-label={`Edit ${lab.room_name}`} onClick={() => openEdit(lab)}>
@@ -267,7 +281,7 @@ export const LaboratoriesPanel: React.FC<{ labs: Laboratory[] }> = ({ labs }) =>
         isOpen={form !== null}
         onClose={closeForm}
         title={adding ? 'Add Laboratory' : 'Edit Laboratory'}
-        subtitle={adding ? 'You can fine-tune the pin and geofence radius afterwards.' : 'Map pin and geofence are edited below.'}
+        subtitle={adding ? 'You can fine-tune the pin and geofence radius afterwards.' : 'Map pin and geofence are edited under Geofence Calibration.'}
         maxWidth="sm:max-w-md"
       >
         {form && (

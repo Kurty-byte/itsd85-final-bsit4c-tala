@@ -4,6 +4,7 @@ import { useLab } from '@/lib/lab';
 import { errorMessage } from '@/lib/api';
 import { useCreateWorkstation, useDeleteWorkstation, useSessions, useUpdateWorkstation, useWorkstations } from '@/lib/queries';
 import { Button } from '@/components/ui/button';
+import { PageHeader } from '@/components/app/page-header';
 import { StatusBadge } from '@/components/app/status-badge';
 import { FilterChip } from '@/components/app/filter-chip';
 import { Card } from '@/components/ui/card';
@@ -196,37 +197,30 @@ const WorkstationsView: React.FC<{ lab: { id: string; room_name: string } }> = (
 
   return (
     <div className="space-y-6 max-w-7xl mx-auto font-sans">
-      {/* Header Bar */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-2 border-b border-hairline">
-        <div>
-          <h1 className="font-display font-bold text-xl text-ink">
-            Workstations & Static QR Fleet
-          </h1>
-          <p className="text-xs text-ink-muted mt-0.5">
-            Manage terminal maintenance states, rotate security QR tokens, and print laboratory sticker sheets.
-          </p>
-        </div>
-
-        <div className="flex items-center gap-2 self-start sm:self-auto">
-          <Button variant="subtle" onClick={openAddForm} className="text-xs gap-2 shadow-xs cursor-pointer">
-            <Plus className="w-3.5 h-3.5" />
-            Add Workstation
-          </Button>
-          <Button
-            variant="primary"
-            onClick={() => setIsPrintModalOpen(true)}
-            className="text-xs gap-2 shadow-xs cursor-pointer"
-          >
-            <Printer className="w-3.5 h-3.5" />
-            Print Static QR Sheet
-          </Button>
-        </div>
-      </div>
-
+      <PageHeader
+        title="Workstations & Static QR Fleet"
+        description="Manage terminal maintenance states, rotate security QR tokens, and print laboratory sticker sheets."
+        actions={
+          <>
+            <Button variant="subtle" onClick={openAddForm} className="text-xs gap-2 shadow-xs cursor-pointer">
+              <Plus className="w-3.5 h-3.5" />
+              Add Workstation
+            </Button>
+            <Button
+              variant="primary"
+              onClick={() => setIsPrintModalOpen(true)}
+              className="text-xs gap-2 shadow-xs cursor-pointer"
+            >
+              <Printer className="w-3.5 h-3.5" />
+              Print Static QR Sheet
+            </Button>
+          </>
+        }
+      />
 
       {/* Metric Counters & Filters */}
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <FilterChip
             active={statusFilter === 'ALL'}
             onClick={() => setStatusFilter('ALL')}
@@ -282,7 +276,7 @@ const WorkstationsView: React.FC<{ lab: { id: string; room_name: string } }> = (
           )}
         </Empty>
       )}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4 gap-3.5">
         {filteredWorkstations.map((ws) => {
           const isOccupied = ws.status === 'OCCUPIED';
           const isMaintenance = ws.status === 'MAINTENANCE';

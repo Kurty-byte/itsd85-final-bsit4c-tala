@@ -3,6 +3,7 @@ import { useLab } from '@/lib/lab';
 import { downloadBlob, errorMessage } from '@/lib/api';
 import { exportSessionsCsv, useSessions, useWorkstations } from '@/lib/queries';
 import { Button } from '@/components/ui/button';
+import { PageHeader } from '@/components/app/page-header';
 import { Calendar } from '@/components/ui/calendar';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { StatusBadge } from '@/components/app/status-badge';
@@ -115,27 +116,21 @@ export const CustodianAuditLogsPage: React.FC = () => {
 
   return (
     <div className="space-y-6 max-w-7xl mx-auto font-sans">
-      {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-2 border-b border-hairline">
-        <div>
-          <h1 className="font-display font-bold text-xl text-ink">
-            Equipment Accountability Audit Trail
-          </h1>
-          <p className="text-xs text-ink-muted mt-0.5">
-            See who used each computer and when, to trace damaged or missing equipment.
-          </p>
-        </div>
-
-        <Button
-          variant="primary"
-          onClick={handleExportAuditCsv}
-          disabled={exporting}
-          className="text-xs gap-2 shadow-xs cursor-pointer self-start sm:self-auto"
-        >
-          {exporting ? <Spinner className="size-3.5" /> : <Download className="w-3.5 h-3.5" />}
-          {exporting ? 'Exporting...' : 'Export Audit Log (CSV)'}
-        </Button>
-      </div>
+      <PageHeader
+        title="Equipment Accountability Audit Trail"
+        description="See who used each computer and when, to trace damaged or missing equipment."
+        actions={
+          <Button
+            variant="primary"
+            onClick={handleExportAuditCsv}
+            disabled={exporting}
+            className="text-xs gap-2 shadow-xs cursor-pointer"
+          >
+            {exporting ? <Spinner className="size-3.5" /> : <Download className="w-3.5 h-3.5" />}
+            {exporting ? 'Exporting...' : 'Export Audit Log (CSV)'}
+          </Button>
+        }
+      />
 
       {/* Filter Bar */}
       <div className="p-4 bg-surface rounded-xl border border-hairline shadow-xs space-y-3">
@@ -226,7 +221,7 @@ export const CustodianAuditLogsPage: React.FC = () => {
           </Empty>
         ) : (
         <Table>
-          <TableHeader className="bg-surface-low border-b border-hairline text-ink-muted uppercase text-xs tracking-wider select-none">
+          <TableHeader sticky className="bg-surface-low border-b border-hairline text-ink-muted uppercase text-xs tracking-wider select-none">
             <TableRow>
               <TableHead className="py-3 px-4">Terminal</TableHead>
               <TableHead className="py-3 px-4">Accountable Student</TableHead>

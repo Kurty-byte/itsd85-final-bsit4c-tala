@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { Button } from '@/components/ui/button';
+import { PageHeader } from '@/components/app/page-header';
 import { StatusBadge } from '@/components/app/status-badge';
 import { Card } from '@/components/ui/card';
 import { TablePagination } from '@/components/app/table-pagination';
@@ -46,19 +47,17 @@ export const InstructorAnomaliesPage: React.FC = () => {
 
   return (
     <div className="space-y-6 max-w-7xl mx-auto font-sans">
-      <div>
-        <div className="flex items-center gap-2">
-          <h1 className="font-display font-bold text-xl text-ink">Anomaly Review Queue</h1>
-          {total > 0 && (
+      <PageHeader
+        title="Anomaly Review Queue"
+        description="Unverified exits waiting for your decision. Approve to keep the recorded result, reject to mark the student absent (FR-07)."
+        badge={
+          total > 0 ? (
             <span className="px-2 py-0.5 rounded-full font-mono text-xs font-semibold bg-status-red-bg text-status-red-text border border-status-red-dot/30 animate-pulse">
               {total} Pending Resolution
             </span>
-          )}
-        </div>
-        <p className="text-xs text-ink-muted mt-0.5">
-          Unverified exits waiting for your decision. Approve to keep the recorded result, reject to mark the student absent (FR-07).
-        </p>
-      </div>
+          ) : undefined
+        }
+      />
 
       {isPending ? (
         <CardListSkeleton rows={3} />

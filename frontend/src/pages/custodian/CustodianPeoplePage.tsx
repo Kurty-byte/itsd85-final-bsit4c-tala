@@ -5,6 +5,7 @@ import {
   type ImportRowError,
 } from '@/lib/queries';
 import { Button } from '@/components/ui/button';
+import { PageHeader } from '@/components/app/page-header';
 import { Card } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Field, FieldLabel } from '@/components/ui/field';
@@ -199,26 +200,24 @@ export const CustodianPeoplePage: React.FC = () => {
 
   return (
     <div className="space-y-6 max-w-7xl mx-auto font-sans">
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-2 border-b border-hairline">
-        <div>
-          <h1 className="font-display font-bold text-xl text-ink">People</h1>
-          <p className="text-xs text-ink-muted mt-0.5">
-            Create and manage student and instructor accounts, import a class list, and link RFID cards. Card numbers are stored as one-way hashes.
-          </p>
-        </div>
-        <div className="flex items-center gap-2 self-start sm:self-auto">
-          {role === 'STUDENT' && (
-            <Button variant="subtle" onClick={() => setImportOpen(true)} className="text-xs gap-2">
-              <Upload className="w-3.5 h-3.5" />
-              Import CSV
+      <PageHeader
+        title="People"
+        description="Create and manage student and instructor accounts, import a class list, and link RFID cards. Card numbers are stored as one-way hashes."
+        actions={
+          <>
+            {role === 'STUDENT' && (
+              <Button variant="subtle" onClick={() => setImportOpen(true)} className="text-xs gap-2">
+                <Upload className="w-3.5 h-3.5" />
+                Import CSV
+              </Button>
+            )}
+            <Button variant="primary" onClick={openAdd} className="text-xs gap-2">
+              <Plus className="w-3.5 h-3.5" />
+              Add {role === 'STUDENT' ? 'Student' : 'Instructor'}
             </Button>
-          )}
-          <Button variant="primary" onClick={openAdd} className="text-xs gap-2">
-            <Plus className="w-3.5 h-3.5" />
-            Add {role === 'STUDENT' ? 'Student' : 'Instructor'}
-          </Button>
-        </div>
-      </div>
+          </>
+        }
+      />
 
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <Tabs value={role} onValueChange={(v) => changeTab(v as Role)}>
@@ -232,7 +231,7 @@ export const CustodianPeoplePage: React.FC = () => {
           </TabsList>
         </Tabs>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <div className="w-44">
             <Select
               value={status}
@@ -295,7 +294,7 @@ export const CustodianPeoplePage: React.FC = () => {
         ) : (
           <>
             <Table>
-              <TableHeader className="bg-surface-low border-b border-hairline text-ink-muted uppercase text-xs tracking-wider select-none">
+              <TableHeader sticky className="bg-surface-low border-b border-hairline text-ink-muted uppercase text-xs tracking-wider select-none">
                 <TableRow>
                   <TableHead className="py-3 px-4">Name</TableHead>
                   {role === 'STUDENT' && <TableHead className="py-3 px-4">Student ID</TableHead>}

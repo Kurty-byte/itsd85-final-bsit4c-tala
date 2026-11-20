@@ -110,7 +110,7 @@ export const StudentSessionPage: React.FC = () => {
                 <Clock className="size-6 text-action" />
               </div>
               <div className="space-y-1">
-                <h3 className="font-display font-semibold text-base text-ink">Ready for Check-In</h3>
+                <h2 className="font-display font-semibold text-base text-ink">Ready for Check-In</h2>
                 <p className="text-xs text-ink-secondary leading-relaxed">
                   Tap your RFID card at the laboratory door kiosk to register your attendance and begin claiming your PC.
                 </p>

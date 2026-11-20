@@ -132,7 +132,7 @@ export const CatalogPanel: React.FC<{ config: CatalogConfig }> = ({ config }) =>
       ) : (
         <Card className="border border-hairline shadow-sm overflow-hidden">
           <Table>
-            <TableHeader className="bg-surface-low border-b border-hairline text-ink-muted uppercase text-xs tracking-wider select-none">
+            <TableHeader sticky className="bg-surface-low border-b border-hairline text-ink-muted uppercase text-xs tracking-wider select-none">
               <TableRow>
                 {fields.map((f) => <TableHead key={f.key} className="py-3 px-4">{f.label}</TableHead>)}
                 <TableHead className="py-3 px-4">Used by</TableHead>

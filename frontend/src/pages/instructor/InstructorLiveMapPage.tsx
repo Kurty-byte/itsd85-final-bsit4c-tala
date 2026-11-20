@@ -1,5 +1,7 @@
 import React, { useState } from 'react';
+import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
+import { PageHeader } from '@/components/app/page-header';
 import { StatusBadge } from '@/components/app/status-badge';
 import { SlideOverDrawer } from '@/components/app/slide-over-drawer';
 import { ConfirmDialog } from '@/components/app/confirm-dialog';
@@ -10,11 +12,10 @@ import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from '@/components/u
 import { toast } from 'sonner';
 import { errorMessage } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
-import { useLab } from '@/lib/lab';
 import { useNow } from '@/lib/useNow';
 import { cn, noteLabel } from '@/lib/utils';
-import { useReviewSession, useSessions, useSetResult, useWorkstations } from '@/lib/queries';
-import type { AttendanceResult, SessionView, Workstation } from '@/types/api';
+import { useLiveClasses, useReviewSession, useSessions, useSetResult, useWorkstations } from '@/lib/queries';
+import type { AttendanceResult, Schedule, SessionView, Workstation } from '@/types/api';
 import { Monitor, Users, Clock, ShieldAlert, CheckCircle2, XCircle } from 'lucide-react';
 
 const RESULTS: AttendanceResult[] = ['PRESENT', 'LATE', 'ABSENT'];
@@ -28,22 +29,21 @@ const countdown = (session: SessionView, now: number): string => {
   return `${Math.floor(sec / 60)}:${(sec % 60).toString().padStart(2, '0')}`;
 };
 
-export const InstructorLiveMapPage: React.FC = () => {
+const ClassSeatMap: React.FC<{ cls: Schedule }> = ({ cls }) => {
   const { user } = useAuth();
-  const { currentLab } = useLab();
   const now = useNow(1000);
   const [wsId, setWsId] = useState<string | null>(null);
   const [sessionId, setSessionId] = useState<string | null>(null);
   const [open, setOpen] = useState(false);
   const [confirmReject, setConfirmReject] = useState(false);
+  const [density, setDensity] = useState<'comfortable' | 'compact'>('comfortable');
 
-  const stations = useWorkstations({ lab_id: currentLab?.id, limit: 200 }, Boolean(currentLab));
-  const sessions = useSessions({ active: true, limit: 200 });
+  const stations = useWorkstations({ lab_id: cls.lab_id, limit: 200 });
+  const sessions = useSessions({ active: true, schedule_id: cls.id, limit: 200 });
   const flagged = useSessions({ review_status: 'PENDING_REVIEW', limit: 1 });
   const review = useReviewSession();
   const setResult = useSetResult();
 
-  if (!currentLab) return <p className="text-xs text-ink-muted">No laboratory available.</p>;
   if (stations.isPending || sessions.isPending)
     return (
       <div className="space-y-6 max-w-7xl mx-auto">
@@ -106,91 +106,129 @@ export const InstructorLiveMapPage: React.FC = () => {
   const flaggedCount = flagged.data?.total ?? 0;
 
   return (
-    <div className="space-y-6 max-w-7xl mx-auto">
-      {/* KPI Metrics Summary Strip */}
-      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3.5">
-        <div className="p-3.5 bg-surface rounded-xl border border-hairline shadow-xs space-y-1">
-          <div className="flex items-center justify-between text-xs text-ink-muted">
-            <span>Seated Occupants</span>
-            <Monitor className="w-4 h-4 text-action" />
-          </div>
-          <div className="text-2xl font-display font-bold text-ink tabular-nums">
-            {occupiedCount}
-            <span className="text-xs font-mono text-ink-muted font-normal"> / {labWorkstations.length}</span>
-          </div>
-        </div>
-
-        <div className="p-3.5 bg-surface rounded-xl border border-hairline shadow-xs space-y-1">
-          <div className="flex items-center justify-between text-xs text-ink-muted">
-            <span>Available Terminals</span>
-            <span className="w-2 h-2 rounded-full bg-status-teal-dot" />
-          </div>
-          <div className="text-2xl font-display font-bold text-status-teal-text tabular-nums">
-            {availableCount}
-          </div>
-        </div>
-
-        <div className="p-3.5 bg-surface rounded-xl border border-hairline shadow-xs space-y-1">
-          <div className="flex items-center justify-between text-xs text-ink-muted">
-            <span>Pending Seat</span>
-            <Clock className="w-4 h-4 text-status-amber-dot" />
-          </div>
-          <div className="text-2xl font-display font-bold text-status-amber-text tabular-nums">
-            {pendingSeatCount}
-          </div>
-        </div>
-
-        <div className="p-3.5 bg-surface rounded-xl border border-hairline shadow-xs space-y-1">
-          <div className="flex items-center justify-between text-xs text-ink-muted">
-            <span>Awaiting Time-Out</span>
-            <Users className="w-4 h-4 text-status-amber-dot" />
-          </div>
-          <div className="text-2xl font-display font-bold text-status-amber-text tabular-nums">
-            {awaitingTimeoutCount}
-          </div>
-        </div>
-
-        <div className="p-3.5 bg-surface rounded-xl border border-hairline shadow-xs space-y-1 col-span-2 sm:col-span-1">
-          <div className="flex items-center justify-between text-xs text-ink-muted">
-            <span>Pending Reviews</span>
-            <ShieldAlert
-              className={`w-4 h-4 ${
-                flaggedCount > 0 ? 'text-status-red-dot animate-pulse' : 'text-ink-muted'
-              }`}
-            />
-          </div>
-          <div
-            className={`text-2xl font-display font-bold tabular-nums ${
-              flaggedCount > 0 ? 'text-status-red-text' : 'text-ink'
-            }`}
+    <div className="space-y-4 max-w-7xl mx-auto">
+      <PageHeader
+        title="Live Seat Map"
+        description={`${cls.subject_code}${cls.section ? ` · ${cls.section}` : ''} · ${cls.room_name} · ${cls.start_time.slice(0, 5)}–${cls.end_time.slice(0, 5)}`}
+        badge={<Badge variant="secondary" className="font-mono text-xs">{cls.phase === 'GRACE' ? 'Class ended · grace window' : cls.phase === 'OPEN' ? 'Opens soon' : 'In session'}</Badge>}
+        actions={
+          <ToggleGroup
+            aria-label="Seat grid density"
+            value={[density]}
+            onValueChange={(v) => {
+              const next = v[0] as 'comfortable' | 'compact' | undefined;
+              if (next) setDensity(next);
+            }}
+            spacing={1}
+            className="hidden xl:inline-flex p-0.5 rounded-lg bg-surface border border-hairline shadow-2xs"
           >
-            {flaggedCount}
+            <ToggleGroupItem
+              value="comfortable"
+              className="h-7 px-2.5 text-xs font-medium text-ink-muted data-pressed:bg-navy data-pressed:text-white"
+            >
+              Comfortable
+            </ToggleGroupItem>
+            <ToggleGroupItem
+              value="compact"
+              className="h-7 px-2.5 text-xs font-medium text-ink-muted data-pressed:bg-navy data-pressed:text-white"
+            >
+              Compact
+            </ToggleGroupItem>
+          </ToggleGroup>
+        }
+      />
+
+      {/* Compact KPI Metrics Summary Strip */}
+      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2.5">
+        <div className="px-3.5 py-2.5 bg-surface rounded-xl border border-hairline shadow-xs flex items-center justify-between gap-2">
+          <div className="min-w-0">
+            <div className="text-[11px] font-medium text-ink-muted truncate">Seated Occupants</div>
+            <div className="text-xl font-display font-bold text-ink tabular-nums leading-tight mt-0.5">
+              {occupiedCount}
+              <span className="text-xs font-mono text-ink-muted font-normal"> / {labWorkstations.length}</span>
+            </div>
           </div>
+          <Monitor className="w-4 h-4 text-action shrink-0" />
+        </div>
+
+        <div className="px-3.5 py-2.5 bg-surface rounded-xl border border-hairline shadow-xs flex items-center justify-between gap-2">
+          <div className="min-w-0">
+            <div className="text-[11px] font-medium text-ink-muted truncate">Available</div>
+            <div className="text-xl font-display font-bold text-status-teal-text tabular-nums leading-tight mt-0.5">
+              {availableCount}
+            </div>
+          </div>
+          <span className="w-2.5 h-2.5 rounded-full bg-status-teal-dot shrink-0" />
+        </div>
+
+        <div className="px-3.5 py-2.5 bg-surface rounded-xl border border-hairline shadow-xs flex items-center justify-between gap-2">
+          <div className="min-w-0">
+            <div className="text-[11px] font-medium text-ink-muted truncate">Pending Seat</div>
+            <div className="text-xl font-display font-bold text-status-amber-text tabular-nums leading-tight mt-0.5">
+              {pendingSeatCount}
+            </div>
+          </div>
+          <Clock className="w-4 h-4 text-status-amber-dot shrink-0" />
+        </div>
+
+        <div className="px-3.5 py-2.5 bg-surface rounded-xl border border-hairline shadow-xs flex items-center justify-between gap-2">
+          <div className="min-w-0">
+            <div className="text-[11px] font-medium text-ink-muted truncate">Awaiting Time-Out</div>
+            <div className="text-xl font-display font-bold text-status-amber-text tabular-nums leading-tight mt-0.5">
+              {awaitingTimeoutCount}
+            </div>
+          </div>
+          <Users className="w-4 h-4 text-status-amber-dot shrink-0" />
+        </div>
+
+        <div className="px-3.5 py-2.5 bg-surface rounded-xl border border-hairline shadow-xs flex items-center justify-between gap-2 col-span-2 sm:col-span-1">
+          <div className="min-w-0">
+            <div className="text-[11px] font-medium text-ink-muted truncate">Pending Reviews</div>
+            <div
+              className={`text-xl font-display font-bold tabular-nums leading-tight mt-0.5 ${
+                flaggedCount > 0 ? 'text-status-red-text' : 'text-ink'
+              }`}
+            >
+              {flaggedCount}
+            </div>
+          </div>
+          <ShieldAlert
+            className={`w-4 h-4 shrink-0 ${
+              flaggedCount > 0 ? 'text-status-red-dot animate-pulse' : 'text-ink-muted'
+            }`}
+          />
         </div>
       </div>
 
-      {/* Door / Grace Queue Strip (Unseated Students) */}
-      <div className="p-4 bg-surface rounded-xl border border-hairline shadow-xs space-y-3">
-        <div className="flex items-center justify-between">
+      {/* Door / Grace Queue Strip (Compact single-line when empty to keep Seat Map above the fold) */}
+      {unseatedSessions.length === 0 ? (
+        <div className="px-3.5 py-2 bg-surface rounded-xl border border-hairline shadow-2xs flex flex-wrap items-center justify-between gap-2 text-xs">
           <div className="flex items-center gap-2">
-            <span className="font-display font-semibold text-xs uppercase tracking-wider text-ink">
-              Door & Grace Queue Strip
+            <span className="size-2 rounded-full bg-status-teal-dot" />
+            <span className="font-display font-semibold uppercase tracking-wider text-ink">
+              Door &amp; Grace Queue
             </span>
-            <span className="text-xs font-mono text-ink-muted">
-              ({unseatedSessions.length} unseated students)
-            </span>
+            <span className="font-mono text-ink-muted">(0 unseated)</span>
           </div>
-          <span className="text-xs text-ink-muted">
-            Students who tapped at door or awaiting exit confirmation
-          </span>
+          <span className="text-ink-muted">No students waiting for a seat or remote exit confirmation.</span>
         </div>
-
-        {unseatedSessions.length === 0 ? (
-          <div className="py-2.5 px-3 rounded-lg bg-surface-low/50 border border-hairline text-center text-xs text-ink-muted">
-            No students currently in door check-in queue or grace window.
+      ) : (
+        <div className="p-3.5 bg-surface rounded-xl border border-status-amber-dot/30 shadow-xs space-y-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <span className="font-display font-semibold text-xs uppercase tracking-wider text-ink">
+                Door &amp; Grace Queue Strip
+              </span>
+              <span className="text-xs font-mono text-status-amber-text font-semibold">
+                ({unseatedSessions.length} unseated)
+              </span>
+            </div>
+            <span className="text-xs text-ink-muted">
+              Students who tapped at door or awaiting exit confirmation
+            </span>
           </div>
-        ) : (
-          <div className="flex flex-wrap gap-2.5">
+
+          <div className="flex flex-wrap gap-2">
             {unseatedSessions.map((sess) => {
               const remainMinStr = countdown(sess, now);
 
@@ -204,7 +242,7 @@ export const InstructorLiveMapPage: React.FC = () => {
                   <span className="w-2 h-2 rounded-full bg-status-amber-dot animate-pulse" />
                   <div className="leading-tight">
                     <div className="text-xs font-semibold text-ink">{sess.full_name}</div>
-                    <div className="text-xs font-mono text-status-amber-text">
+                    <div className="text-xs font-mono text-status-amber-text tabular-nums">
                       {sess.status === 'PENDING_SEAT' ? 'Pending Claim' : 'Grace Timeout'} •{' '}
                       {remainMinStr}
                     </div>
@@ -214,16 +252,16 @@ export const InstructorLiveMapPage: React.FC = () => {
               );
             })}
           </div>
-        )}
-      </div>
+        </div>
+      )}
 
       {/* Classroom Blueprint Grid */}
-      <div className="bg-surface rounded-2xl border border-hairline shadow-sm overflow-hidden space-y-4 p-5 sm:p-6">
+      <div className="bg-surface rounded-2xl border border-hairline shadow-sm overflow-hidden space-y-4 p-4 sm:p-5">
         {/* Instructor Podium & Whiteboard Banner */}
-        <div className="w-full py-2.5 px-4 rounded-xl bg-navy text-white text-center shadow-xs flex items-center justify-between">
+        <div className="w-full py-2.5 px-4 rounded-xl bg-navy text-white text-center shadow-xs flex items-center justify-between gap-2">
           <div className="hidden lg:block text-xs text-white/70">Door kiosk</div>
           <div className="font-display font-semibold text-xs tracking-wider uppercase text-white flex items-center gap-2">
-            <span>Instructor Podium & Presentation Whiteboard</span>
+            <span>Instructor Podium &amp; Presentation Whiteboard</span>
           </div>
           <div className="text-xs text-white/70 whitespace-nowrap">Instructor: {user?.full_name}</div>
         </div>
@@ -237,7 +275,7 @@ export const InstructorLiveMapPage: React.FC = () => {
             </EmptyHeader>
           </Empty>
         )}
-        <div className="grid grid-cols-1 lg:grid-cols-11 gap-4 pt-2">
+        <div className="grid grid-cols-1 lg:grid-cols-11 gap-4 pt-1">
           {/* Left Bank */}
           <div className="lg:col-span-5 space-y-2.5">
             <div className="flex items-center justify-between text-xs font-mono font-medium text-ink-muted border-b border-hairline pb-1">
@@ -246,7 +284,7 @@ export const InstructorLiveMapPage: React.FC = () => {
               </span>
               <span>Window Side</span>
             </div>
-            <div className="grid grid-cols-2 sm:grid-cols-2 gap-2.5">
+            <div className={cn('grid gap-2.5', density === 'compact' ? 'grid-cols-2 xl:grid-cols-3' : 'grid-cols-2')}>
               {leftBank.map((ws) => (
                 <WorkstationCard
                   key={ws.id}
@@ -259,8 +297,8 @@ export const InstructorLiveMapPage: React.FC = () => {
           </div>
 
           {/* Center Walkway Aisle */}
-          <div className="lg:col-span-1 flex lg:flex-col items-center justify-center py-2 lg:py-0 border-y lg:border-y-0 lg:border-x border-dashed border-outline/70">
-            <span className="text-xs font-mono uppercase tracking-widest text-ink-muted rotate-0 lg:rotate-90 select-none py-1">
+          <div className="lg:col-span-1 flex lg:flex-col items-center justify-center py-2 lg:py-4 border-y lg:border-y-0 lg:border-x border-dashed border-outline/70">
+            <span className="text-xs font-mono uppercase tracking-widest text-ink-muted whitespace-nowrap select-none lg:[writing-mode:vertical-rl] lg:rotate-180">
               Center Walkway Aisle
             </span>
           </div>
@@ -274,7 +312,7 @@ export const InstructorLiveMapPage: React.FC = () => {
               </span>
               <span>Door Side</span>
             </div>
-            <div className="grid grid-cols-2 sm:grid-cols-2 gap-2.5">
+            <div className={cn('grid gap-2.5', density === 'compact' ? 'grid-cols-2 xl:grid-cols-3' : 'grid-cols-2')}>
               {rightBank.map((ws) => (
                 <WorkstationCard
                   key={ws.id}
@@ -298,7 +336,7 @@ export const InstructorLiveMapPage: React.FC = () => {
             ? `Student: ${selectedSession.full_name}`
             : 'Detail'
         }
-        subtitle={currentLab.room_name}
+        subtitle={cls.room_name}
       >
         <div className="space-y-5 text-sm">
           <div className="p-4 bg-surface-low rounded-xl border border-hairline space-y-3">
@@ -466,5 +504,46 @@ const WorkstationCard: React.FC<{ workstation: Workstation; activeSession?: Sess
         )}
       </div>
     </button>
+  );
+};
+
+const timeLabel = (c: Schedule) => `${c.subject_code}${c.section ? ` · ${c.section}` : ''} · ${c.start_time.slice(0, 5)} · ${c.room_name}`;
+
+/** The map belongs to the instructor's class that is running now; with none, an empty state names the next one. */
+export const InstructorLiveMapPage: React.FC = () => {
+  const current = useLiveClasses('current');
+  const upcoming = useLiveClasses('upcoming');
+  const [pickedId, setPickedId] = useState<string | null>(null);
+
+  if (current.isPending || upcoming.isPending) return <GridSkeleton cells={12} />;
+  if (current.isError || upcoming.isError) return <p className="text-xs text-status-red-text">{errorMessage(current.error ?? upcoming.error)}</p>;
+
+  const classes = current.data.items; // ordered by start time; the later class wins, as at the door
+  const cls = classes.find((c) => c.id === pickedId) ?? classes[classes.length - 1];
+  if (!cls) {
+    const next = upcoming.data.items[0];
+    return (
+      <div className="max-w-7xl mx-auto space-y-4">
+        <PageHeader title="Live Seat Map" description="Workstation occupancy for the class you are teaching right now." />
+        <Empty>
+          <EmptyHeader>
+            <EmptyTitle>No class in session</EmptyTitle>
+            <EmptyDescription>{next ? `Next class today: ${timeLabel(next)}.` : 'You have no more classes today.'}</EmptyDescription>
+          </EmptyHeader>
+        </Empty>
+      </div>
+    );
+  }
+  return (
+    <div className="space-y-4">
+      {classes.length > 1 && (
+        <div className="flex flex-wrap gap-2 max-w-7xl mx-auto">
+          {classes.map((c) => (
+            <Button key={c.id} size="sm" variant={c.id === cls.id ? 'default' : 'outline'} onClick={() => setPickedId(c.id)}>{timeLabel(c)}</Button>
+          ))}
+        </div>
+      )}
+      <ClassSeatMap key={cls.id} cls={cls} />
+    </div>
   );
 };

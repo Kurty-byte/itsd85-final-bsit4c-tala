@@ -11,6 +11,8 @@ import { Field, FieldError, FieldLabel } from '@/components/ui/field';
 import { Card, CardHeader, CardTitle } from '@/components/ui/card';
 import { Slider } from '../../components/ui/slider';
 import { Alert, AlertDescription } from '../../components/ui/alert';
+import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs';
+import { PageHeader } from '@/components/app/page-header';
 import { LaboratoriesPanel } from './LaboratoriesPanel';
 import { PageSkeleton } from '@/components/app/skeletons';
 import { toast } from 'sonner';
@@ -20,6 +22,7 @@ import {
   Compass,
   Sliders,
   Shield,
+  Building2,
 } from 'lucide-react';
 
 // Custom Self-Contained Leaflet Marker Icon to avoid asset bundle path bugs
@@ -84,15 +87,15 @@ const LabEditor: React.FC<LabEditorProps> = ({ lab, onSave, saving }) => {
   };
 
   return (
-    <div className="space-y-6">
-      {/* Header Bar */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-2 border-b border-hairline">
+    <div className="space-y-5">
+      {/* Sub-Header Bar */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
-          <h1 className="font-display font-bold text-xl text-ink">
-            Geofence Calibration
-          </h1>
-          <p className="text-xs text-ink-muted mt-0.5">
-            Calibrate laboratory physical anchor coordinates, and set the geofence radius (30–50 m).
+          <h2 className="font-display font-semibold text-base text-ink">
+            Geofence Calibration · {lab.room_name}
+          </h2>
+          <p className="text-[13px] text-ink-muted mt-0.5">
+            Calibrate laboratory physical anchor coordinates and set the geofence radius (30–50 m).
           </p>
         </div>
 
@@ -257,9 +260,10 @@ const LabEditor: React.FC<LabEditorProps> = ({ lab, onSave, saving }) => {
 };
 
 export const CustodianLabSettingsPage: React.FC = () => {
-  const { currentLab } = useLab();
+  const { currentLab, setSelectedLabId } = useLab();
   const labs = useLabs();
   const updateLab = useUpdateLab();
+  const [tab, setTab] = useState<'labs' | 'geofence'>('labs');
   const lab = labs.data?.find((l) => l.id === currentLab?.id) ?? labs.data?.[0];
 
   const handleSave = (id: string, lat: number, lng: number, radiusM: number) =>
@@ -271,6 +275,11 @@ export const CustodianLabSettingsPage: React.FC = () => {
       },
     );
 
+  const handleCalibrateGeofence = (target: Laboratory) => {
+    setSelectedLabId(target.id);
+    setTab('geofence');
+  };
+
   if (labs.isPending) return <PageSkeleton />;
   if (labs.isError)
     return (
@@ -279,18 +288,40 @@ export const CustodianLabSettingsPage: React.FC = () => {
       </Alert>
     );
 
-  // The first thing a custodian does is create a lab, so the list (with its checklist and add button) comes first.
   return (
     <div className="space-y-6 max-w-7xl mx-auto font-sans">
-      <LaboratoriesPanel labs={labs.data} />
-      {lab && (
-        <LabEditor
-          key={`${lab.id}:${lab.location_lat}:${lab.location_lng}:${lab.geofence_radius_m}`}
-          lab={lab}
-          saving={updateLab.isPending}
-          onSave={handleSave}
-        />
-      )}
+      <PageHeader
+        title="Laboratories & Geofence"
+        description="Add laboratories, assign door kiosks, and calibrate each room's GPS geofence perimeter."
+      />
+
+      <Tabs value={tab} onValueChange={(v) => setTab(v as 'labs' | 'geofence')}>
+        <TabsList className="bg-surface-low border border-hairline p-1">
+          <TabsTrigger value="labs" className="gap-1.5 text-xs">
+            <Building2 className="size-3.5" />
+            Laboratories
+          </TabsTrigger>
+          <TabsTrigger value="geofence" disabled={!lab} className="gap-1.5 text-xs">
+            <MapPin className="size-3.5" />
+            Geofence Calibration
+          </TabsTrigger>
+        </TabsList>
+
+        <TabsContent value="labs" className="mt-4">
+          <LaboratoriesPanel labs={labs.data} onCalibrateGeofence={handleCalibrateGeofence} />
+        </TabsContent>
+
+        <TabsContent value="geofence" className="mt-4">
+          {lab && (
+            <LabEditor
+              key={`${lab.id}:${lab.location_lat}:${lab.location_lng}:${lab.geofence_radius_m}`}
+              lab={lab}
+              saving={updateLab.isPending}
+              onSave={handleSave}
+            />
+          )}
+        </TabsContent>
+      </Tabs>
     </div>
   );
 };

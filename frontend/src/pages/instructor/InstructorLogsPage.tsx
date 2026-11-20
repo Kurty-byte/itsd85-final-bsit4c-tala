@@ -1,29 +1,37 @@
 import { Label } from '@/components/ui/label';
-import { Input } from '@/components/ui/input';
 import { Skeleton } from '@/components/ui/skeleton';
 import { TableSkeleton } from '@/components/app/skeletons';
+import { PageHeader } from '@/components/app/page-header';
 import React, { useState } from 'react';
 import { Button } from '@/components/ui/button';
+import { Calendar } from '@/components/ui/calendar';
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { StatusBadge } from '@/components/app/status-badge';
 import { TablePagination } from '@/components/app/table-pagination';
 import { Card } from '@/components/ui/card';
 import { Table, TableHeader, TableBody, TableHead, TableRow, TableCell } from '@/components/ui/table';
 import { Select, SelectTrigger, SelectValue, SelectContent, SelectGroup, SelectItem } from '@/components/ui/select';
 import { Empty, EmptyHeader, EmptyMedia, EmptyTitle, EmptyDescription } from '@/components/ui/empty';
+import { format } from 'date-fns';
+import type { DateRange } from 'react-day-picker';
 import { toast } from 'sonner';
 import { downloadBlob, errorMessage } from '@/lib/api';
 import { noteLabel } from '@/lib/utils';
 import { exportSessionsCsv, useAbsences, useSchedules, useSessions } from '@/lib/queries';
-import { Download, Monitor, FileSpreadsheet, UserX } from 'lucide-react';
+import { CalendarDays, Download, Monitor, FileSpreadsheet, UserX } from 'lucide-react';
 
 const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 const REASON = { NO_TAP: 'No tap', ABSENT_RESULT: 'Marked absent' } as const;
 
-// Local calendar day as YYYY-MM-DD (toISOString would give the UTC day).
-const todayLocal = () => {
-  const d = new Date();
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+// Filter dates are YYYY-MM-DD strings; build local Dates to avoid UTC day shifts.
+const toDate = (s: string): Date | undefined => {
+  if (!s) return undefined;
+  const [y, m, d] = s.split('-').map(Number);
+  return new Date(y, m - 1, d);
 };
+const toIso = (d?: Date): string => (d ? format(d, 'yyyy-MM-dd') : '');
+// Local calendar day as YYYY-MM-DD (toISOString would give the UTC day).
+const todayLocal = () => toIso(new Date());
 const time = (iso: string | null) => (iso ? new Date(iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '—');
 
 export const InstructorLogsPage: React.FC = () => {
@@ -31,6 +39,7 @@ export const InstructorLogsPage: React.FC = () => {
   const [from, setFrom] = useState('');
   const [to, setTo] = useState('');
   const [absDate, setAbsDate] = useState(todayLocal);
+  const [absCalendarOpen, setAbsCalendarOpen] = useState(false);
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(10);
   const [exporting, setExporting] = useState(false);
@@ -47,6 +56,17 @@ export const InstructorLogsPage: React.FC = () => {
     set(v);
     setPage(1);
   };
+  const dateRange: DateRange = { from: toDate(from), to: toDate(to) };
+  const changeDateRange = (r?: DateRange) => {
+    setFrom(toIso(r?.from));
+    setTo(toIso(r?.to));
+    setPage(1);
+  };
+  const dateLabel = dateRange.from
+    ? `${format(dateRange.from, 'MMM d, yyyy')} – ${dateRange.to ? format(dateRange.to, 'MMM d, yyyy') : '…'}`
+    : 'Any date';
+  const absDateObj = toDate(absDate);
+  const absDateLabel = absDateObj ? format(absDateObj, 'MMM d, yyyy') : 'Pick a date';
 
   const handleExport = async () => {
     setExporting(true);
@@ -62,18 +82,16 @@ export const InstructorLogsPage: React.FC = () => {
 
   return (
     <div className="space-y-6 max-w-7xl mx-auto font-sans">
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-2">
-        <div>
-          <h1 className="font-display font-bold text-xl text-ink">Attendance Logs & CSV Export</h1>
-          <p className="text-xs text-ink-muted mt-0.5">
-            Filter attendance records by class and date, check who was absent, and export official CSV reports.
-          </p>
-        </div>
-        <Button variant="primary" onClick={handleExport} disabled={exporting} className="font-mono text-xs gap-2 shadow-sm self-start sm:self-auto cursor-pointer">
-          <Download className="w-3.5 h-3.5" />
-          {exporting ? 'Exporting...' : 'Export CSV'}
-        </Button>
-      </div>
+      <PageHeader
+        title="Attendance Logs & CSV Export"
+        description="Filter attendance records by class and date, check who was absent, and export official CSV reports."
+        actions={
+          <Button variant="primary" onClick={handleExport} disabled={exporting} className="font-mono text-xs gap-2 shadow-sm cursor-pointer">
+            <Download className="w-3.5 h-3.5" />
+            {exporting ? 'Exporting...' : 'Export CSV'}
+          </Button>
+        }
+      />
 
       <div className="p-4 bg-surface rounded-xl border border-hairline shadow-xs grid grid-cols-1 sm:grid-cols-12 gap-3 items-end">
         <div className="sm:col-span-6">
@@ -94,13 +112,35 @@ export const InstructorLogsPage: React.FC = () => {
             </SelectContent>
           </Select>
         </div>
-        <div className="sm:col-span-3">
-          <Label htmlFor="logs-from" className="block text-xs font-mono uppercase text-ink-muted mb-1 font-semibold">From</Label>
-          <Input id="logs-from" type="date" className="h-8 text-xs font-mono" value={from} max={to || undefined} onChange={(e) => reset(setFrom)(e.target.value)} />
-        </div>
-        <div className="sm:col-span-3">
-          <Label htmlFor="logs-to" className="block text-xs font-mono uppercase text-ink-muted mb-1 font-semibold">To</Label>
-          <Input id="logs-to" type="date" className="h-8 text-xs font-mono" value={to} min={from || undefined} onChange={(e) => reset(setTo)(e.target.value)} />
+        <div className="sm:col-span-6">
+          <Label htmlFor="logs-date-range" className="block text-xs font-mono uppercase text-ink-muted mb-1 font-semibold">Date Range</Label>
+          <Popover>
+            <PopoverTrigger
+              id="logs-date-range"
+              render={
+                <Button
+                  variant="outline"
+                  className="w-full justify-start h-8 text-xs font-mono font-normal bg-surface border-outline text-ink"
+                >
+                  <CalendarDays data-icon="inline-start" />
+                  {dateLabel}
+                </Button>
+              }
+            />
+            <PopoverContent align="start" className="w-auto p-2">
+              <Calendar
+                mode="range"
+                selected={dateRange}
+                defaultMonth={dateRange.from}
+                onSelect={changeDateRange}
+              />
+              <div className="flex justify-end pt-1">
+                <Button variant="ghost" size="sm" className="text-xs" onClick={() => changeDateRange(undefined)}>
+                  Clear
+                </Button>
+              </div>
+            </PopoverContent>
+          </Popover>
         </div>
       </div>
 
@@ -121,7 +161,7 @@ export const InstructorLogsPage: React.FC = () => {
           </Empty>
         ) : (
           <Table>
-            <TableHeader className="bg-surface-low border-b border-hairline text-ink-muted font-mono uppercase text-xs tracking-wider select-none">
+            <TableHeader sticky className="bg-surface-low border-b border-hairline text-ink-muted font-mono uppercase text-xs tracking-wider select-none">
               <TableRow>
                 <TableHead className="py-3 px-4">Student</TableHead>
                 <TableHead className="py-3 px-4">Workstation</TableHead>
@@ -194,9 +234,48 @@ export const InstructorLogsPage: React.FC = () => {
             </h2>
             <p className="text-xs text-ink-muted mt-0.5">Roster students with no tap that day, or whose sessions are all marked absent.</p>
           </div>
-          <div className="w-full sm:w-44">
+          <div className="w-full sm:w-52">
             <Label htmlFor="abs-date" className="block text-xs font-mono uppercase text-ink-muted mb-1 font-semibold">Date</Label>
-            <Input id="abs-date" type="date" className="h-8 text-xs font-mono" value={absDate} onChange={(e) => setAbsDate(e.target.value)} />
+            <Popover open={absCalendarOpen} onOpenChange={setAbsCalendarOpen}>
+              <PopoverTrigger
+                id="abs-date"
+                render={
+                  <Button
+                    variant="outline"
+                    className="w-full justify-start h-8 text-xs font-mono font-normal bg-surface border-outline text-ink"
+                  >
+                    <CalendarDays data-icon="inline-start" />
+                    {absDateLabel}
+                  </Button>
+                }
+              />
+              <PopoverContent align="end" className="w-auto p-2">
+                <Calendar
+                  mode="single"
+                  selected={absDateObj}
+                  defaultMonth={absDateObj}
+                  onSelect={(date) => {
+                    if (date) {
+                      setAbsDate(toIso(date));
+                      setAbsCalendarOpen(false);
+                    }
+                  }}
+                />
+                <div className="flex justify-end pt-1">
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    className="text-xs"
+                    onClick={() => {
+                      setAbsDate(todayLocal());
+                      setAbsCalendarOpen(false);
+                    }}
+                  >
+                    Today
+                  </Button>
+                </div>
+              </PopoverContent>
+            </Popover>
           </div>
         </div>
 

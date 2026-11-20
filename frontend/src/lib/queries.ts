@@ -105,6 +105,16 @@ export function useSchedules(filters: ScheduleFilters = {}) {
   });
 }
 
+/** Classes whose live-map window is open now (current) or start later today (upcoming); the server decides "now" in LAB_TZ. */
+export function useLiveClasses(kind: 'current' | 'upcoming', enabled = true) {
+  return useQuery({
+    queryKey: [...keys.schedules, 'live', kind],
+    queryFn: () => api<Page<Schedule>>('GET', `/api/v1/class-schedules${qs({ [kind]: true })}`),
+    refetchInterval: 30_000, // phases change with the clock, not with a socket event
+    enabled,
+  });
+}
+
 export function useRoster(scheduleId: string | undefined) {
   return useQuery({
     queryKey: [...keys.roster, scheduleId],

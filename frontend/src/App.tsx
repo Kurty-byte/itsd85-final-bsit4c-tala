@@ -1,4 +1,4 @@
-import type { ReactElement } from 'react';
+import { useEffect, useState, type ReactElement } from 'react';
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router';
 import { useAuth } from './lib/auth';
 import type { Role } from './types/api';
@@ -41,6 +41,21 @@ function RequireRole({ role, children }: { role: Role; children: ReactElement })
   if (user.must_change_password) return <Navigate to="/login" replace />;
   if (user.role !== role) return <Navigate to={HOME[user.role]} replace />;
   return children;
+}
+
+function ResponsiveToaster() {
+  const [isMobile, setIsMobile] = useState(
+    () => typeof window !== 'undefined' && window.matchMedia('(max-width: 639px)').matches,
+  );
+
+  useEffect(() => {
+    const mq = window.matchMedia('(max-width: 639px)');
+    const onChange = (e: MediaQueryListEvent) => setIsMobile(e.matches);
+    mq.addEventListener('change', onChange);
+    return () => mq.removeEventListener('change', onChange);
+  }, []);
+
+  return <Toaster position={isMobile ? 'top-center' : 'bottom-right'} richColors />;
 }
 
 export default function App() {
@@ -87,7 +102,7 @@ export default function App() {
           <Route path="*" element={<Navigate to="/login" replace />} />
         </Routes>
       </BrowserRouter>
-      <Toaster position="bottom-right" richColors />
+      <ResponsiveToaster />
     </TooltipProvider>
   );
 }

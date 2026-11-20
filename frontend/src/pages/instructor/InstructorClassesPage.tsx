@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { useSchedules } from '@/lib/queries';
 import { errorMessage } from '@/lib/api';
 import { Button } from '@/components/ui/button';
+import { PageHeader } from '@/components/app/page-header';
 import { Card } from '@/components/ui/card';
 import { TableSkeleton } from '@/components/app/skeletons';
 import { RosterDrawer } from '@/components/app/roster-drawer';
@@ -20,12 +21,10 @@ export const InstructorClassesPage: React.FC = () => {
 
   return (
     <div className="space-y-6 max-w-7xl mx-auto font-sans">
-      <div className="pb-2 border-b border-hairline">
-        <h1 className="font-display font-bold text-xl text-ink">My Classes</h1>
-        <p className="text-xs text-ink-muted mt-0.5">
-          Manage who is enrolled in each of your classes. Students who tap in but are not on a class roster are flagged for your review.
-        </p>
-      </div>
+      <PageHeader
+        title="My Classes"
+        description="Manage who is enrolled in each of your classes. Students who tap in but are not on a class roster are flagged for your review."
+      />
 
       <Card className="border border-hairline shadow-sm overflow-hidden">
         {isPending ? (
@@ -46,7 +45,7 @@ export const InstructorClassesPage: React.FC = () => {
           </Empty>
         ) : (
           <Table>
-            <TableHeader className="bg-surface-low border-b border-hairline text-ink-muted uppercase text-xs tracking-wider select-none">
+            <TableHeader sticky className="bg-surface-low border-b border-hairline text-ink-muted uppercase text-xs tracking-wider select-none">
               <TableRow>
                 <TableHead className="py-3 px-4">Class</TableHead>
                 <TableHead className="py-3 px-4">Room</TableHead>

@@ -3,6 +3,7 @@ import { errorMessage } from '@/lib/api';
 import { useLab } from '@/lib/lab';
 import { useCreateSchedule, useDeleteSchedule, useSchedules, useSections, useSubjects, useUpdateSchedule, useUsers, type ScheduleInput } from '@/lib/queries';
 import { StudentPicker } from '@/components/app/student-picker';
+import { PageHeader } from '@/components/app/page-header';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Field, FieldLabel } from '@/components/ui/field';
@@ -64,6 +65,15 @@ export const CustodianSchedulesPage: React.FC = () => {
   const [tab, setTab] = useState<Tab>('schedules');
   return (
     <div className="space-y-6 max-w-7xl mx-auto font-sans">
+      <PageHeader
+        title="Schedules & Catalog"
+        description={
+          currentLab
+            ? `Manage class schedules, subjects, and sections for ${currentLab.room_name}.`
+            : 'Manage class schedules, subjects, and sections.'
+        }
+      />
+
       <Tabs value={tab} onValueChange={(v) => setTab(v as Tab)}>
         <TabsList className="bg-surface-low border border-hairline p-1">
           <TabsTrigger value="schedules" className="text-xs">Schedules</TabsTrigger>
@@ -184,12 +194,12 @@ const SchedulesView: React.FC<{ lab: { id: string; room_name: string }; onGoTab:
 
 
   return (
-    <div className="space-y-6">
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-2 border-b border-hairline">
+    <div className="space-y-4">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
-          <h1 className="font-display font-bold text-xl text-ink">Class Schedules</h1>
-          <p className="text-xs text-ink-muted mt-0.5">
-            Manage class schedules and rosters for {currentLab.room_name}. Taps only count inside a schedule's day and time.
+          <h2 className="font-display font-semibold text-base text-ink">Class Schedules</h2>
+          <p className="text-[13px] text-ink-muted mt-0.5">
+            Taps only count inside a schedule's day, time, and enrolled student roster.
           </p>
         </div>
         <Button variant="primary" onClick={openAdd} className="text-xs gap-2 shadow-xs cursor-pointer self-start sm:self-auto">
@@ -201,7 +211,7 @@ const SchedulesView: React.FC<{ lab: { id: string; room_name: string }; onGoTab:
       <div className="space-y-3">
         <Card className="border border-hairline shadow-sm overflow-hidden">
           <Table>
-            <TableHeader className="bg-surface-low border-b border-hairline text-ink-muted uppercase text-xs tracking-wider select-none">
+            <TableHeader sticky className="bg-surface-low border-b border-hairline text-ink-muted uppercase text-xs tracking-wider select-none">
               <TableRow>
                 <TableHead className="py-3 px-4">Subject & Section</TableHead>
                 <TableHead className="py-3 px-4">Instructor</TableHead>

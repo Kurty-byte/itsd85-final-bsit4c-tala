@@ -54,6 +54,8 @@ export interface Schedule {
   start_time: string; // HH:MM:SS
   end_time: string;
   roster_size: number;
+  /** Only on `?current=true` results: OPEN before start, RUNNING, GRACE after end. */
+  phase?: 'OPEN' | 'RUNNING' | 'GRACE';
 }
 
 export interface Subject { id: string; code: string; title: string; schedule_count: number }
