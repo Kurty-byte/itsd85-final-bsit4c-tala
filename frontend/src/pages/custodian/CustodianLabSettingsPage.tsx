@@ -1,22 +1,25 @@
 import React, { useState } from 'react';
 import { MapContainer, TileLayer, Marker, Circle, useMap } from 'react-leaflet';
 import L from 'leaflet';
-import { useSmartLabStore } from '../../store/useSmartLabStore';
+import { errorMessage } from '@/lib/api';
+import { useLab } from '@/lib/lab';
+import { useLabs, useUpdateLab } from '@/lib/queries';
 import { Button } from '@/components/ui/button';
 import { Spinner } from '@/components/ui/spinner';
 import { Input } from '@/components/ui/input';
-import { Field, FieldLabel } from '@/components/ui/field';
+import { Field, FieldError, FieldLabel } from '@/components/ui/field';
 import { Card, CardHeader, CardTitle } from '@/components/ui/card';
 import { Slider } from '../../components/ui/slider';
-import { LaboratoriesPanel, type LabFormState } from './LaboratoriesPanel';
+import { Alert, AlertDescription } from '../../components/ui/alert';
+import { LaboratoriesPanel } from './LaboratoriesPanel';
+import { PageSkeleton } from '@/components/app/skeletons';
 import { toast } from 'sonner';
-import type { Laboratory } from '../../types/domain';
+import type { Laboratory } from '../../types/api';
 import {
   MapPin,
   Compass,
   Sliders,
   Shield,
-  Plus,
 } from 'lucide-react';
 
 // Custom Self-Contained Leaflet Marker Icon to avoid asset bundle path bugs
@@ -42,30 +45,36 @@ function MapViewUpdater({ center }: { center: [number, number] }) {
 }
 
 interface LabEditorProps {
-  onAddLab: () => void;
   labsTable: React.ReactNode;
   lab: Laboratory;
+  saving: boolean;
   onSave: (labId: string, lat: number, lng: number, radiusM: number) => void;
 }
 
-const LabEditor: React.FC<LabEditorProps & { lab: Laboratory; onSave: (labId: string, lat: number, lng: number, radiusM: number) => void }> = ({ lab, onSave, onAddLab, labsTable }) => {
+const LabEditor: React.FC<LabEditorProps> = ({ lab, onSave, saving, labsTable }) => {
   const [lat, setLat] = useState<number>(lab.location_lat);
   const [lng, setLng] = useState<number>(lab.location_lng);
+  const [latText, setLatText] = useState(String(lab.location_lat));
+  const [lngText, setLngText] = useState(String(lab.location_lng));
+  const latValid = latText.trim() !== '' && Number.isFinite(Number(latText)) && Math.abs(Number(latText)) <= 90;
+  const lngValid = lngText.trim() !== '' && Number.isFinite(Number(lngText)) && Math.abs(Number(lngText)) <= 180;
   const [radiusM, setRadiusM] = useState<number>(lab.geofence_radius_m);
   const [isCalibratingGps, setIsCalibratingGps] = useState(false);
 
   // Snap to current browser GPS coordinates
   const handleSnapBrowserGps = () => {
-    if (!('geolocation' in navigator)) return;
+    if (!('geolocation' in navigator)) { toast.error('This browser cannot provide a location.'); return; }
     setIsCalibratingGps(true);
     navigator.geolocation.getCurrentPosition(
       (pos) => {
-        setLat(Number(pos.coords.latitude.toFixed(6)));
-        setLng(Number(pos.coords.longitude.toFixed(6)));
+        const la = Number(pos.coords.latitude.toFixed(6));
+        const ln = Number(pos.coords.longitude.toFixed(6));
+        setLat(la); setLng(ln); setLatText(String(la)); setLngText(String(ln));
         setIsCalibratingGps(false);
       },
-      () => {
+      (err) => {
         setIsCalibratingGps(false);
+        toast.error(err.code === err.PERMISSION_DENIED ? 'Location permission denied. Allow location access in the browser and try again.' : 'Could not read your location. Try again.');
       },
       { enableHighAccuracy: true, timeout: 8000 },
     );
@@ -73,7 +82,6 @@ const LabEditor: React.FC<LabEditorProps & { lab: Laboratory; onSave: (labId: st
 
   const handleSaveGeofence = () => {
     onSave(lab.id, lat, lng, radiusM);
-    toast.success('Laboratory geofence and coordinates updated successfully!');
   };
 
   return (
@@ -90,16 +98,13 @@ const LabEditor: React.FC<LabEditorProps & { lab: Laboratory; onSave: (labId: st
         </div>
 
         <div className="flex items-center gap-2 self-start sm:self-auto">
-          <Button variant="subtle" onClick={onAddLab} className="text-xs gap-2 shadow-xs cursor-pointer">
-            <Plus className="w-3.5 h-3.5" />
-            Add Laboratory
-          </Button>
           <Button
             variant="primary"
             onClick={handleSaveGeofence}
+            disabled={saving || !latValid || !lngValid}
             className="text-xs gap-2 shadow-xs cursor-pointer"
           >
-            <Shield className="w-3.5 h-3.5" />
+            {saving ? <Spinner className="size-3.5" /> : <Shield className="w-3.5 h-3.5" />}
             Save Geofence Settings
           </Button>
         </div>
@@ -186,9 +191,11 @@ const LabEditor: React.FC<LabEditorProps & { lab: Laboratory; onSave: (labId: st
                   className="w-full h-8 px-2.5 text-xs bg-surface border-outline rounded-lg text-ink placeholder:text-ink-muted hover:border-ink-muted focus-visible:border-navy focus-visible:ring-2 focus-visible:ring-action/25"
                   type="number"
                   step="0.000001"
-                  value={lat}
-                  onChange={(e) => setLat(parseFloat(e.target.value) || 0)}
+                  value={latText}
+                  aria-invalid={!latValid}
+                  onChange={(e) => { setLatText(e.target.value); const n = Number(e.target.value); if (e.target.value.trim() !== '' && Number.isFinite(n)) setLat(n); }}
                 />
+                {!latValid && <FieldError>Enter a latitude between -90 and 90.</FieldError>}
               </Field>
 
 <Field className="gap-1">
@@ -200,9 +207,11 @@ const LabEditor: React.FC<LabEditorProps & { lab: Laboratory; onSave: (labId: st
                   className="w-full h-8 px-2.5 text-xs bg-surface border-outline rounded-lg text-ink placeholder:text-ink-muted hover:border-ink-muted focus-visible:border-navy focus-visible:ring-2 focus-visible:ring-action/25"
                   type="number"
                   step="0.000001"
-                  value={lng}
-                  onChange={(e) => setLng(parseFloat(e.target.value) || 0)}
+                  value={lngText}
+                  aria-invalid={!lngValid}
+                  onChange={(e) => { setLngText(e.target.value); const n = Number(e.target.value); if (e.target.value.trim() !== '' && Number.isFinite(n)) setLng(n); }}
                 />
+                {!lngValid && <FieldError>Enter a longitude between -180 and 180.</FieldError>}
               </Field>
               </div>
 
@@ -250,17 +259,36 @@ const LabEditor: React.FC<LabEditorProps & { lab: Laboratory; onSave: (labId: st
 };
 
 export const CustodianLabSettingsPage: React.FC = () => {
-  const { currentLab, updateLabGeofence } = useSmartLabStore();
-  const [labForm, setLabForm] = useState<LabFormState | null>(null);
+  const { currentLab } = useLab();
+  const labs = useLabs();
+  const updateLab = useUpdateLab();
+  const lab = labs.data?.find((l) => l.id === currentLab?.id) ?? labs.data?.[0];
+
+  const handleSave = (id: string, lat: number, lng: number, radiusM: number) =>
+    updateLab.mutate(
+      { id, location_lat: lat, location_lng: lng, geofence_radius_m: radiusM },
+      {
+        onSuccess: () => toast.success('Laboratory geofence and coordinates updated successfully!'),
+        onError: (err) => toast.error(errorMessage(err)),
+      },
+    );
+
+  if (labs.isPending) return <PageSkeleton />;
+  if (labs.isError || !lab)
+    return (
+      <Alert variant="destructive" className="py-2 px-3">
+        <AlertDescription className="text-xs">{labs.isError ? errorMessage(labs.error) : 'No laboratory found.'}</AlertDescription>
+      </Alert>
+    );
 
   return (
     <div className="space-y-6 max-w-7xl mx-auto font-sans">
       <LabEditor
-        key={currentLab.id}
-        lab={currentLab}
-        onSave={updateLabGeofence}
-        onAddLab={() => setLabForm({ id: null, room_name: '', kiosk_id: '' })}
-        labsTable={<LaboratoriesPanel form={labForm} setForm={setLabForm} />}
+        key={`${lab.id}:${lab.location_lat}:${lab.location_lng}:${lab.geofence_radius_m}`}
+        lab={lab}
+        saving={updateLab.isPending}
+        onSave={handleSave}
+        labsTable={<LaboratoriesPanel labs={labs.data} />}
       />
     </div>
   );

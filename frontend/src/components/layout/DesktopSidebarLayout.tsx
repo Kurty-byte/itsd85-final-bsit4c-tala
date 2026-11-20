@@ -1,9 +1,11 @@
 import React from 'react';
 import { NavLink, Outlet, useNavigate } from 'react-router';
-import { useSmartLabStore } from '../../store/useSmartLabStore';
+import { useAuth } from '../../lib/auth';
+import { useLab } from '../../lib/lab';
+import { LiveProvider, useLiveSocket } from '../../lib/live';
+import { useSessions } from '../../lib/queries';
 import {
   LogOut,
-  Radio,
   Monitor,
   ShieldAlert,
   FileSpreadsheet,
@@ -12,14 +14,12 @@ import {
   BookOpen,
   Settings,
   CalendarDays,
-  ExternalLink,
 } from 'lucide-react';
 import { cn } from '../../lib/utils';
 import { Badge } from '@/components/ui/badge';
 import { Avatar, AvatarFallback } from '@/components/ui/avatar';
 import { Button } from '@/components/ui/button';
 import { Separator } from '@/components/ui/separator';
-import { isActive } from '../../lib/admin';
 import {
   Tooltip,
   TooltipTrigger,
@@ -47,21 +47,17 @@ export interface DesktopSidebarLayoutProps {
   navItems: NavItem[];
 }
 
-export const DesktopSidebarLayout: React.FC<DesktopSidebarLayoutProps> = ({
+const SidebarShell: React.FC<DesktopSidebarLayoutProps> = ({
   role,
   navItems,
 }) => {
-  const {
-    currentUser,
-    setCurrentUser,
-    state,
-    currentLab,
-    setSelectedLabId,
-  } = useSmartLabStore();
+  const { user: currentUser, logout } = useAuth();
+  const { labs, currentLab, setSelectedLabId } = useLab();
+  const { connected } = useLiveSocket();
   const navigate = useNavigate();
 
   const handleLogout = () => {
-    setCurrentUser(null);
+    logout();
     navigate('/login');
   };
 
@@ -104,7 +100,7 @@ export const DesktopSidebarLayout: React.FC<DesktopSidebarLayoutProps> = ({
               end={item.to === '/instructor' || item.to === '/custodian'}
               className={({ isActive }) =>
                 cn(
-                  'group flex items-center justify-between px-3 py-2 text-xs font-medium rounded-lg transition-all duration-150 relative cursor-pointer',
+                  'group flex items-center justify-between px-3 py-2.5 text-sm font-medium rounded-lg transition-all duration-150 relative cursor-pointer',
                   isActive
                     ? 'bg-navy-tint text-navy font-semibold shadow-xs'
                     : 'text-ink-secondary hover:bg-surface-low hover:text-ink',
@@ -146,22 +142,6 @@ export const DesktopSidebarLayout: React.FC<DesktopSidebarLayoutProps> = ({
               )}
             </NavLink>
           ))}
-        </div>
-
-        {/* Simulator & Live Telemetry Link */}
-        <div className="p-3 border-t border-hairline bg-surface-low/30 space-y-2">
-          <a
-            href="/simulator"
-            target="_blank"
-            rel="noopener noreferrer"
-            className="w-full flex items-center justify-between p-2 rounded-lg bg-surface border border-outline hover:border-action text-xs font-mono text-ink-secondary hover:text-action transition-all shadow-xs group"
-          >
-            <span className="flex items-center gap-1.5">
-              <Radio className="size-3.5 text-action group-hover:animate-pulse" />
-              Hardware Simulator
-            </span>
-            <ExternalLink className="size-3 text-ink-muted group-hover:text-action" />
-          </a>
         </div>
 
         {/* User Profile Bar */}
@@ -206,8 +186,8 @@ export const DesktopSidebarLayout: React.FC<DesktopSidebarLayoutProps> = ({
           {/* Room Selector */}
           <div className="flex items-center gap-3">
             <Select
-              value={currentLab.id}
-              items={state.labs.filter(isActive).map((lab) => ({ value: lab.id, label: lab.room_name }))}
+              value={currentLab?.id ?? null}
+              items={labs.map((lab) => ({ value: lab.id, label: lab.room_name }))}
               onValueChange={(val) => {
                 if (val) setSelectedLabId(val);
               }}
@@ -217,9 +197,9 @@ export const DesktopSidebarLayout: React.FC<DesktopSidebarLayoutProps> = ({
               </SelectTrigger>
               <SelectContent>
                 <SelectGroup>
-                  {state.labs.filter(isActive).map((lab) => (
+                  {labs.map((lab) => (
                     <SelectItem key={lab.id} value={lab.id}>
-                      {lab.room_name} ({lab.kiosk_id})
+                      {lab.room_name}
                     </SelectItem>
                   ))}
                 </SelectGroup>
@@ -228,24 +208,34 @@ export const DesktopSidebarLayout: React.FC<DesktopSidebarLayoutProps> = ({
 
             <Separator orientation="vertical" className="h-5 bg-hairline hidden xl:block" />
 
-            <div className="hidden xl:flex items-center gap-2 text-xs font-mono text-ink-muted whitespace-nowrap">
-              <span>Geofence:</span>
-              <span className="font-semibold text-ink">{currentLab.geofence_radius_m}m</span>
-              <span>• Coordinates:</span>
-              <span className="text-ink">
-                {currentLab.location_lat.toFixed(4)}, {currentLab.location_lng.toFixed(4)}
-              </span>
-            </div>
+            {currentLab && (
+              <div className="hidden xl:flex items-center gap-2 text-xs font-mono text-ink-muted whitespace-nowrap">
+                <span>Geofence:</span>
+                <span className="font-semibold text-ink">{currentLab.geofence_radius_m}m</span>
+                <span>• Coordinates:</span>
+                <span className="text-ink">
+                  {currentLab.location_lat.toFixed(4)}, {currentLab.location_lng.toFixed(4)}
+                </span>
+              </div>
+            )}
           </div>
 
           {/* Real-time Status Badges */}
           <div className="flex items-center gap-3 shrink-0">
             <Badge
               variant="outline"
-              className="flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-status-teal-bg text-status-teal-text border-status-teal-dot/30 text-xs font-mono"
+              role="status"
+              aria-live="polite"
+              title={connected ? 'Receiving live updates' : 'Connection lost. The seat map may be out of date until it reconnects.'}
+              className={cn(
+                'flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-mono',
+                connected
+                  ? 'bg-status-teal-bg text-status-teal-text border-status-teal-dot/30'
+                  : 'bg-status-amber-bg text-status-amber-text border-status-amber-dot/30',
+              )}
             >
-              <span className="size-2 rounded-full bg-status-teal-dot animate-pulse" />
-              <span>WS CONNECTED • &lt;20ms</span>
+              <span className={cn('size-2 rounded-full', connected ? 'bg-status-teal-dot animate-pulse' : 'bg-status-amber-dot')} />
+              <span>{connected ? 'LIVE' : 'RECONNECTING'}</span>
             </Badge>
           </div>
         </header>
@@ -259,13 +249,16 @@ export const DesktopSidebarLayout: React.FC<DesktopSidebarLayoutProps> = ({
   );
 };
 
+// Staff only: the live socket (students cannot connect) is mounted here.
+export const DesktopSidebarLayout: React.FC<DesktopSidebarLayoutProps> = (props) => (
+  <LiveProvider>
+    <SidebarShell {...props} />
+  </LiveProvider>
+);
+
 // Convenience Layout wrapper for Instructor
 export const InstructorLayout: React.FC = () => {
-  const { state } = useSmartLabStore();
-
-  const pendingAnomaliesCount = state.sessions.filter(
-    (s) => s.is_flagged && s.review_status === 'PENDING_REVIEW',
-  ).length;
+  const pendingAnomaliesCount = useSessions({ review_status: 'PENDING_REVIEW', limit: 1 }).data?.total ?? 0;
 
   const navItems: NavItem[] = [
     {

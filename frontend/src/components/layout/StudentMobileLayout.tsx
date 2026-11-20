@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { NavLink, Outlet, useNavigate } from 'react-router';
-import { useSmartLabStore } from '../../store/useSmartLabStore';
+import { useAuth } from '../../lib/auth';
+import { useSessions } from '../../lib/queries';
 import { QrCode, History, LogOut, Radio } from 'lucide-react';
 import { cn } from '../../lib/utils';
 import { Button } from '@/components/ui/button';
@@ -14,12 +15,13 @@ import {
 } from '@/components/ui/dialog';
 
 export const StudentMobileLayout: React.FC = () => {
-  const { currentUser, activeStudentSession, setCurrentUser } = useSmartLabStore();
+  const { user: currentUser, logout } = useAuth();
+  const activeStudentSession = useSessions({ me: true, active: true, limit: 1 }, { refetchInterval: 5000 }).data?.items[0];
   const navigate = useNavigate();
   const [confirmLogout, setConfirmLogout] = useState(false);
 
   const handleLogout = () => {
-    setCurrentUser(null);
+    logout();
     navigate('/login');
   };
 
@@ -88,7 +90,7 @@ export const StudentMobileLayout: React.FC = () => {
                   <span className="absolute -top-1 -right-1 w-2.5 h-2.5 bg-status-amber-dot rounded-full" />
                 )}
               </div>
-              <span className="text-[11px] leading-tight">Session</span>
+              <span className="text-xs leading-tight">Session</span>
             </NavLink>
 
             {/* Tab 2: Scan PC QR */}
@@ -104,7 +106,7 @@ export const StudentMobileLayout: React.FC = () => {
               <div className="w-10 h-10 -mt-5 rounded-full bg-navy text-white flex items-center justify-center shadow-md border-2 border-surface hover:bg-navy-container transition-transform active:scale-95">
                 <QrCode className="w-5 h-5 text-action" />
               </div>
-              <span className="text-[11px] leading-tight mt-0.5 font-medium">Scan PC</span>
+              <span className="text-xs leading-tight mt-0.5 font-medium">Scan PC</span>
             </NavLink>
 
             {/* Tab 3: History */}
@@ -118,7 +120,7 @@ export const StudentMobileLayout: React.FC = () => {
               }
             >
               <History className="w-5 h-5 mb-0.5" />
-              <span className="text-[11px] leading-tight">History</span>
+              <span className="text-xs leading-tight">History</span>
             </NavLink>
           </div>
         </nav>

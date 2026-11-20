@@ -1,5 +1,7 @@
 import React, { useState } from 'react';
-import { useSmartLabStore } from '../../store/useSmartLabStore';
+import { errorMessage } from '@/lib/api';
+import { useLab } from '@/lib/lab';
+import { useUpdateLab } from '@/lib/queries';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
@@ -8,61 +10,30 @@ import { Switch } from '@/components/ui/switch';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Modal } from '@/components/app/modal';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
-import { TablePagination } from '@/components/app/table-pagination';
-import { usePagination } from '../../lib/usePagination';
-import { isActive, type LabInput } from '../../lib/admin';
-import type { Laboratory } from '../../types/domain';
+import type { Laboratory } from '../../types/api';
+import { Badge } from '@/components/ui/badge';
+import { ConfirmDialog } from '@/components/app/confirm-dialog';
 import { toast } from 'sonner';
-import { Building2, Pencil, Trash2 } from 'lucide-react';
+import { Building2, Pencil } from 'lucide-react';
 
 const INPUT_CLS = 'w-full h-8 px-2.5 text-xs bg-surface border-outline rounded-lg text-ink';
 
 export interface LabFormState {
-  id: string | null; // null while adding
+  id: string;
   room_name: string;
   kiosk_id: string;
 }
 
-// The form state lives in the page so the header's Add Laboratory button can open it directly.
-export const LaboratoriesPanel: React.FC<{
-  form: LabFormState | null;
-  setForm: (f: LabFormState | null) => void;
-}> = ({ form, setForm }) => {
-  const { state, currentLab, setSelectedLabId, addLab, updateLab, setLabActive, deleteLab } = useSmartLabStore();
-
-  const { page, setPage, pageItems, totalPages, total, from, to, pageSize, setPageSize } = usePagination(state.labs, 5);
+export const LaboratoriesPanel: React.FC<{ labs: Laboratory[] }> = ({ labs }) => {
+  const { selectedLabId, setSelectedLabId } = useLab();
+  const updateLab = useUpdateLab();
+  const [form, setForm] = useState<LabFormState | null>(null);
+  const [deactivateTarget, setDeactivateTarget] = useState<Laboratory | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
-  const [deleteTarget, setDeleteTarget] = useState<Laboratory | null>(null);
-  const [deleteError, setDeleteError] = useState<string | null>(null);
 
   const openEdit = (lab: Laboratory) => {
     setFormError(null);
     setForm({ id: lab.id, room_name: lab.room_name, kiosk_id: lab.kiosk_id });
-  };
-
-  const handleSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!form) return;
-    const existing = form.id ? state.labs.find((l) => l.id === form.id) : null;
-    // A new lab starts at the current lab's pin; the map below fine-tunes it.
-    const base = existing ?? currentLab;
-    const input: LabInput = {
-      room_name: form.room_name,
-      kiosk_id: form.kiosk_id,
-      location_lat: base.location_lat,
-      location_lng: base.location_lng,
-      geofence_radius_m: existing ? existing.geofence_radius_m : 50,
-    };
-    const result = form.id ? updateLab(form.id, input) : addLab(input);
-    if (!result.ok) {
-      setFormError(result.error);
-      return;
-    }
-    const newId = (result as { id?: string }).id;
-    if (!form.id && newId) setSelectedLabId(newId);
-    toast.success(form.id ? 'Laboratory updated' : 'Laboratory added. Set its map pin below.');
-    setFormError(null);
-    setForm(null);
   };
 
   const closeForm = () => {
@@ -70,22 +41,26 @@ export const LaboratoriesPanel: React.FC<{
     setForm(null);
   };
 
-  const handleToggleActive = (lab: Laboratory, active: boolean) => {
-    const result = setLabActive(lab.id, active);
-    if (!result.ok) toast.error(result.error);
-    else toast.success(`${lab.room_name} ${active ? 'activated' : 'deactivated'}`);
+  const handleSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!form) return;
+    updateLab.mutate(
+      { id: form.id, room_name: form.room_name.trim(), kiosk_id: form.kiosk_id.trim() },
+      {
+        onSuccess: () => { toast.success('Laboratory updated'); closeForm(); },
+        onError: (err) => setFormError(errorMessage(err)),
+      },
+    );
   };
 
-  const handleConfirmDelete = () => {
-    if (!deleteTarget) return;
-    const result = deleteLab(deleteTarget.id);
-    if (!result.ok) {
-      setDeleteError(result.error);
-      return;
-    }
-    toast.success(`Deleted ${deleteTarget.room_name}`);
-    setDeleteTarget(null);
-  };
+  const handleToggleActive = (lab: Laboratory, active: boolean) =>
+    updateLab.mutate(
+      { id: lab.id, is_active: active },
+      {
+        onSuccess: () => { setDeactivateTarget(null); toast.success(`${lab.room_name} ${active ? 'activated' : 'deactivated'}`); },
+        onError: (err) => { setDeactivateTarget(null); toast.error(errorMessage(err)); },
+      },
+    );
 
   return (
     <div className="space-y-3">
@@ -102,59 +77,39 @@ export const LaboratoriesPanel: React.FC<{
             <TableRow>
               <TableHead className="py-3 px-4">Room</TableHead>
               <TableHead className="py-3 px-4">Kiosk ID</TableHead>
-              <TableHead className="py-3 px-4">PCs</TableHead>
-              <TableHead className="py-3 px-4">Schedules</TableHead>
               <TableHead className="py-3 px-4">Active</TableHead>
               <TableHead className="py-3 px-4 text-right">Actions</TableHead>
             </TableRow>
           </TableHeader>
           <TableBody className="divide-y divide-hairline">
-            {pageItems.map((lab) => {
-              const selected = lab.id === currentLab.id;
+            {labs.map((lab) => {
+              const selected = lab.id === selectedLabId;
               return (
                 <TableRow key={lab.id} className={selected ? 'bg-action/5' : 'hover:bg-surface-low/60'}>
                   <TableCell className="py-3 px-4 font-semibold text-ink">
                     {lab.room_name}
                     {selected && (
-                      <span className="ml-2 px-1.5 py-0.5 rounded-full text-xs font-medium bg-status-blue-bg text-status-blue-text">
-                        Selected
-                      </span>
+                      <Badge variant="secondary" className="ml-2 bg-status-blue-bg text-status-blue-text">Selected</Badge>
                     )}
                   </TableCell>
                   <TableCell className="py-3 px-4 font-mono text-ink-secondary">{lab.kiosk_id}</TableCell>
-                  <TableCell className="py-3 px-4 font-mono">
-                    {state.workstations.filter((w) => w.lab_id === lab.id).length}
-                  </TableCell>
-                  <TableCell className="py-3 px-4 font-mono">
-                    {state.schedules.filter((s) => s.lab_id === lab.id).length}
-                  </TableCell>
                   <TableCell className="py-3 px-4">
                     <Switch
-                      checked={isActive(lab)}
-                      onCheckedChange={(v) => handleToggleActive(lab, v)}
+                      checked={lab.is_active}
+                      disabled={updateLab.isPending}
+                      onCheckedChange={(v) => (v ? handleToggleActive(lab, true) : setDeactivateTarget(lab))}
                       aria-label={`${lab.room_name} active`}
                     />
                   </TableCell>
                   <TableCell className="py-3 px-4">
                     <div className="flex justify-end gap-1">
-                      {!selected && isActive(lab) && (
+                      {!selected && lab.is_active && (
                         <Button variant="subtle" size="sm" className="text-xs" onClick={() => setSelectedLabId(lab.id)}>
                           Select
                         </Button>
                       )}
                       <Button variant="ghost" size="icon-sm" aria-label={`Edit ${lab.room_name}`} onClick={() => openEdit(lab)}>
                         <Pencil className="size-3.5" />
-                      </Button>
-                      <Button
-                        variant="ghost"
-                        size="icon-sm"
-                        aria-label={`Delete ${lab.room_name}`}
-                        onClick={() => {
-                          setDeleteError(null);
-                          setDeleteTarget(lab);
-                        }}
-                      >
-                        <Trash2 className="size-3.5" />
                       </Button>
                     </div>
                   </TableCell>
@@ -163,25 +118,24 @@ export const LaboratoriesPanel: React.FC<{
             })}
           </TableBody>
         </Table>
-        <div className="px-4 pb-3">
-          <TablePagination
-            page={page}
-            totalPages={totalPages}
-            total={total}
-            from={from}
-            to={to}
-            onPageChange={setPage}
-            pageSize={pageSize}
-            onPageSizeChange={setPageSize}
-          />
-        </div>
       </Card>
+
+      <ConfirmDialog
+        open={deactivateTarget !== null}
+        onOpenChange={(o) => !o && setDeactivateTarget(null)}
+        title={`Deactivate ${deactivateTarget?.room_name ?? 'laboratory'}?`}
+        description="Kiosk taps and seat claims for this laboratory stop working until it is activated again."
+        confirmLabel="Deactivate"
+        destructive
+        pending={updateLab.isPending}
+        onConfirm={() => deactivateTarget && handleToggleActive(deactivateTarget, false)}
+      />
 
       <Modal
         isOpen={form !== null}
         onClose={closeForm}
-        title={form?.id ? 'Edit Laboratory' : 'Add Laboratory'}
-        subtitle={form?.id ? 'Map pin and geofence are edited below.' : 'It starts at the current lab\'s map pin with a 50 m geofence.'}
+        title="Edit Laboratory"
+        subtitle="Map pin and geofence are edited above."
         maxWidth="sm:max-w-md"
       >
         {form && (
@@ -218,36 +172,12 @@ export const LaboratoriesPanel: React.FC<{
               <Button type="button" variant="subtle" size="sm" onClick={closeForm}>
                 Cancel
               </Button>
-              <Button type="submit" variant="primary" size="sm">
-                {form.id ? 'Save changes' : 'Add laboratory'}
+              <Button type="submit" variant="primary" size="sm" disabled={updateLab.isPending}>
+                Save changes
               </Button>
             </div>
           </form>
         )}
-      </Modal>
-
-      <Modal
-        isOpen={deleteTarget !== null}
-        onClose={() => setDeleteTarget(null)}
-        title={`Delete ${deleteTarget?.room_name ?? 'laboratory'}?`}
-        subtitle="Its PCs, class schedules and rosters are deleted too. It cannot be undone."
-        maxWidth="sm:max-w-sm"
-      >
-        <div className="space-y-4">
-          {deleteError && (
-            <Alert variant="destructive" className="py-2 px-3">
-              <AlertDescription className="text-xs">{deleteError}</AlertDescription>
-            </Alert>
-          )}
-          <div className="flex justify-end gap-2">
-            <Button type="button" variant="subtle" size="sm" onClick={() => setDeleteTarget(null)}>
-              Cancel
-            </Button>
-            <Button type="button" variant="danger" size="sm" onClick={handleConfirmDelete}>
-              Delete laboratory
-            </Button>
-          </div>
-        </div>
       </Modal>
     </div>
   );

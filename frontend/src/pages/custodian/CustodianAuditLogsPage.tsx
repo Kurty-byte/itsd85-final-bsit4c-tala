@@ -1,5 +1,7 @@
 import React, { useState } from 'react';
-import { useSmartLabStore } from '../../store/useSmartLabStore';
+import { useLab } from '@/lib/lab';
+import { downloadBlob, errorMessage } from '@/lib/api';
+import { exportSessionsCsv, useSessions, useWorkstations } from '@/lib/queries';
 import { Button } from '@/components/ui/button';
 import { Calendar } from '@/components/ui/calendar';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
@@ -7,8 +9,10 @@ import { StatusBadge } from '@/components/app/status-badge';
 import { format } from 'date-fns';
 import type { DateRange } from 'react-day-picker';
 import { Card } from '@/components/ui/card';
+import { Label } from '@/components/ui/label';
+import { Spinner } from '@/components/ui/spinner';
+import { TableSkeleton } from '@/components/app/skeletons';
 import { TablePagination } from '@/components/app/table-pagination';
-import { usePagination } from '../../lib/usePagination';
 import {
   Table,
   TableHeader,
@@ -26,11 +30,6 @@ import {
   SelectItem,
 } from '../../components/ui/select';
 import {
-  InputGroup,
-  InputGroupAddon,
-  InputGroupInput,
-} from '../../components/ui/input-group';
-import {
   Empty,
   EmptyHeader,
   EmptyMedia,
@@ -38,10 +37,9 @@ import {
   EmptyDescription,
 } from '../../components/ui/empty';
 import { toast } from 'sonner';
-import { flagReasonLabel } from '../../lib/utils';
-import { inDateRange } from '../../lib/admin';
+import { noteLabel } from '../../lib/utils';
+import { Alert, AlertDescription } from '../../components/ui/alert';
 import {
-  Search,
   Monitor,
   Download,
   ShieldCheck,
@@ -59,41 +57,34 @@ const toIso = (d?: Date): string =>
   d ? format(d, 'yyyy-MM-dd') : '';
 
 export const CustodianAuditLogsPage: React.FC = () => {
-  const { state, currentLab } = useSmartLabStore();
+  const { currentLab } = useLab();
 
   const [selectedWorkstationId, setSelectedWorkstationId] = useState<string>('ALL');
-  const [searchQuery, setSearchQuery] = useState('');
   const [dateFrom, setDateFrom] = useState('');
   const [dateTo, setDateTo] = useState('');
   const [now] = useState(() => Date.now());
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSizeState] = useState(10);
 
-  // Workstations in current lab
-  const labWorkstations = state.workstations.filter((w) => w.lab_id === currentLab.id);
+  const wsQuery = useWorkstations({ lab_id: currentLab?.id, limit: 200 }, Boolean(currentLab));
+  const labWorkstations = wsQuery.data?.items ?? [];
 
-  // Sessions in current lab that claimed a PC
-  const auditSessions = state.sessions.filter(
-    (s) => s.lab_id === currentLab.id && s.workstation_id,
-  );
-
-  const filteredSessions = auditSessions.filter((s) => {
-    if (selectedWorkstationId !== 'ALL' && s.workstation_id !== selectedWorkstationId) {
-      return false;
-    }
-    if (!inDateRange(s.time_in, dateFrom, dateTo)) return false;
-    if (searchQuery) {
-      const q = searchQuery.toLowerCase();
-      const matchName = s.user_name?.toLowerCase().includes(q);
-      const matchId = s.student_id?.toLowerCase().includes(q);
-      const matchPc = s.pc_number?.toString().includes(q);
-      return matchName || matchId || matchPc;
-    }
-    return true;
+  const sessionsQuery = useSessions({
+    workstation_id: selectedWorkstationId === 'ALL' ? undefined : selectedWorkstationId,
+    from: dateFrom,
+    to: dateTo,
+    limit: pageSize,
+    offset: (page - 1) * pageSize,
   });
+  // Sessions that never claimed a PC are not equipment evidence. Filtered per page (the API has no such filter).
+  const pageItems = (sessionsQuery.data?.items ?? []).filter((s) => s.pc_number !== null);
+  const total = sessionsQuery.data?.total ?? 0;
+  const totalPages = Math.max(1, Math.ceil(total / pageSize));
+  const from = total === 0 ? 0 : (page - 1) * pageSize + 1;
+  const to = Math.min(total, page * pageSize);
 
-  // Page size 10; filter changes reset to page 1
-  const { page, setPage, pageItems, totalPages, total, from, to, pageSize, setPageSize } = usePagination(filteredSessions, 10);
   const changeWorkstation = (id: string) => { setSelectedWorkstationId(id); setPage(1); };
-  const changeSearch = (q: string) => { setSearchQuery(q); setPage(1); };
+  const setPageSize = (n: number) => { setPageSizeState(n); setPage(1); };
   const dateRange: DateRange = { from: toDate(dateFrom), to: toDate(dateTo) };
   const changeDateRange = (r?: DateRange) => {
     setDateFrom(toIso(r?.from));
@@ -104,47 +95,22 @@ export const CustodianAuditLogsPage: React.FC = () => {
     ? `${format(dateRange.from, 'MMM d, yyyy')} – ${dateRange.to ? format(dateRange.to, 'MMM d, yyyy') : '…'}`
     : 'Any date';
 
-  const handleExportAuditCsv = () => {
-    const headers = [
-      'Session ID',
-      'Workstation PC',
-      'Student Name',
-      'Student ID',
-      'Time In',
-      'Time Out',
-      'Status',
-      'Flagged',
-      'Flag Reason',
-      'Review Status',
-    ];
-
-    const rows = filteredSessions.map((s) => [
-      `"${s.id}"`,
-      `"PC-${s.pc_number?.toString().padStart(2, '0') || 'N/A'}"`,
-      `"${s.user_name || 'N/A'}"`,
-      `"${s.student_id || 'N/A'}"`,
-      `"${new Date(s.time_in).toLocaleString()}"`,
-      `"${s.time_out ? new Date(s.time_out).toLocaleString() : 'N/A'}"`,
-      `"${s.status}"`,
-      s.is_flagged ? 'TRUE' : 'FALSE',
-      `"${s.flag_reason || 'NONE'}"`,
-      `"${s.review_status}"`,
-    ]);
-
-    const csvContent = [headers.join(','), ...rows.map((r) => r.join(','))].join('\n');
-    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.href = url;
-    link.setAttribute(
-      'download',
-      `smartlab_hardware_audit_${currentLab.kiosk_id}_${selectedWorkstationId}${dateFrom ? `_from-${dateFrom}` : ''}${dateTo ? `_to-${dateTo}` : ''}.csv`,
-    );
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
-    URL.revokeObjectURL(url);
-    toast.success('Equipment audit logs exported to CSV!');
+  const [exporting, setExporting] = useState(false);
+  const handleExportAuditCsv = async () => {
+    setExporting(true);
+    try {
+      const blob = await exportSessionsCsv({
+        workstation_id: selectedWorkstationId === 'ALL' ? undefined : selectedWorkstationId,
+        from: dateFrom || undefined,
+        to: dateTo || undefined,
+      });
+      downloadBlob(blob, `smartlab_hardware_audit${dateFrom ? `_from-${dateFrom}` : ''}${dateTo ? `_to-${dateTo}` : ''}.csv`);
+      toast.success('Equipment audit logs exported to CSV!');
+    } catch (err) {
+      toast.error(errorMessage(err));
+    } finally {
+      setExporting(false);
+    }
   };
 
   return (
@@ -163,10 +129,11 @@ export const CustodianAuditLogsPage: React.FC = () => {
         <Button
           variant="primary"
           onClick={handleExportAuditCsv}
+          disabled={exporting}
           className="text-xs gap-2 shadow-xs cursor-pointer self-start sm:self-auto"
         >
-          <Download className="w-3.5 h-3.5" />
-          Export Audit Log (CSV)
+          {exporting ? <Spinner className="size-3.5" /> : <Download className="w-3.5 h-3.5" />}
+          {exporting ? 'Exporting...' : 'Export Audit Log (CSV)'}
         </Button>
       </div>
 
@@ -174,15 +141,15 @@ export const CustodianAuditLogsPage: React.FC = () => {
       <div className="p-4 bg-surface rounded-xl border border-hairline shadow-xs space-y-3">
         <div className="grid grid-cols-1 sm:grid-cols-12 gap-3">
           {/* Workstation Selector */}
-          <div className="sm:col-span-4">
-            <label className="block text-xs uppercase text-ink-muted mb-1 font-semibold">
+          <div className="sm:col-span-6">
+            <Label htmlFor="audit-workstation" className="block text-xs uppercase text-ink-muted mb-1 font-semibold">
               Filter by Workstation
-            </label>
+            </Label>
             <Select
               value={selectedWorkstationId}
               onValueChange={(val) => changeWorkstation(val || 'ALL')}
             >
-              <SelectTrigger className="w-full text-xs h-8 bg-surface border-outline text-ink">
+              <SelectTrigger id="audit-workstation" className="w-full text-xs h-8 bg-surface border-outline text-ink">
                 <SelectValue placeholder={`All Workstations (PC-01 – PC-${labWorkstations.length.toString().padStart(2, '0')})`} />
               </SelectTrigger>
               <SelectContent>
@@ -201,7 +168,7 @@ export const CustodianAuditLogsPage: React.FC = () => {
           </div>
 
           {/* Date Range Picker */}
-          <div className="sm:col-span-4">
+          <div className="sm:col-span-6">
             <label htmlFor="audit-date-range" className="block text-xs uppercase text-ink-muted mb-1 font-semibold">
               Date Range
             </label>
@@ -234,29 +201,18 @@ export const CustodianAuditLogsPage: React.FC = () => {
             </Popover>
           </div>
 
-          <div className="sm:col-span-4">
-            <label className="block text-xs uppercase text-ink-muted mb-1 font-semibold">
-              Search by Student Name or ID
-            </label>
-            <InputGroup className="bg-surface border-outline h-8">
-              <InputGroupAddon align="inline-start">
-                <Search className="w-3.5 h-3.5 text-ink-muted" />
-              </InputGroupAddon>
-              <InputGroupInput
-                type="text"
-                placeholder="Search student or ID..."
-                value={searchQuery}
-                onChange={(e) => changeSearch(e.target.value)}
-                className="text-xs text-ink placeholder:text-ink-muted"
-              />
-            </InputGroup>
-          </div>
         </div>
       </div>
 
       {/* Audit Data Table */}
       <Card className="border border-hairline shadow-sm overflow-hidden">
-        {filteredSessions.length === 0 ? (
+        {sessionsQuery.isError ? (
+          <Alert variant="destructive" className="m-4 py-2 px-3">
+            <AlertDescription className="text-xs">{errorMessage(sessionsQuery.error)}</AlertDescription>
+          </Alert>
+        ) : sessionsQuery.isPending ? (
+          <TableSkeleton rows={8} cols={6} />
+        ) : pageItems.length === 0 ? (
           <Empty className="py-12">
             <EmptyMedia>
               <FileSpreadsheet className="w-8 h-8 text-ink-muted/50" />
@@ -264,7 +220,7 @@ export const CustodianAuditLogsPage: React.FC = () => {
             <EmptyHeader>
               <EmptyTitle className="font-semibold text-ink text-sm">No Hardware Usage Records</EmptyTitle>
               <EmptyDescription className="text-xs text-ink-muted">
-                No records match the selected terminal, dates or search.
+                No records match the selected terminal or dates.
               </EmptyDescription>
             </EmptyHeader>
           </Empty>
@@ -277,7 +233,7 @@ export const CustodianAuditLogsPage: React.FC = () => {
               <TableHead className="py-3 px-4">Time In / Out</TableHead>
               <TableHead className="py-3 px-4">Duration</TableHead>
               <TableHead className="py-3 px-4">Session State</TableHead>
-              <TableHead className="py-3 px-4">Integrity Flag</TableHead>
+              <TableHead className="py-3 px-4">Notes</TableHead>
               <TableHead className="py-3 px-4">Review Decision</TableHead>
             </TableRow>
           </TableHeader>
@@ -302,7 +258,7 @@ export const CustodianAuditLogsPage: React.FC = () => {
 
                     {/* Student */}
                     <TableCell className="py-3 px-4">
-                      <div className="font-semibold text-ink">{session.user_name}</div>
+                      <div className="font-semibold text-ink">{session.full_name}</div>
                       <div className="text-xs font-mono text-ink-muted">
                         {session.student_id || 'ID Pending'}
                       </div>
@@ -331,9 +287,9 @@ export const CustodianAuditLogsPage: React.FC = () => {
 
                     {/* Integrity Flag */}
                     <TableCell className="py-3 px-4 text-xs">
-                      {session.is_flagged ? (
+                      {session.notes.length > 0 ? (
                         <span className="text-status-red-text font-semibold">
-                          {flagReasonLabel(session.flag_reason)}
+                          {session.notes.map(noteLabel).join(', ')}
                         </span>
                       ) : (
                         <span className="text-status-teal-text font-medium flex items-center gap-1">

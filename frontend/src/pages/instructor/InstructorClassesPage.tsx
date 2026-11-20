@@ -1,24 +1,22 @@
 import React, { useState } from 'react';
-import { useSmartLabStore } from '../../store/useSmartLabStore';
+import { useSchedules } from '@/lib/queries';
+import { errorMessage } from '@/lib/api';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
+import { TableSkeleton } from '@/components/app/skeletons';
 import { RosterDrawer } from '@/components/app/roster-drawer';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from '@/components/ui/empty';
-import { rosterOf } from '../../lib/admin';
-import type { ClassSchedule } from '../../types/domain';
+import type { Schedule } from '@/types/api';
 import { BookOpen, Users } from 'lucide-react';
 
 const DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 
 export const InstructorClassesPage: React.FC = () => {
-  const { state, currentUser } = useSmartLabStore();
-  const [target, setTarget] = useState<ClassSchedule | null>(null);
+  const { data, isPending, error } = useSchedules({});
+  const [target, setTarget] = useState<Schedule | null>(null);
 
-  const mine = state.schedules
-    .filter((s) => s.instructor_id === currentUser?.id)
-    .sort((a, b) => a.day_of_week - b.day_of_week || a.start_time.localeCompare(b.start_time));
-  const roomOf = (labId: string) => state.labs.find((l) => l.id === labId)?.room_name ?? '';
+  const mine = [...(data?.items ?? [])].sort((a, b) => a.day_of_week - b.day_of_week || a.start_time.localeCompare(b.start_time));
 
   return (
     <div className="space-y-6 max-w-7xl mx-auto font-sans">
@@ -30,7 +28,11 @@ export const InstructorClassesPage: React.FC = () => {
       </div>
 
       <Card className="border border-hairline shadow-sm overflow-hidden">
-        {mine.length === 0 ? (
+        {isPending ? (
+          <TableSkeleton rows={4} cols={5} />
+        ) : error ? (
+          <p className="py-12 text-center text-xs text-status-red-text">{errorMessage(error)}</p>
+        ) : mine.length === 0 ? (
           <Empty className="py-12">
             <EmptyMedia>
               <BookOpen className="w-8 h-8 text-ink-muted/50" />
@@ -56,13 +58,13 @@ export const InstructorClassesPage: React.FC = () => {
             </TableHeader>
             <TableBody className="divide-y divide-hairline">
               {mine.map((s) => {
-                const n = rosterOf(state.enrollments, s.id).length;
+                const n = s.roster_size;
                 return (
                   <TableRow key={s.id} className="hover:bg-surface-low/60 transition-colors">
                     <TableCell className="py-3 px-4 font-semibold text-ink">{s.subject_code}</TableCell>
-                    <TableCell className="py-3 px-4 text-ink-secondary">{roomOf(s.lab_id)}</TableCell>
+                    <TableCell className="py-3 px-4 text-ink-secondary">{s.room_name}</TableCell>
                     <TableCell className="py-3 px-4">{DAYS[s.day_of_week]}</TableCell>
-                    <TableCell className="py-3 px-4 font-mono">{s.start_time} – {s.end_time}</TableCell>
+                    <TableCell className="py-3 px-4 font-mono">{s.start_time.slice(0, 5)} – {s.end_time.slice(0, 5)}</TableCell>
                     <TableCell className="py-3 px-4">
                       {n === 0 ? <span className="text-ink-muted italic">Open class</span> : <span className="font-mono">{n}</span>}
                     </TableCell>

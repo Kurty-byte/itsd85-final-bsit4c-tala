@@ -9,14 +9,11 @@ export const isDemo = (): boolean => {
   } catch { return new URLSearchParams(location.search).get('demo') === '1'; }
 };
 
-const FLAG_LABELS: Record<string, string> = {
-  RAPID_CADENCE_PROXY: 'Cards tapped too fast (possible proxy)',
-  GEOFENCE_CLAIM_EXCEEDED: 'Claimed seat outside lab area',
-  GEOFENCE_TIMEOUT_EXCEEDED: 'Timed out from outside lab area',
-  GRACE_TIMEOUT_EXPIRED: 'Did not confirm time-out within 30 minutes',
-  UNCLAIMED_SEAT_EXIT: 'Left without claiming a PC',
+// Info-only tags from the backend's attendance_sessions.notes.
+const NOTE_LABELS: Record<string, string> = {
   NOT_ON_ROSTER: 'Not on the class roster',
-  UNVERIFIED_SESSION: 'Left without confirming time-out',
+  CLOCK_SKEW: 'Kiosk clock was off; server time used',
+  UNCLAIMED_SEAT_EXIT: 'Left without claiming a PC',
 };
-export const flagReasonLabel = (reason?: string | null): string =>
-  reason ? (FLAG_LABELS[reason] ?? reason) : FLAG_LABELS.UNVERIFIED_SESSION;
+export const noteLabel = (note: string): string => NOTE_LABELS[note] ?? note;
+

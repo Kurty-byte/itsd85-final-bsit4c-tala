@@ -1,12 +1,13 @@
 import React from 'react';
-import type { PCStatus, SessionStatus, ReviewState } from '../../types/domain';
+import type { PcStatus, SessionStatus, ReviewState, AttendanceResult } from '../../types/api';
 import { cn } from '../../lib/utils';
 import { Badge } from '../ui/badge';
 
 export type BadgeType =
-  | PCStatus
+  | PcStatus
   | SessionStatus
   | ReviewState
+  | AttendanceResult
   | 'RAPID_CADENCE_PROXY'
   | 'GEOFENCE_CLAIM_EXCEEDED'
   | 'GEOFENCE_TIMEOUT_EXCEEDED'
@@ -28,6 +29,12 @@ function resolveBadgeConfig(type: BadgeType): BadgeConfig {
       return { label: 'Completed', palette: 'teal' };
     case 'APPROVED':
       return { label: 'Approved', palette: 'teal' };
+    case 'PRESENT':
+      return { label: 'Present', palette: 'teal' };
+    case 'LATE':
+      return { label: 'Late', palette: 'amber' };
+    case 'ABSENT':
+      return { label: 'Absent', palette: 'red' };
 
     // Active / Blue Palette
     case 'OCCUPIED':

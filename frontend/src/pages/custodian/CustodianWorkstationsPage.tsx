@@ -1,12 +1,13 @@
 import React, { useState } from 'react';
 import { QRCodeSVG } from 'qrcode.react';
-import { useSmartLabStore } from '../../store/useSmartLabStore';
+import { useLab } from '@/lib/lab';
+import { errorMessage } from '@/lib/api';
+import { useCreateWorkstation, useDeleteWorkstation, useSessions, useUpdateWorkstation, useWorkstations } from '@/lib/queries';
 import { Button } from '@/components/ui/button';
 import { StatusBadge } from '@/components/app/status-badge';
 import { FilterChip } from '@/components/app/filter-chip';
 import { Card } from '@/components/ui/card';
 import { TablePagination } from '@/components/app/table-pagination';
-import { usePagination } from '../../lib/usePagination';
 import { Input } from '@/components/ui/input';
 import { Field, FieldLabel } from '@/components/ui/field';
 import {
@@ -26,8 +27,12 @@ import {
   EmptyTitle,
   EmptyDescription,
 } from '../../components/ui/empty';
+import { Spinner } from '@/components/ui/spinner';
+import { ConfirmDialog } from '@/components/app/confirm-dialog';
+import { GridSkeleton, CardListSkeleton } from '@/components/app/skeletons';
+import { copyText } from '@/lib/copy';
 import { toast } from 'sonner';
-import type { Workstation, PCStatus } from '../../types/domain';
+import type { Workstation, PcStatus } from '@/types/api';
 import {
   Printer,
   RotateCw,
@@ -45,24 +50,26 @@ import {
 import { cn } from '../../lib/utils';
 
 export const CustodianWorkstationsPage: React.FC = () => {
-  const {
-    state,
-    currentLab,
-    toggleWorkstationMaintenance,
-    rotateWorkstationQr,
-    addWorkstation,
-    renumberWorkstation,
-    deleteWorkstation,
-  } = useSmartLabStore();
+  const { currentLab } = useLab();
+  if (!currentLab) return <p className="text-xs text-ink-muted">No laboratory available.</p>;
+  return <WorkstationsView lab={currentLab} />;
+};
 
-  const [statusFilter, setStatusFilter] = useState<'ALL' | PCStatus>('ALL');
+const WorkstationsView: React.FC<{ lab: { id: string; room_name: string } }> = ({ lab: currentLab }) => {
+  const wsQuery = useWorkstations({ lab_id: currentLab.id, limit: 200 });
+  const createWs = useCreateWorkstation();
+  const updateWs = useUpdateWorkstation();
+  const deleteWs = useDeleteWorkstation();
+
+  const [statusFilter, setStatusFilter] = useState<'ALL' | PcStatus>('ALL');
   const [selectedWorkstation, setSelectedWorkstation] = useState<Workstation | null>(null);
   const [isHistoryDrawerOpen, setIsHistoryDrawerOpen] = useState(false);
   const [isPrintModalOpen, setIsPrintModalOpen] = useState(false);
   const [copiedToken, setCopiedToken] = useState<string | null>(null);
+  const [rotateTarget, setRotateTarget] = useState<Workstation | null>(null);
 
   // Workstations in current lab
-  const labWorkstations = state.workstations.filter((w) => w.lab_id === currentLab.id);
+  const labWorkstations = wsQuery.data?.items ?? [];
 
   // Add / renumber form and delete confirmation
   const [pcForm, setPcForm] = useState<{ ws: Workstation | null; value: string } | null>(null);
@@ -83,25 +90,28 @@ export const CustodianWorkstationsPage: React.FC = () => {
     e.preventDefault();
     if (!pcForm) return;
     const num = Number(pcForm.value);
-    const result = pcForm.ws
-      ? renumberWorkstation(pcForm.ws.id, num)
-      : addWorkstation(currentLab.id, num);
-    if (!result.ok) {
-      setPcFormError(result.error);
-      return;
-    }
-    toast.success(pcForm.ws ? `Renumbered to PC-${String(num).padStart(2, '0')}` : `Added PC-${String(num).padStart(2, '0')}`);
-    setPcForm(null);
+    const ws = pcForm.ws;
+    const onSuccess = () => {
+      toast.success(ws ? `Renumbered to PC-${String(num).padStart(2, '0')}` : `Added PC-${String(num).padStart(2, '0')}`);
+      setPcForm(null);
+    };
+    const onError = (err: unknown) => setPcFormError(errorMessage(err));
+    if (ws) updateWs.mutate({ id: ws.id, pc_number: num }, { onSuccess, onError });
+    else createWs.mutate({ lab_id: currentLab.id, pc_number: num }, { onSuccess, onError });
   };
   const handleConfirmDelete = () => {
     if (!deleteTarget) return;
-    const result = deleteWorkstation(deleteTarget.id);
-    if (!result.ok) {
-      setDeleteError(result.error);
-      return;
-    }
-    toast.success(`Deleted PC-${String(deleteTarget.pc_number).padStart(2, '0')}`);
-    setDeleteTarget(null);
+    const target = deleteTarget;
+    deleteWs.mutate(target.id, {
+      onSuccess: () => {
+        toast.success(`Deleted PC-${String(target.pc_number).padStart(2, '0')}`);
+        setDeleteTarget(null);
+      },
+      onError: (err) => {
+        setDeleteError(errorMessage(err));
+        toast.error(errorMessage(err));
+      },
+    });
   };
 
   // Filtered workstations
@@ -111,17 +121,22 @@ export const CustodianWorkstationsPage: React.FC = () => {
   });
 
   // History sessions for a specific workstation
-  const workstationSessions = state.sessions
-    .filter((s) => s.workstation_id === selectedWorkstation?.id)
-    .sort((a, b) => new Date(b.time_in).getTime() - new Date(a.time_in).getTime());
+  const [page, setPage] = useState(1);
+  const PAGE_SIZE = 10;
+  const historyQuery = useSessions(
+    { workstation_id: selectedWorkstation?.id, limit: PAGE_SIZE, offset: (page - 1) * PAGE_SIZE },
+    { enabled: isHistoryDrawerOpen && Boolean(selectedWorkstation) },
+  );
+  const pageItems = historyQuery.data?.items ?? [];
+  const total = historyQuery.data?.total ?? 0;
+  const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE));
+  const from = total === 0 ? 0 : (page - 1) * PAGE_SIZE + 1;
+  const to = Math.min(total, page * PAGE_SIZE);
 
-  // Compact drawer pagination, 10 per page; opening a terminal's history starts at page 1
-  const { page, setPage, pageItems, totalPages, total, from, to } = usePagination(workstationSessions, 10);
-
-  const handleCopyToken = (token: string) => {
-    navigator.clipboard.writeText(token);
+  const handleCopyToken = async (token?: string) => {
+    if (!token) return;
+    if (!(await copyText(token, 'Workstation QR token copied to clipboard'))) return;
     setCopiedToken(token);
-    toast.success('Workstation QR token copied to clipboard');
     setTimeout(() => setCopiedToken(null), 2000);
   };
 
@@ -133,21 +148,38 @@ export const CustodianWorkstationsPage: React.FC = () => {
 
   const handleToggleMaint = (ws: Workstation) => {
     if (ws.status === 'OCCUPIED') return;
-    toggleWorkstationMaintenance(ws.id);
-    const next = ws.status === 'MAINTENANCE' ? 'Available' : 'Maintenance';
-    const msg = `PC-${ws.pc_number} status set to ${next}`;
-    toast.success(msg);
+    const status = ws.status === 'MAINTENANCE' ? 'AVAILABLE' : 'MAINTENANCE';
+    updateWs.mutate(
+      { id: ws.id, status },
+      {
+        onSuccess: () => toast.success(`PC-${ws.pc_number} status set to ${status === 'AVAILABLE' ? 'Available' : 'Maintenance'}`),
+        onError: (err) => toast.error(errorMessage(err)),
+      },
+    );
   };
 
   const handleRotateQr = (ws: Workstation) => {
-    rotateWorkstationQr(ws.id);
-    toast.success(`Rotated security QR token for PC-${ws.pc_number}`);
+    updateWs.mutate(
+      { id: ws.id, regenerate_qr: true },
+      {
+        onSuccess: () => { setRotateTarget(null); toast.success(`Rotated security QR token for PC-${ws.pc_number}`); },
+        onError: (err) => { setRotateTarget(null); toast.error(errorMessage(err)); },
+      },
+    );
   };
 
   // Status counts
   const availableCount = labWorkstations.filter((w) => w.status === 'AVAILABLE').length;
   const occupiedCount = labWorkstations.filter((w) => w.status === 'OCCUPIED').length;
   const maintenanceCount = labWorkstations.filter((w) => w.status === 'MAINTENANCE').length;
+
+  if (wsQuery.isPending) return <GridSkeleton cells={8} />;
+  if (wsQuery.isError)
+    return (
+      <Alert variant="destructive" className="py-2 px-3">
+        <AlertDescription className="text-xs">{errorMessage(wsQuery.error)}</AlertDescription>
+      </Alert>
+    );
 
   return (
     <div className="space-y-6 max-w-7xl mx-auto font-sans">
@@ -218,6 +250,25 @@ export const CustodianWorkstationsPage: React.FC = () => {
       </div>
 
       {/* Workstation Fleet Grid */}
+      {filteredWorkstations.length === 0 && (
+        <Empty className="py-12">
+          <EmptyMedia>
+            <QrCode className="w-8 h-8 text-ink-muted/50" />
+          </EmptyMedia>
+          <EmptyHeader>
+            <EmptyTitle className="font-semibold text-ink text-sm">No workstations to show</EmptyTitle>
+            <EmptyDescription className="text-xs text-ink-muted">
+              {labWorkstations.length === 0 ? 'Add the first PC for this laboratory.' : 'No terminals match the selected filter.'}
+            </EmptyDescription>
+          </EmptyHeader>
+          {labWorkstations.length === 0 && (
+            <Button variant="primary" size="sm" onClick={openAddForm} className="text-xs gap-2">
+              <Plus className="w-3.5 h-3.5" />
+              Add Workstation
+            </Button>
+          )}
+        </Empty>
+      )}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
         {filteredWorkstations.map((ws) => {
           const isOccupied = ws.status === 'OCCUPIED';
@@ -255,10 +306,11 @@ export const CustodianWorkstationsPage: React.FC = () => {
                   <DropdownMenu>
                     <DropdownMenuTrigger
                       render={
-                        <button
+                        <Button
                           type="button"
+                          variant="ghost"
+                          size="icon-sm"
                           aria-label={`Manage PC-${ws.pc_number}`}
-                          className="p-1 rounded-md text-ink-muted hover:bg-surface-low hover:text-ink cursor-pointer"
                         />
                       }
                     >
@@ -288,15 +340,17 @@ export const CustodianWorkstationsPage: React.FC = () => {
               <div className="p-2 rounded-lg bg-surface border border-hairline flex items-center justify-between text-xs font-mono text-ink-secondary">
                 <div className="flex items-center gap-1.5 truncate max-w-[170px]">
                   <QrCode className="w-3.5 h-3.5 text-action shrink-0" />
-                  <span className="truncate text-ink-muted">{ws.qr_token}</span>
+                  <span className="truncate text-ink-muted">{ws.qr_token ?? ''}</span>
                 </div>
                 <Tooltip>
                   <TooltipTrigger
                     render={
-                      <button
+                      <Button
                         type="button"
+                        variant="ghost"
+                        size="icon-sm"
+                        aria-label={`Copy QR token of PC-${ws.pc_number}`}
                         onClick={() => handleCopyToken(ws.qr_token)}
-                        className="p-1 text-ink-muted hover:text-ink cursor-pointer rounded"
                       />
                     }
                   >
@@ -312,13 +366,9 @@ export const CustodianWorkstationsPage: React.FC = () => {
                 </Tooltip>
               </div>
 
-              {/* Occupant Detail */}
               <div className="text-xs min-h-[22px]">
-                {ws.current_user_name ? (
-                  <div className="flex items-center gap-1.5 text-status-blue-text font-medium truncate">
-                    <span className="w-2 h-2 rounded-full bg-status-blue-dot shrink-0" />
-                    <span className="truncate">{ws.current_user_name}</span>
-                  </div>
+                {isOccupied ? (
+                  <span className="text-status-blue-text font-medium">In session</span>
                 ) : isMaintenance ? (
                   <span className="text-xs text-ink-muted italic">Marked for inspection</span>
                 ) : (
@@ -332,9 +382,11 @@ export const CustodianWorkstationsPage: React.FC = () => {
                 <Tooltip>
                   <TooltipTrigger
                     render={
-                      <button
+                      <Button
                         type="button"
-                        disabled={isOccupied}
+                        variant="outline"
+                        size="sm"
+                        disabled={isOccupied || updateWs.isPending}
                         onClick={() => handleToggleMaint(ws)}
                         className={cn(
                           'p-1.5 rounded-lg border flex items-center justify-center gap-1 text-xs transition-colors cursor-pointer select-none',
@@ -361,9 +413,12 @@ export const CustodianWorkstationsPage: React.FC = () => {
                 <Tooltip>
                   <TooltipTrigger
                     render={
-                      <button
+                      <Button
                         type="button"
-                        onClick={() => handleRotateQr(ws)}
+                        variant="outline"
+                        size="sm"
+                        disabled={updateWs.isPending}
+                        onClick={() => setRotateTarget(ws)}
                         className="p-1.5 rounded-lg border border-outline bg-surface text-ink-secondary hover:bg-surface-low hover:text-ink flex items-center justify-center gap-1 text-xs transition-colors cursor-pointer select-none"
                       />
                     }
@@ -380,8 +435,10 @@ export const CustodianWorkstationsPage: React.FC = () => {
                 <Tooltip>
                   <TooltipTrigger
                     render={
-                      <button
+                      <Button
                         type="button"
+                        variant="outline"
+                        size="sm"
                         onClick={() => handleOpenHistoryDrawer(ws)}
                         className="p-1.5 rounded-lg border border-outline bg-surface text-ink-secondary hover:bg-surface-low hover:text-ink flex items-center justify-center gap-1 text-xs transition-colors cursor-pointer select-none"
                       />
@@ -412,7 +469,7 @@ export const CustodianWorkstationsPage: React.FC = () => {
         subtitle="Hardware traceability & student session history"
       >
         <div className="space-y-5 text-sm font-sans">
-          {selectedWorkstation && (
+          {selectedWorkstation?.qr_token && (
             <div className="p-4 bg-surface-low rounded-xl border border-hairline flex items-center justify-between">
               <div className="flex items-center gap-3">
                 <div className="w-12 h-12 bg-surface border border-hairline rounded-xl flex items-center justify-center p-1.5 shadow-xs">
@@ -435,10 +492,16 @@ export const CustodianWorkstationsPage: React.FC = () => {
           <div className="space-y-3">
             <div className="flex items-center justify-between text-xs text-ink-muted uppercase tracking-wider font-semibold">
               <span>Chronological Student History</span>
-              <span>{workstationSessions.length} total sessions</span>
+              <span>{total} total sessions</span>
             </div>
 
-            {workstationSessions.length === 0 ? (
+            {historyQuery.isError ? (
+              <Alert variant="destructive" className="py-2 px-3">
+                <AlertDescription className="text-xs">{errorMessage(historyQuery.error)}</AlertDescription>
+              </Alert>
+            ) : historyQuery.isPending ? (
+              <CardListSkeleton rows={3} />
+            ) : total === 0 ? (
               <div className="p-8 text-center text-xs text-ink-muted rounded-xl bg-surface border border-hairline">
                 <Empty>
                   <EmptyMedia>
@@ -465,7 +528,7 @@ export const CustodianWorkstationsPage: React.FC = () => {
                           LAST USER
                         </span>
                       )}
-                      {sess.user_name}
+                      {sess.full_name}
                     </span>
                     <StatusBadge status={sess.status} size="sm" />
                   </div>
@@ -491,16 +554,16 @@ export const CustodianWorkstationsPage: React.FC = () => {
                     </span>
                   </div>
 
-                  {sess.is_flagged && (
+                  {sess.review_status !== 'NONE' && (
                     <div className="text-xs font-mono text-status-red-text pt-1 border-t border-hairline/60 flex items-center justify-between">
-                      <span>Flagged: {sess.flag_reason}</span>
+                      <span>Review</span>
                       <StatusBadge status={sess.review_status} size="sm" />
                     </div>
                   )}
                 </div>
               ))
             )}
-            {workstationSessions.length > 0 && (
+            {total > 0 && (
               <TablePagination
                 compact
                 page={page}
@@ -548,7 +611,7 @@ export const CustodianWorkstationsPage: React.FC = () => {
             <Button type="button" variant="subtle" size="sm" onClick={() => setPcForm(null)}>
               Cancel
             </Button>
-            <Button type="submit" variant="primary" size="sm">
+            <Button type="submit" variant="primary" size="sm" disabled={createWs.isPending || updateWs.isPending}>
               {pcForm?.ws ? 'Save' : 'Add PC'}
             </Button>
           </div>
@@ -572,12 +635,24 @@ export const CustodianWorkstationsPage: React.FC = () => {
             <Button type="button" variant="subtle" size="sm" onClick={() => setDeleteTarget(null)}>
               Cancel
             </Button>
-            <Button type="button" variant="danger" size="sm" onClick={handleConfirmDelete}>
+            <Button type="button" variant="danger" size="sm" disabled={deleteWs.isPending} onClick={handleConfirmDelete}>
+              {deleteWs.isPending && <Spinner />}
               Delete PC
             </Button>
           </div>
         </div>
       </Modal>
+
+      <ConfirmDialog
+        open={rotateTarget !== null}
+        onOpenChange={(o) => !o && setRotateTarget(null)}
+        title={`Rotate QR token for PC-${String(rotateTarget?.pc_number ?? 0).padStart(2, '0')}?`}
+        description="The printed QR sticker on this PC stops working immediately. Print and attach a new one afterwards."
+        confirmLabel="Rotate token"
+        destructive
+        pending={updateWs.isPending}
+        onConfirm={() => rotateTarget && handleRotateQr(rotateTarget)}
+      />
 
       <Modal
         isOpen={isPrintModalOpen}
@@ -604,7 +679,7 @@ export const CustodianWorkstationsPage: React.FC = () => {
 
           {/* Sticker Grid (Styled for Clean Print Layout) */}
           <div className="grid grid-cols-2 gap-4 p-4 bg-white border border-hairline rounded-xl printable-sticker-sheet max-h-[60vh] overflow-y-auto">
-            {labWorkstations.map((ws) => (
+            {labWorkstations.filter((ws) => ws.qr_token).map((ws) => (
               <div
                 key={ws.id}
                 className="p-3.5 border-2 border-dashed border-ink/40 rounded-xl flex flex-col items-center text-center space-y-2 bg-white break-inside-avoid"
@@ -615,7 +690,7 @@ export const CustodianWorkstationsPage: React.FC = () => {
 
                 <div className="p-1 bg-white border border-hairline rounded-lg">
                   <QRCodeSVG
-                    value={ws.qr_token}
+                    value={ws.qr_token ?? ''}
                     size={100}
                     level="H"
                     includeMargin={false}

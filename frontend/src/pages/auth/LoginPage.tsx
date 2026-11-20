@@ -1,12 +1,12 @@
 import React, { useState } from 'react';
-import { useNavigate } from 'react-router';
-import { useSmartLabStore } from '../../store/useSmartLabStore';
+import { Navigate } from 'react-router';
+import { useAuth } from '../../lib/auth';
+import { errorMessage } from '../../lib/api';
+import type { Role } from '../../types/api';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Field, FieldLabel } from '@/components/ui/field';
 import { isDemo } from '../../lib/utils';
-import { isActive } from '../../lib/admin';
-import type { User } from '../../types/domain';
 import {
   Card,
   CardHeader,
@@ -16,72 +16,65 @@ import {
 } from '@/components/ui/card';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Badge } from '@/components/ui/badge';
-import { ShieldCheck, UserCheck, Terminal, ArrowRight, Radio, AlertCircle } from 'lucide-react';
+import { Spinner } from '@/components/ui/spinner';
+import { ShieldCheck, UserCheck, Radio, AlertCircle } from 'lucide-react';
+
+const HOME: Record<Role, string> = { STUDENT: '/student', INSTRUCTOR: '/instructor', CUSTODIAN: '/custodian' };
+
+const DEMO_PASSWORD = 'smartlab123';
+const DEMO_EMAIL: Record<Role, string> = {
+  STUDENT: 'student1@smartlab.test',
+  INSTRUCTOR: 'instructor@smartlab.test',
+  CUSTODIAN: 'custodian@smartlab.test',
+};
 
 export const LoginPage: React.FC = () => {
-  const navigate = useNavigate();
   const demo = isDemo();
-  const { state, currentUser, setCurrentUser, changePassword } = useSmartLabStore();
+  const { user, login, changePassword } = useAuth();
 
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [currentPassword, setCurrentPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
 
   // A freshly created account must set its own password before going anywhere.
-  const needsPassword = Boolean(currentUser?.must_change_password);
+  const needsPassword = Boolean(user?.must_change_password);
 
-  const goHome = (role: User['role']) => {
-    navigate(role === 'STUDENT' ? '/student' : role === 'INSTRUCTOR' ? '/instructor' : '/custodian');
-  };
-
-  const signIn = (user: User) => {
-    if (!isActive(user)) {
-      setError('This account is disabled. Contact the lab custodian.');
-      return;
+  const run = async (fn: () => Promise<unknown>) => {
+    setError('');
+    setBusy(true);
+    try {
+      await fn();
+    } catch (err) {
+      setError(errorMessage(err));
+    } finally {
+      setBusy(false);
     }
-    setCurrentUser(user);
-    if (!user.must_change_password) goHome(user.role);
   };
 
   const handleSetPassword = (e: React.FormEvent) => {
     e.preventDefault();
-    if (newPassword !== confirmPassword) {
-      setError('The two passwords do not match.');
-      return;
-    }
-    const result = changePassword(newPassword);
-    if (!result.ok) {
-      setError(result.error);
-      return;
-    }
-    if (currentUser) goHome(currentUser.role);
+    if (newPassword.length < 8) return setError('The new password must be at least 8 characters.');
+    if (newPassword !== confirmPassword) return setError('The two passwords do not match.');
+    void run(() => changePassword(currentPassword, newPassword));
   };
 
   const handleStandardLogin = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!email || !password) {
-      setError('Please provide your university email and password.');
-      return;
-    }
-
-    const matchedUser = state.users.find(
-      (u) => u.email.toLowerCase() === email.trim().toLowerCase(),
-    );
-
-    if (matchedUser) {
-      signIn(matchedUser);
-    } else {
-      setError(demo ? 'Invalid credentials. Use one of the Demo Persona shortcuts below.' : 'Email or password is incorrect.');
-    }
+    if (!email || !password) return setError('Please provide your university email and password.');
+    void run(() => login(email, password));
   };
 
-  const handleDemoLogin = (userId: string) => {
-    const user = state.users.find((u) => u.id === userId);
-    if (!user) return;
-    signIn(user);
+  const handleDemoLogin = (role: Role) => {
+    setEmail(DEMO_EMAIL[role]);
+    setPassword(DEMO_PASSWORD);
+    void run(() => login(DEMO_EMAIL[role], DEMO_PASSWORD));
   };
+
+  if (user && !needsPassword) return <Navigate to={HOME[user.role]} replace />;
 
   return (
     <div className="min-h-screen bg-canvas flex flex-col p-4 sm:p-6 lg:p-8 font-sans">
@@ -96,16 +89,6 @@ export const LoginPage: React.FC = () => {
           </div>
         </div>
 
-        {demo && <a
-          href="/simulator"
-          target="_blank"
-          rel="noopener noreferrer"
-          className="inline-flex items-center gap-1.5 text-xs font-mono font-medium text-action hover:text-action-hover bg-status-blue-bg/80 border border-status-blue-dot/30 px-3 py-1.5 rounded-lg transition-colors shadow-xs"
-        >
-          <Terminal className="size-3.5" />
-          <span>Launch /simulator tab</span>
-          <ArrowRight className="size-3" />
-        </a>}
       </header>
 
       {/* Main Login Frame */}
@@ -129,6 +112,17 @@ export const LoginPage: React.FC = () => {
             </CardHeader>
             <CardContent className="p-6 pt-2">
               <form onSubmit={handleSetPassword} className="space-y-3.5">
+                <Field className="gap-1">
+                  <FieldLabel htmlFor="current-password" className="text-xs font-medium text-ink-secondary">Current (temporary) password</FieldLabel>
+                  <Input
+                    id="current-password"
+                    type="password"
+                    autoComplete="current-password"
+                    value={currentPassword}
+                    onChange={(e) => setCurrentPassword(e.target.value)}
+                    className="w-full h-8 px-2.5 text-xs bg-surface border-outline rounded-lg text-ink"
+                  />
+                </Field>
                 <Field className="gap-1">
                   <FieldLabel htmlFor="new-password" className="text-xs font-medium text-ink-secondary">New password</FieldLabel>
                   <Input
@@ -157,7 +151,7 @@ export const LoginPage: React.FC = () => {
                     <AlertDescription className="text-xs leading-relaxed">{error}</AlertDescription>
                   </Alert>
                 )}
-                <Button type="submit" variant="primary" size="lg" className="w-full mt-2">Save and continue</Button>
+                <Button type="submit" variant="primary" size="lg" className="w-full mt-2" disabled={busy}>{busy && <Spinner />}Save and continue</Button>
               </form>
             </CardContent>
           </Card>
@@ -208,7 +202,8 @@ export const LoginPage: React.FC = () => {
                 </Alert>
               )}
 
-              <Button type="submit" variant="primary" size="lg" className="w-full mt-2">
+              <Button type="submit" variant="primary" size="lg" className="w-full mt-2" disabled={busy}>
+                {busy && <Spinner />}
                 Sign In
               </Button>
             </form>
@@ -228,8 +223,9 @@ export const LoginPage: React.FC = () => {
             {/* Student */}
             <button
               type="button"
-              onClick={() => handleDemoLogin('usr-student-1')}
-              className="p-3 text-left bg-surface hover:bg-surface-low border border-outline hover:border-action rounded-xl transition-all duration-150 cursor-pointer shadow-xs group"
+              disabled={busy}
+              onClick={() => handleDemoLogin('STUDENT')}
+              className="p-3 text-left bg-surface hover:bg-surface-low border border-outline hover:border-action rounded-xl transition-all duration-150 cursor-pointer shadow-xs group disabled:opacity-60 disabled:pointer-events-none"
             >
               <div className="flex items-center justify-between mb-1.5">
                 <Badge
@@ -241,18 +237,19 @@ export const LoginPage: React.FC = () => {
                 <Radio className="size-3.5 text-ink-muted group-hover:text-action transition-colors" />
               </div>
               <div className="font-semibold text-xs text-ink truncate">
-                {state.users.find((u) => u.id === 'usr-student-1')?.full_name || 'Student'}
+                Velasco, Kurt
               </div>
               <div className="text-xs font-mono text-ink-muted">
-                ID: {state.users.find((u) => u.id === 'usr-student-1')?.student_id || '202600001'}
+                ID: 2024-0001
               </div>
             </button>
 
             {/* Instructor */}
             <button
               type="button"
-              onClick={() => handleDemoLogin('usr-instructor-1')}
-              className="p-3 text-left bg-surface hover:bg-surface-low border border-outline hover:border-action rounded-xl transition-all duration-150 cursor-pointer shadow-xs group"
+              disabled={busy}
+              onClick={() => handleDemoLogin('INSTRUCTOR')}
+              className="p-3 text-left bg-surface hover:bg-surface-low border border-outline hover:border-action rounded-xl transition-all duration-150 cursor-pointer shadow-xs group disabled:opacity-60 disabled:pointer-events-none"
             >
               <div className="flex items-center justify-between mb-1.5">
                 <Badge
@@ -263,15 +260,16 @@ export const LoginPage: React.FC = () => {
                 </Badge>
                 <UserCheck className="size-3.5 text-ink-muted group-hover:text-action transition-colors" />
               </div>
-              <div className="font-semibold text-xs text-ink truncate">Ken Tabianan</div>
+              <div className="font-semibold text-xs text-ink truncate">Gil, Prof.</div>
               <div className="text-xs font-mono text-ink-muted">CISC - Lab25</div>
             </button>
 
             {/* Custodian */}
             <button
               type="button"
-              onClick={() => handleDemoLogin('usr-custodian-1')}
-              className="p-3 text-left bg-surface hover:bg-surface-low border border-outline hover:border-action rounded-xl transition-all duration-150 cursor-pointer shadow-xs group"
+              disabled={busy}
+              onClick={() => handleDemoLogin('CUSTODIAN')}
+              className="p-3 text-left bg-surface hover:bg-surface-low border border-outline hover:border-action rounded-xl transition-all duration-150 cursor-pointer shadow-xs group disabled:opacity-60 disabled:pointer-events-none"
             >
               <div className="flex items-center justify-between mb-1.5">
                 <Badge
@@ -282,7 +280,7 @@ export const LoginPage: React.FC = () => {
                 </Badge>
                 <ShieldCheck className="size-3.5 text-ink-muted group-hover:text-action transition-colors" />
               </div>
-              <div className="font-semibold text-xs text-ink truncate">Yuri Salise</div>
+              <div className="font-semibold text-xs text-ink truncate">Lab Custodian</div>
               <div className="text-xs font-mono text-ink-muted">Laboratory Custodian</div>
             </button>
           </div>

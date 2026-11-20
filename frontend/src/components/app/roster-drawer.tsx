@@ -1,52 +1,63 @@
-import React, { useState } from 'react';
-import { useSmartLabStore } from '../../store/useSmartLabStore';
+import React, { useEffect, useState } from 'react';
+import { useQuery } from '@tanstack/react-query';
 import { SlideOverDrawer } from './slide-over-drawer';
 import { Button } from '@/components/ui/button';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { InputGroup, InputGroupAddon, InputGroupInput } from '@/components/ui/input-group';
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { toast } from 'sonner';
-import { isActive, rosterOf } from '../../lib/admin';
-import type { ClassSchedule } from '../../types/domain';
+import { api, errorMessage } from '@/lib/api';
+import { useAuth } from '@/lib/auth';
+import { useCopyRoster, usePutRoster, useRoster, useSchedules } from '@/lib/queries';
+import type { Page, PublicUser, Schedule } from '@/types/api';
 import { Copy, Plus, Search, X } from 'lucide-react';
 
 const DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
-const MAX_SUGGESTIONS = 8;
 
 // Edits one class roster. Each add or remove saves immediately.
-export const RosterDrawer: React.FC<{ schedule: ClassSchedule | null; onClose: () => void }> = ({ schedule, onClose }) => {
-  const { state, setRoster, copyRoster } = useSmartLabStore();
+export const RosterDrawer: React.FC<{ schedule: Schedule | null; onClose: () => void }> = ({ schedule, onClose }) => {
+  const { user } = useAuth();
+  const isCustodian = user?.role === 'CUSTODIAN';
+  const roster = useRoster(schedule?.id);
+  const schedules = useSchedules({});
+  const putRoster = usePutRoster();
+  const copyRoster = useCopyRoster();
   const [query, setQuery] = useState('');
+  const [debounced, setDebounced] = useState('');
   const [copyFrom, setCopyFrom] = useState('');
   const [error, setError] = useState<string | null>(null);
 
-  const memberIds = schedule ? rosterOf(state.enrollments, schedule.id) : [];
-  const members = memberIds
-    .map((id) => state.users.find((u) => u.id === id))
-    .filter((u): u is NonNullable<typeof u> => Boolean(u))
-    .sort((a, b) => a.full_name.localeCompare(b.full_name));
+  useEffect(() => {
+    const t = setTimeout(() => setDebounced(query.trim()), 300);
+    return () => clearTimeout(t);
+  }, [query]);
 
-  const q = query.trim().toLowerCase();
-  const suggestions = q
-    ? state.users
-        .filter(
-          (u) =>
-            u.role === 'STUDENT' &&
-            isActive(u) &&
-            !memberIds.includes(u.id) &&
-            (u.full_name.toLowerCase().includes(q) || u.student_id?.toLowerCase().includes(q)),
-        )
-        .slice(0, MAX_SUGGESTIONS)
-    : [];
+  // GET /users is custodian-only, so instructors get no search.
+  const search = useQuery({
+    queryKey: ['roster-user-search', debounced],
+    queryFn: () => api<Page<PublicUser>>('GET', `/api/v1/users?role=STUDENT&q=${encodeURIComponent(debounced)}&limit=8`),
+    enabled: isCustodian && debounced !== '',
+  });
 
-  const otherSchedules = schedule ? state.schedules.filter((s) => s.id !== schedule.id) : [];
-  const labelOf = (s: ClassSchedule) =>
-    `${s.subject_code} · ${DAYS[s.day_of_week]} ${s.start_time} (${rosterOf(state.enrollments, s.id).length})`;
+  const members = [...(roster.data ?? [])].sort((a, b) => a.full_name.localeCompare(b.full_name));
+  const memberIds = members.map((m) => m.id);
+  const suggestions = (search.data?.items ?? []).filter((u) => u.is_active && !memberIds.includes(u.id));
+  const otherSchedules = (schedules.data?.items ?? []).filter((s) => s.id !== schedule?.id);
+  const labelOf = (s: Schedule) => `${s.subject_code} · ${DAYS[s.day_of_week]} ${s.start_time.slice(0, 5)} (${s.roster_size})`;
 
-  const apply = (result: { ok: true } | { ok: false; error: string }, okMessage?: string) => {
-    if (!result.ok) return setError(result.error);
+  const save = (ids: string[]) => {
+    if (!schedule) return;
     setError(null);
-    if (okMessage) toast.success(okMessage);
+    putRoster.mutate({ scheduleId: schedule.id, user_ids: ids }, { onError: (e) => setError(errorMessage(e)) });
+  };
+
+  const copy = () => {
+    if (!schedule) return;
+    setError(null);
+    copyRoster.mutate(
+      { fromScheduleId: copyFrom, toScheduleId: schedule.id },
+      { onSuccess: () => toast.success('Students copied'), onError: (e) => setError(errorMessage(e)) },
+    );
   };
 
   const close = () => {
@@ -61,7 +72,7 @@ export const RosterDrawer: React.FC<{ schedule: ClassSchedule | null; onClose: (
       isOpen={schedule !== null}
       onClose={close}
       title={schedule ? `Roster: ${schedule.subject_code}` : 'Roster'}
-      subtitle={schedule ? `${DAYS[schedule.day_of_week]} ${schedule.start_time} – ${schedule.end_time} · ${members.length} enrolled` : ''}
+      subtitle={schedule ? `${DAYS[schedule.day_of_week]} ${schedule.start_time.slice(0, 5)} – ${schedule.end_time.slice(0, 5)} · ${members.length} enrolled` : ''}
     >
       {schedule && (
         <div className="space-y-5 text-xs">
@@ -80,41 +91,51 @@ export const RosterDrawer: React.FC<{ schedule: ClassSchedule | null; onClose: (
             <label htmlFor="roster-search" className="block font-semibold text-ink-secondary">
               Add students
             </label>
-            <InputGroup className="bg-surface border-outline h-8">
-              <InputGroupAddon align="inline-start">
-                <Search className="w-3.5 h-3.5 text-ink-muted" />
-              </InputGroupAddon>
-              <InputGroupInput
-                id="roster-search"
-                type="text"
-                placeholder="Search name or student ID..."
-                value={query}
-                onChange={(e) => setQuery(e.target.value)}
-                className="text-xs text-ink placeholder:text-ink-muted"
-              />
-            </InputGroup>
-            {q && suggestions.length === 0 && <p className="text-ink-muted">No matching students outside this roster.</p>}
-            {suggestions.length > 0 && (
-              <ul className="rounded-lg border border-hairline divide-y divide-hairline">
-                {suggestions.map((u) => (
-                  <li key={u.id} className="flex items-center justify-between gap-2 px-3 py-2">
-                    <span className="truncate">
-                      <span className="font-medium text-ink">{u.full_name}</span>{' '}
-                      <span className="font-mono text-ink-muted">{u.student_id}</span>
-                    </span>
-                    <Button
-                      variant="subtle"
-                      size="sm"
-                      className="text-xs gap-1"
-                      aria-label={`Add ${u.full_name}`}
-                      onClick={() => apply(setRoster(schedule.id, [...memberIds, u.id]))}
-                    >
-                      <Plus className="w-3 h-3" />
-                      Add
-                    </Button>
-                  </li>
-                ))}
-              </ul>
+            {isCustodian ? (
+              <>
+                <InputGroup className="bg-surface border-outline h-8">
+                  <InputGroupAddon align="inline-start">
+                    <Search className="w-3.5 h-3.5 text-ink-muted" />
+                  </InputGroupAddon>
+                  <InputGroupInput
+                    id="roster-search"
+                    type="text"
+                    placeholder="Search name or student ID..."
+                    value={query}
+                    onChange={(e) => setQuery(e.target.value)}
+                    className="text-xs text-ink placeholder:text-ink-muted"
+                  />
+                </InputGroup>
+                {search.isError && <p className="text-status-red-text">{errorMessage(search.error)}</p>}
+                {debounced && search.isSuccess && suggestions.length === 0 && (
+                  <p className="text-ink-muted">No matching students outside this roster.</p>
+                )}
+                {suggestions.length > 0 && (
+                  <ul className="rounded-lg border border-hairline divide-y divide-hairline">
+                    {suggestions.map((u) => (
+                      <li key={u.id} className="flex items-center justify-between gap-2 px-3 py-2">
+                        <span className="truncate">
+                          <span className="font-medium text-ink">{u.full_name}</span>{' '}
+                          <span className="font-mono text-ink-muted">{u.student_id}</span>
+                        </span>
+                        <Button
+                          variant="subtle"
+                          size="sm"
+                          className="text-xs gap-1"
+                          aria-label={`Add ${u.full_name}`}
+                          disabled={putRoster.isPending}
+                          onClick={() => save([...memberIds, u.id])}
+                        >
+                          <Plus className="w-3 h-3" />
+                          Add
+                        </Button>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </>
+            ) : (
+              <p className="text-ink-muted">Ask the lab custodian to add students to this class. You can remove students or copy a roster here.</p>
             )}
           </div>
 
@@ -142,13 +163,7 @@ export const RosterDrawer: React.FC<{ schedule: ClassSchedule | null; onClose: (
                     </SelectContent>
                   </Select>
                 </div>
-                <Button
-                  variant="subtle"
-                  size="sm"
-                  className="text-xs gap-1.5"
-                  disabled={!copyFrom}
-                  onClick={() => apply(copyRoster(copyFrom, schedule.id), 'Students copied')}
-                >
+                <Button variant="subtle" size="sm" className="text-xs gap-1.5" disabled={!copyFrom || copyRoster.isPending} onClick={copy}>
                   <Copy className="w-3 h-3" />
                   Copy
                 </Button>
@@ -158,7 +173,11 @@ export const RosterDrawer: React.FC<{ schedule: ClassSchedule | null; onClose: (
 
           <div className="space-y-2">
             <div className="font-semibold text-ink-secondary">Enrolled ({members.length})</div>
-            {members.length === 0 ? (
+            {roster.isPending ? (
+              <p className="text-ink-muted">Loading roster...</p>
+            ) : roster.isError ? (
+              <p className="text-status-red-text">{errorMessage(roster.error)}</p>
+            ) : members.length === 0 ? (
               <p className="text-ink-muted italic">No one yet. This class is open to every student.</p>
             ) : (
               <ul className="rounded-lg border border-hairline divide-y divide-hairline max-h-80 overflow-y-auto">
@@ -167,13 +186,13 @@ export const RosterDrawer: React.FC<{ schedule: ClassSchedule | null; onClose: (
                     <span className="truncate">
                       <span className="font-medium text-ink">{u.full_name}</span>{' '}
                       <span className="font-mono text-ink-muted">{u.student_id}</span>
-                      {!isActive(u) && <span className="ml-1.5 text-status-amber-text">inactive</span>}
                     </span>
                     <Button
                       variant="ghost"
                       size="icon-sm"
                       aria-label={`Remove ${u.full_name}`}
-                      onClick={() => apply(setRoster(schedule.id, memberIds.filter((id) => id !== u.id)))}
+                      disabled={putRoster.isPending}
+                      onClick={() => save(memberIds.filter((id) => id !== u.id))}
                     >
                       <X className="size-3.5" />
                     </Button>

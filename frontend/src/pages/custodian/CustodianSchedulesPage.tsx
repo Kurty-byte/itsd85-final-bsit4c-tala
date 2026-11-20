@@ -1,5 +1,7 @@
 import React, { useState } from 'react';
-import { useSmartLabStore } from '../../store/useSmartLabStore';
+import { errorMessage } from '@/lib/api';
+import { useLab } from '@/lib/lab';
+import { useCreateSchedule, useDeleteSchedule, useSchedules, useUpdateSchedule, useUsers, type ScheduleInput } from '@/lib/queries';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Field, FieldLabel } from '@/components/ui/field';
@@ -13,11 +15,8 @@ import {
   SelectValue,
 } from '@/components/ui/select';
 import { TablePagination } from '@/components/app/table-pagination';
-import { usePagination } from '../../lib/usePagination';
 import { Modal } from '@/components/app/modal';
 import { RosterDrawer } from '@/components/app/roster-drawer';
-import { rosterOf } from '../../lib/admin';
-import { findActiveSchedule, type ScheduleInput } from '../../lib/schedule';
 import { useNow } from '../../lib/useNow';
 import {
   Table,
@@ -28,39 +27,61 @@ import {
   TableCell,
 } from '../../components/ui/table';
 import { Alert, AlertDescription } from '../../components/ui/alert';
+import { Badge } from '@/components/ui/badge';
+import { Spinner } from '@/components/ui/spinner';
+import { TableSkeleton } from '@/components/app/skeletons';
+import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from '@/components/ui/empty';
 import { toast } from 'sonner';
-import type { ClassSchedule } from '../../types/domain';
+import type { Schedule } from '../../types/api';
 import { Clock, User, Plus, Pencil, Trash2, Users } from 'lucide-react';
 
-export const CustodianSchedulesPage: React.FC = () => {
-  const { state, currentLab, addSchedule, updateSchedule, deleteSchedule } = useSmartLabStore();
-  // Schedules for this lab
-  const labSchedules = state.schedules.filter((s) => s.lab_id === currentLab.id);
-  const dayNames = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
-  const { page, setPage, pageItems, totalPages, total, from, to, pageSize, setPageSize } = usePagination(labSchedules, 5);
-  const now = useNow();
-  const instructors = state.users.filter((u) => u.role === 'INSTRUCTOR');
-  const activeScheduleId = findActiveSchedule(labSchedules, currentLab.id, now)?.id;
+type FormInput = Omit<ScheduleInput, 'lab_id'>;
+const dayNames = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 
-  // Add / edit form and delete confirmation
-  const emptyForm: ScheduleInput = {
+export const CustodianSchedulesPage: React.FC = () => {
+  const { currentLab } = useLab();
+  if (!currentLab) return <p className="text-xs text-ink-muted">No laboratory available.</p>;
+  return <SchedulesView lab={currentLab} />;
+};
+
+const SchedulesView: React.FC<{ lab: { id: string; room_name: string } }> = ({ lab: currentLab }) => {
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSizeState] = useState(5);
+  const schedulesQuery = useSchedules({ lab_id: currentLab.id, limit: pageSize, offset: (page - 1) * pageSize });
+  const instructorsQuery = useUsers({ role: 'INSTRUCTOR', limit: 200 });
+  const createSchedule = useCreateSchedule();
+  const updateSchedule = useUpdateSchedule();
+  const deleteSchedule = useDeleteSchedule();
+
+  const pageItems = schedulesQuery.data?.items ?? [];
+  const total = schedulesQuery.data?.total ?? 0;
+  const totalPages = Math.max(1, Math.ceil(total / pageSize));
+  const from = total === 0 ? 0 : (page - 1) * pageSize + 1;
+  const to = Math.min(total, page * pageSize);
+  const setPageSize = (n: number) => { setPageSizeState(n); setPage(1); };
+  const instructors = instructorsQuery.data?.items ?? [];
+  const nowDate = new Date(useNow());
+  const nowTime = `${String(nowDate.getHours()).padStart(2, '0')}:${String(nowDate.getMinutes()).padStart(2, '0')}:00`;
+  const isActiveNow = (s: Schedule) => s.day_of_week === nowDate.getDay() && s.start_time <= nowTime && nowTime < s.end_time;
+
+  const emptyForm: FormInput = {
     instructor_id: instructors[0]?.id ?? '',
     subject_code: '',
     day_of_week: new Date().getDay(),
     start_time: '08:00',
     end_time: '12:00',
   };
-  const [form, setForm] = useState<{ id: string | null; input: ScheduleInput } | null>(null);
+  const [form, setForm] = useState<{ id: string | null; input: FormInput } | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
-  const [rosterTarget, setRosterTarget] = useState<ClassSchedule | null>(null);
-  const [deleteTarget, setDeleteTarget] = useState<ClassSchedule | null>(null);
+  const [rosterTarget, setRosterTarget] = useState<Schedule | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<Schedule | null>(null);
   const [deleteError, setDeleteError] = useState<string | null>(null);
 
   const openAdd = () => {
     setFormError(null);
     setForm({ id: null, input: emptyForm });
   };
-  const openEdit = (sched: ClassSchedule) => {
+  const openEdit = (sched: Schedule) => {
     setFormError(null);
     setForm({
       id: sched.id,
@@ -73,31 +94,40 @@ export const CustodianSchedulesPage: React.FC = () => {
       },
     });
   };
-  const setField = <K extends keyof ScheduleInput>(key: K, value: ScheduleInput[K]) =>
+  const setField = <K extends keyof FormInput>(key: K, value: FormInput[K]) =>
     setForm((f) => (f ? { ...f, input: { ...f.input, [key]: value } } : f));
   const handleSubmitForm = (e: React.FormEvent) => {
     e.preventDefault();
     if (!form) return;
-    const result = form.id
-      ? updateSchedule(form.id, form.input)
-      : addSchedule(currentLab.id, form.input);
-    if (!result.ok) {
-      setFormError(result.error);
-      return;
-    }
-    toast.success(form.id ? 'Schedule updated' : 'Schedule added');
-    setForm(null);
+    const body: ScheduleInput = { lab_id: currentLab.id, ...form.input };
+    const wasEdit = Boolean(form.id);
+    const opts = {
+      onSuccess: () => { toast.success(wasEdit ? 'Schedule updated' : 'Schedule added'); setForm(null); },
+      onError: (err: unknown) => setFormError(errorMessage(err)),
+    };
+    if (form.id) updateSchedule.mutate({ id: form.id, ...body }, opts);
+    else createSchedule.mutate(body, opts);
   };
   const handleConfirmDelete = () => {
     if (!deleteTarget) return;
-    const result = deleteSchedule(deleteTarget.id);
-    if (!result.ok) {
-      setDeleteError(result.error);
-      return;
-    }
-    toast.success('Schedule deleted');
-    setDeleteTarget(null);
+    deleteSchedule.mutate(deleteTarget.id, {
+      onSuccess: () => { toast.success('Schedule deleted'); setDeleteTarget(null); },
+      onError: (err) => { setDeleteError(errorMessage(err)); toast.error(errorMessage(err)); },
+    });
   };
+
+  if (schedulesQuery.isPending)
+    return (
+      <Card className="border border-hairline shadow-sm overflow-hidden">
+        <TableSkeleton rows={5} cols={6} />
+      </Card>
+    );
+  if (schedulesQuery.isError)
+    return (
+      <Alert variant="destructive" className="py-2 px-3">
+        <AlertDescription className="text-xs">{errorMessage(schedulesQuery.error)}</AlertDescription>
+      </Alert>
+    );
 
 
   return (
@@ -129,6 +159,18 @@ export const CustodianSchedulesPage: React.FC = () => {
               </TableRow>
             </TableHeader>
             <TableBody className="divide-y divide-hairline">
+              {pageItems.length === 0 && (
+                <TableRow>
+                  <TableCell colSpan={6}>
+                    <Empty className="py-10">
+                      <EmptyHeader>
+                        <EmptyTitle className="font-semibold text-ink text-sm">No class schedules yet</EmptyTitle>
+                        <EmptyDescription className="text-xs text-ink-muted">Use Add Schedule to create the first class slot.</EmptyDescription>
+                      </EmptyHeader>
+                    </Empty>
+                  </TableCell>
+                </TableRow>
+              )}
               {pageItems.map((sched) => (
                 <TableRow key={sched.id} className="hover:bg-surface-low/60 transition-colors">
                   <TableCell className="py-3 px-4 font-semibold text-ink">
@@ -149,19 +191,15 @@ export const CustodianSchedulesPage: React.FC = () => {
                   <TableCell className="py-3 px-4 font-mono text-ink">
                     <span className="flex items-center gap-1.5 text-action font-medium">
                       <Clock className="w-3.5 h-3.5" />
-                      {sched.start_time} – {sched.end_time}
+                      {sched.start_time.slice(0, 5)} – {sched.end_time.slice(0, 5)}
                     </span>
                   </TableCell>
 
                   <TableCell className="py-3 px-4">
-                    {sched.id === activeScheduleId ? (
-                      <span className="px-2 py-0.5 rounded-full text-xs font-semibold bg-status-teal-bg text-status-teal-text border border-status-teal-dot/30">
-                        Active now
-                      </span>
+                    {isActiveNow(sched) ? (
+                      <Badge variant="secondary" className="bg-status-teal-bg text-status-teal-text">Active now</Badge>
                     ) : (
-                      <span className="px-2 py-0.5 rounded-full text-xs font-semibold bg-status-slate-bg text-status-slate-text border border-status-slate-dot/20">
-                        Scheduled
-                      </span>
+                      <Badge variant="secondary" className="bg-status-slate-bg text-status-slate-text">Scheduled</Badge>
                     )}
                   </TableCell>
 
@@ -169,7 +207,7 @@ export const CustodianSchedulesPage: React.FC = () => {
                     <div className="flex justify-end gap-1">
                       <Button variant="subtle" size="sm" className="text-xs gap-1.5" onClick={() => setRosterTarget(sched)}>
                         <Users className="w-3 h-3 text-action" />
-                        Roster ({rosterOf(state.enrollments, sched.id).length})
+                        Roster ({sched.roster_size})
                       </Button>
                       <Button
                         variant="ghost"
@@ -211,7 +249,7 @@ export const CustodianSchedulesPage: React.FC = () => {
         </Card>
       </div>
 
-      <RosterDrawer schedule={rosterTarget && state.schedules.find((x) => x.id === rosterTarget.id) ? rosterTarget : null} onClose={() => setRosterTarget(null)} />
+      <RosterDrawer schedule={rosterTarget} onClose={() => setRosterTarget(null)} />
 
       <Modal
         isOpen={form !== null}
@@ -320,7 +358,7 @@ export const CustodianSchedulesPage: React.FC = () => {
               <Button type="button" variant="subtle" size="sm" onClick={() => setForm(null)}>
                 Cancel
               </Button>
-              <Button type="submit" variant="primary" size="sm">
+              <Button type="submit" variant="primary" size="sm" disabled={createSchedule.isPending || updateSchedule.isPending}>
                 {form.id ? 'Save changes' : 'Add schedule'}
               </Button>
             </div>
@@ -345,7 +383,8 @@ export const CustodianSchedulesPage: React.FC = () => {
             <Button type="button" variant="subtle" size="sm" onClick={() => setDeleteTarget(null)}>
               Cancel
             </Button>
-            <Button type="button" variant="danger" size="sm" onClick={handleConfirmDelete}>
+            <Button type="button" variant="danger" size="sm" disabled={deleteSchedule.isPending} onClick={handleConfirmDelete}>
+              {deleteSchedule.isPending && <Spinner />}
               Delete schedule
             </Button>
           </div>

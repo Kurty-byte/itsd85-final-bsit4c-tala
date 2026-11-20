@@ -20,6 +20,7 @@ export const FilterChip: React.FC<FilterChipProps> = ({
     <button
       type="button"
       onClick={onClick}
+      aria-pressed={active}
       className={cn(
         'inline-flex items-center text-xs font-medium h-7 px-2.5 rounded transition-colors duration-150 border cursor-pointer select-none',
         active

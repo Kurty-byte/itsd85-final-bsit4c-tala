@@ -1,54 +1,37 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { useNavigate } from 'react-router';
 import jsQR from 'jsqr';
-import { useSmartLabStore } from '../../store/useSmartLabStore';
+import { useSessions, useClaimSeat } from '../../lib/queries';
+import { useLab } from '../../lib/lab';
+import { errorMessage } from '../../lib/api';
 import { calculateHaversineMeters } from '../../lib/geo';
 import { Button } from '@/components/ui/button';
-import { Spinner } from '@/components/ui/spinner';
 import { StatusBadge } from '@/components/app/status-badge';
-import { isDemo } from '../../lib/utils';
 import { Alert, AlertDescription } from '@/components/ui/alert';
-import { Collapsible, CollapsibleTrigger, CollapsibleContent } from '@/components/ui/collapsible';
-import {
-  Select,
-  SelectTrigger,
-  SelectValue,
-  SelectContent,
-  SelectGroup,
-  SelectItem,
-} from '@/components/ui/select';
+import { Badge } from '@/components/ui/badge';
+import { Skeleton } from '@/components/ui/skeleton';
 import { toast } from 'sonner';
-import {
-  Camera,
-  MapPin,
-  AlertCircle,
-  ChevronDown,
-  ChevronUp,
-  Cpu,
-  Monitor,
-  RefreshCw,
-} from 'lucide-react';
+import { Camera, MapPin, AlertCircle, RefreshCw } from 'lucide-react';
 
 export const StudentScanPage: React.FC = () => {
   const navigate = useNavigate();
-  const {
-    state,
-    currentLab,
-    activeStudentSession,
-    claimWorkstation,
-  } = useSmartLabStore();
+  const { currentLab } = useLab();
+  const sessionsQ = useSessions({ me: true, active: true, limit: 1 }, { refetchInterval: 5000 });
+  const activeStudentSession = sessionsQ.data?.items[0];
+  const claim = useClaimSeat();
 
   const videoRef = useRef<HTMLVideoElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
 
   const [hasCameraPermission, setHasCameraPermission] = useState<boolean | null>(null);
-  const [cameraError, setCameraError] = useState<string | null>(null);
-  const [isProcessingClaim, setIsProcessingClaim] = useState(false);
+    const [isProcessingClaim, setIsProcessingClaim] = useState(false);
   const [claimError, setClaimError] = useState<string | null>(null);
   const [claimSuccess, setClaimSuccess] = useState<string | null>(null);
   const [retryKey, setRetryKey] = useState(0);
+  const [cameraReason, setCameraReason] = useState<'denied' | 'no-device' | 'insecure' | 'other'>('other');
+  const [gpsError, setGpsError] = useState<'denied' | 'unavailable' | null>(null);
+  const [gpsKey, setGpsKey] = useState(0);
   const [waitingForGps, setWaitingForGps] = useState(false);
-  const demo = isDemo();
   const canClaim = activeStudentSession?.status === 'PENDING_SEAT';
 
   // GPS Pre-check state
@@ -60,8 +43,8 @@ export const StudentScanPage: React.FC = () => {
     inGeofence: boolean;
     hasFix: boolean;
   }>({
-    lat: currentLab.location_lat,
-    lng: currentLab.location_lng,
+    lat: 0,
+    lng: 0,
     distanceM: 0,
     inGeofence: false,
     hasFix: false,
@@ -79,20 +62,15 @@ export const StudentScanPage: React.FC = () => {
     busyRef.current = isProcessingClaim || !!claimSuccess;
   }, [isProcessingClaim, claimSuccess]);
 
-  // Dev / Testing Preset Drawer
-  const [showDevDrawer, setShowDevDrawer] = useState(false);
-  const [selectedMockPcId, setSelectedMockPcId] = useState<string>(
-    state.workstations.find((w) => w.status === 'AVAILABLE')?.id || '',
-  );
-  const [simulatedGpsPreset, setSimulatedGpsPreset] = useState<'inside' | 'outside'>('inside');
-
   // Watch Real Browser Geolocation
   // Only read location while a claim is possible (RA 10173: no background tracking).
   useEffect(() => {
-    if (!canClaim || !('geolocation' in navigator)) return;
+    if (!canClaim || !currentLab) return;
+    if (!('geolocation' in navigator)) return;
 
     const watchId = navigator.geolocation.watchPosition(
       (pos) => {
+        setGpsError(null);
         const lat = pos.coords.latitude;
         const lng = pos.coords.longitude;
         const dist = calculateHaversineMeters(
@@ -111,12 +89,15 @@ export const StudentScanPage: React.FC = () => {
         });
       },
       // Denied or unavailable: no fix, so scans are not claimed (no fake position).
-      () => setCurrentGps((prev) => ({ ...prev, inGeofence: false, hasFix: false })),
+      (err) => {
+        setGpsError(err.code === err.PERMISSION_DENIED ? 'denied' : 'unavailable');
+        setCurrentGps((prev) => ({ ...prev, inGeofence: false, hasFix: false }));
+      },
       { enableHighAccuracy: true, timeout: 10000 },
     );
 
     return () => navigator.geolocation.clearWatch(watchId);
-  }, [currentLab, canClaim]);
+  }, [currentLab, canClaim, gpsKey]);
 
   // Handle Workstation Claim Execution
   const processQrToken = useCallback(
@@ -132,23 +113,21 @@ export const StudentScanPage: React.FC = () => {
       }
 
       try {
-        await claimWorkstation(activeStudentSession.id, token, lat, lng);
+        await claim.mutateAsync({ id: activeStudentSession.id, qr_token: token, lat, lng });
         setClaimSuccess('Workstation claimed successfully!');
         toast.success('Workstation claimed successfully!');
         setTimeout(() => {
           navigate('/student');
         }, 1200);
       } catch (err: unknown) {
-        if (err instanceof Error) {
-          setClaimError(err.message);
-        } else {
-          setClaimError('Failed to claim workstation');
-        }
+        const msg = errorMessage(err);
+        setClaimError(msg);
+        toast.error(msg);
         lastFailRef.current = { token, at: Date.now() };
         setIsProcessingClaim(false);
       }
     },
-    [activeStudentSession, claimWorkstation, isProcessingClaim, navigate],
+    [activeStudentSession, claim, isProcessingClaim, navigate],
   );
 
   useEffect(() => {
@@ -163,8 +142,12 @@ export const StudentScanPage: React.FC = () => {
 
     const startCamera = async () => {
       try {
-        setCameraError(null);
         setHasCameraPermission(null);
+        if (!window.isSecureContext || !navigator.mediaDevices?.getUserMedia) {
+          setCameraReason('insecure');
+          setHasCameraPermission(false);
+          return;
+        }
         stream = await navigator.mediaDevices.getUserMedia({
           video: { facingMode: 'environment', width: { ideal: 640 }, height: { ideal: 640 } },
           audio: false,
@@ -176,13 +159,10 @@ export const StudentScanPage: React.FC = () => {
           await videoRef.current.play();
           setHasCameraPermission(true);
         }
-      } catch (err: unknown) {
+      } catch (err) {
+        const name = err instanceof DOMException ? err.name : '';
+        setCameraReason(name === 'NotAllowedError' || name === 'SecurityError' ? 'denied' : name === 'NotFoundError' || name === 'OverconstrainedError' ? 'no-device' : 'other');
         setHasCameraPermission(false);
-        if (err instanceof Error) {
-          setCameraError(err.message);
-        } else {
-          setCameraError('Camera access denied or unavailable on this device.');
-        }
       }
     };
 
@@ -238,39 +218,25 @@ export const StudentScanPage: React.FC = () => {
     };
   }, [canClaim, retryKey]);
 
-  // Handle Mock Scan from Dev Drawer
-  const handleMockScanClaim = () => {
-    const ws = state.workstations.find((w) => w.id === selectedMockPcId);
-    if (!ws) return;
-
-    let testLat = currentLab.location_lat;
-    let testLng = currentLab.location_lng;
-
-    if (simulatedGpsPreset === 'inside') {
-      testLat += 0.00008; // ~12 meters away
-      testLng += 0.00008;
-    } else {
-      testLat += 0.00085; // ~130 meters away (exceeds 50m geofence!)
-      testLng += 0.00085;
-    }
-
-    processQrToken(ws.qr_token, testLat, testLng);
-  };
-
   return (
     <div className="p-4 space-y-4 font-sans">
+      {sessionsQ.isPending && <Skeleton className="h-16 w-full rounded-xl" />}
+      {sessionsQ.isError && (
+        <Alert variant="destructive" className="py-2.5 px-3">
+          <AlertCircle className="size-4 shrink-0 text-status-red-dot" />
+          <AlertDescription className="text-xs">{errorMessage(sessionsQ.error)}</AlertDescription>
+        </Alert>
+      )}
       <div className="flex items-center justify-end">
         {activeStudentSession ? (
           <StatusBadge status={activeStudentSession.status} className="font-sans" />
         ) : (
-          <span className="text-xs font-medium text-status-amber-text bg-status-amber-bg px-2 py-0.5 rounded-full">
-            Not Checked In
-          </span>
+          <Badge variant="secondary" className="bg-status-amber-bg text-status-amber-text">Not Checked In</Badge>
         )}
       </div>
 
       {/* Real-time GPS Pre-check Pill (FR-10 Data Privacy) */}
-      {canClaim && (
+      {canClaim && currentLab && (
         <div className="p-3 rounded-xl bg-surface border border-hairline flex items-center gap-3 shadow-xs">
           <MapPin
             className={`size-5 shrink-0 ${
@@ -286,23 +252,38 @@ export const StudentScanPage: React.FC = () => {
               <span className="text-xs text-ink-muted"> · max {currentLab.geofence_radius_m} m</span>
             </div>
           </div>
-          <span
-            className={`shrink-0 whitespace-nowrap px-2.5 py-1 rounded-full text-xs font-semibold ${
-              currentGps.inGeofence
-                ? 'bg-status-teal-bg text-status-teal-text'
-                : 'bg-status-red-bg text-status-red-text'
+          <Badge
+            variant="secondary"
+            className={`shrink-0 whitespace-nowrap ${
+              currentGps.inGeofence ? 'bg-status-teal-bg text-status-teal-text' : 'bg-status-red-bg text-status-red-text'
             }`}
           >
             {!currentGps.hasFix ? 'Location needed' : currentGps.inGeofence ? 'In the lab' : 'Too far from lab'}
-          </span>
+          </Badge>
         </div>
+      )}
+
+      {canClaim && (gpsError || !('geolocation' in navigator)) && (
+        <Alert variant="destructive" className="py-2.5 px-3">
+          <MapPin className="size-4 shrink-0" />
+          <AlertDescription className="text-sm space-y-2">
+            <p>
+              {gpsError === 'denied'
+                ? 'Location is blocked. Allow location for this site in your browser settings, then try again.'
+                : 'Your location could not be read. Move near a window or check that location is turned on.'}
+            </p>
+            <Button variant="outline" className="h-11 px-4" onClick={() => { setGpsError(null); setGpsKey((k) => k + 1); }}>
+              Retry location
+            </Button>
+          </AlertDescription>
+        </Alert>
       )}
 
       {/* Claim Errors & Alerts */}
       {claimError && (
         <Alert variant="destructive" className="py-2.5 px-3">
           <AlertCircle className="size-4 shrink-0 text-status-red-dot" />
-          <AlertDescription className="text-xs">{claimError}</AlertDescription>
+          <AlertDescription className="text-sm">{claimError}</AlertDescription>
         </Alert>
       )}
 
@@ -312,9 +293,7 @@ export const StudentScanPage: React.FC = () => {
             {!activeStudentSession
               ? 'Tap your card at the door kiosk first.'
               : activeStudentSession.status === 'OCCUPIED'
-                ? `You're seated at PC-${String(
-                    state.workstations.find((w) => w.id === activeStudentSession.workstation_id)?.pc_number ?? '',
-                  ).padStart(2, '0')}.`
+                ? `You're seated at PC-${String(activeStudentSession.pc_number ?? '').padStart(2, '0')}.`
                 : activeStudentSession.status === 'AWAITING_TIMEOUT'
                   ? 'Class has ended. Confirm your exit on the Session tab.'
                   : 'Nothing to scan right now.'}
@@ -357,20 +336,19 @@ export const StudentScanPage: React.FC = () => {
         {hasCameraPermission === false && (
           <div className="absolute inset-0 bg-navy p-6 flex flex-col items-center justify-center text-center text-white space-y-3 z-10">
             <Camera className="size-10 text-action" />
-            <div className="font-semibold text-sm">Camera is off</div>
-            <p className="text-xs text-white/80 max-w-xs leading-relaxed">
-              {demo && cameraError
-                ? cameraError
-                : 'Camera access is blocked. Allow camera for this site in your browser settings, then try again.'}
+            <div className="font-semibold text-base">Camera is off</div>
+            <p className="text-sm text-white/80 max-w-xs leading-relaxed">
+              {cameraReason === 'denied'
+                ? 'Camera access is blocked. Allow camera for this site in your browser settings, then try again.'
+                : cameraReason === 'no-device'
+                  ? 'No camera was found on this device. Use a phone or a device with a rear camera.'
+                  : cameraReason === 'insecure'
+                    ? 'The camera needs a secure (HTTPS) connection. Open SmartLab through its https address.'
+                    : 'The camera could not start. Close other apps that use it, then try again.'}
             </p>
-            <Button variant="accent" size="sm" onClick={() => setRetryKey((k) => k + 1)} className="mt-2">
+            <Button variant="accent" onClick={() => setRetryKey((k) => k + 1)} className="mt-2 h-11 px-5">
               Try again
             </Button>
-            {demo && (
-              <Button variant="accent" size="sm" onClick={() => setShowDevDrawer(true)}>
-                Use Workstation Simulator
-              </Button>
-            )}
           </div>
         )}
 
@@ -389,105 +367,11 @@ export const StudentScanPage: React.FC = () => {
         )}
       </div>
 
-      <div className="text-center text-xs text-ink-muted">
+      <div className="text-center text-sm text-ink-muted">
         Position the camera over the static QR code sticker on the PC terminal.
       </div>
       </>)}
 
-      {/* Dev / Simulator Drawer (Allows testing without physical QR sticker on desktop) */}
-      {demo && <Collapsible
-        open={showDevDrawer}
-        onOpenChange={setShowDevDrawer}
-        className="border border-hairline rounded-xl bg-surface overflow-hidden shadow-xs"
-      >
-        <CollapsibleTrigger className="w-full px-4 py-2.5 bg-surface-low/60 flex items-center justify-between text-xs font-semibold text-ink-secondary hover:text-ink cursor-pointer">
-          <span className="flex items-center gap-1.5">
-            <Cpu className="size-3.5 text-action" />
-            Desktop Test Drawer (Select PC & Mock GPS)
-          </span>
-          {showDevDrawer ? <ChevronUp className="size-4" /> : <ChevronDown className="size-4" />}
-        </CollapsibleTrigger>
-
-        <CollapsibleContent className="p-4 space-y-3 border-t border-hairline bg-surface">
-          <div className="space-y-1">
-            <label className="block text-xs font-medium text-ink-secondary">
-              Select Workstation to Claim
-            </label>
-            <Select
-              value={selectedMockPcId}
-              onValueChange={(val) => {
-                if (val) setSelectedMockPcId(val);
-              }}
-            >
-              <SelectTrigger className="w-full h-8 text-xs bg-surface border-outline">
-                <SelectValue placeholder="Choose Workstation">
-                  {(id: string) => {
-                    const ws = state.workstations.find((w) => w.id === id);
-                    return ws ? `PC-${ws.pc_number.toString().padStart(2, '0')}` : 'Choose Workstation';
-                  }}
-                </SelectValue>
-              </SelectTrigger>
-              <SelectContent>
-                <SelectGroup>
-                  {state.workstations.map((ws) => (
-                    <SelectItem
-                      key={ws.id}
-                      value={ws.id}
-                      disabled={ws.status !== 'AVAILABLE'}
-                    >
-                      PC-{ws.pc_number.toString().padStart(2, '0')} [{ws.status}]
-                      {ws.status !== 'AVAILABLE' ? ' - Occupied/Maint' : ''}
-                    </SelectItem>
-                  ))}
-                </SelectGroup>
-              </SelectContent>
-            </Select>
-          </div>
-
-          <div className="space-y-1">
-            <label className="block text-xs font-medium text-ink-secondary">
-              Simulated Geolocation Radius
-            </label>
-            <div className="grid grid-cols-2 gap-2">
-              <button
-                type="button"
-                onClick={() => setSimulatedGpsPreset('inside')}
-                className={`p-2 text-xs rounded-lg border text-left flex flex-col items-start gap-0.5 cursor-pointer transition-colors ${
-                  simulatedGpsPreset === 'inside'
-                    ? 'bg-status-teal-bg text-status-teal-text border-status-teal-dot'
-                    : 'bg-surface text-ink-secondary border-outline hover:bg-surface-low'
-                }`}
-              >
-                <div className="font-semibold">Inside lab</div>
-                <div className="text-xs opacity-80">~12 m away</div>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setSimulatedGpsPreset('outside')}
-                className={`p-2 text-xs rounded-lg border text-left flex flex-col items-start gap-0.5 cursor-pointer transition-colors ${
-                  simulatedGpsPreset === 'outside'
-                    ? 'bg-status-red-bg text-status-red-text border-status-red-dot'
-                    : 'bg-surface text-ink-secondary border-outline hover:bg-surface-low'
-                }`}
-              >
-                <div className="font-semibold">Outside geofence</div>
-                <div className="text-xs opacity-80">~130 m away, flagged</div>
-              </button>
-            </div>
-          </div>
-
-          <Button
-            variant="primary"
-            onClick={handleMockScanClaim}
-            disabled={!selectedMockPcId || isProcessingClaim}
-            className="w-full text-xs mt-1"
-          >
-            {isProcessingClaim ? <Spinner className="size-3.5" /> : <Monitor className="size-3.5" />}
-            Simulate Claim on Selected PC
-          </Button>
-        </CollapsibleContent>
-      </Collapsible>}
     </div>
   );
 };

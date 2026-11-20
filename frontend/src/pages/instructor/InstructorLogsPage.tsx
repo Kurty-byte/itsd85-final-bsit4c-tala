@@ -1,392 +1,226 @@
+import { Label } from '@/components/ui/label';
+import { Input } from '@/components/ui/input';
+import { Skeleton } from '@/components/ui/skeleton';
+import { TableSkeleton } from '@/components/app/skeletons';
 import React, { useState } from 'react';
-import { useSmartLabStore } from '../../store/useSmartLabStore';
 import { Button } from '@/components/ui/button';
 import { StatusBadge } from '@/components/app/status-badge';
-import { FilterChip } from '@/components/app/filter-chip';
 import { TablePagination } from '@/components/app/table-pagination';
-import { usePagination } from '../../lib/usePagination';
 import { Card } from '@/components/ui/card';
-import {
-  Table,
-  TableHeader,
-  TableBody,
-  TableHead,
-  TableRow,
-  TableCell,
-} from '../../components/ui/table';
-import {
-  Select,
-  SelectTrigger,
-  SelectValue,
-  SelectContent,
-  SelectGroup,
-  SelectItem,
-} from '../../components/ui/select';
-import {
-  InputGroup,
-  InputGroupAddon,
-  InputGroupInput,
-} from '../../components/ui/input-group';
-import {
-  Empty,
-  EmptyHeader,
-  EmptyMedia,
-  EmptyTitle,
-  EmptyDescription,
-} from '../../components/ui/empty';
+import { Table, TableHeader, TableBody, TableHead, TableRow, TableCell } from '@/components/ui/table';
+import { Select, SelectTrigger, SelectValue, SelectContent, SelectGroup, SelectItem } from '@/components/ui/select';
+import { Empty, EmptyHeader, EmptyMedia, EmptyTitle, EmptyDescription } from '@/components/ui/empty';
 import { toast } from 'sonner';
-import { flagReasonLabel } from '../../lib/utils';
-import {
-  Download,
-  Search,
-  Monitor,
-  FileSpreadsheet,
-} from 'lucide-react';
+import { downloadBlob, errorMessage } from '@/lib/api';
+import { noteLabel } from '@/lib/utils';
+import { exportSessionsCsv, useAbsences, useSchedules, useSessions } from '@/lib/queries';
+import { Download, Monitor, FileSpreadsheet, UserX } from 'lucide-react';
+
+const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+const REASON = { NO_TAP: 'No tap', ABSENT_RESULT: 'Marked absent' } as const;
+
+// Local calendar day as YYYY-MM-DD (toISOString would give the UTC day).
+const todayLocal = () => {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+};
+const time = (iso: string | null) => (iso ? new Date(iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '—');
 
 export const InstructorLogsPage: React.FC = () => {
-  const { state, currentLab } = useSmartLabStore();
+  const [scheduleId, setScheduleId] = useState('ALL');
+  const [from, setFrom] = useState('');
+  const [to, setTo] = useState('');
+  const [absDate, setAbsDate] = useState(todayLocal);
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(10);
+  const [exporting, setExporting] = useState(false);
 
-  const [selectedScheduleId, setSelectedScheduleId] = useState<string>('ALL');
-  const [selectedStatus, setSelectedStatus] = useState<string>('ALL');
-  const [searchQuery, setSearchQuery] = useState('');
+  const schedules = useSchedules({});
+  const filters = { schedule_id: scheduleId === 'ALL' ? undefined : scheduleId, from: from || undefined, to: to || undefined };
+  const sessions = useSessions({ ...filters, limit: pageSize, offset: (page - 1) * pageSize });
+  const absences = useAbsences(filters.schedule_id, absDate || undefined);
 
-  // Class schedules in current lab
-  const labSchedules = state.schedules.filter((s) => s.lab_id === currentLab.id);
-
-  // Sessions in current lab
-  const labSessions = state.sessions.filter((s) => s.lab_id === currentLab.id);
-
-  // Filtered sessions
-  const filteredSessions = labSessions.filter((s) => {
-    if (selectedScheduleId !== 'ALL' && s.schedule_id !== selectedScheduleId) return false;
-    if (selectedStatus !== 'ALL' && s.status !== selectedStatus) return false;
-
-    if (searchQuery) {
-      const q = searchQuery.toLowerCase();
-      const matchName = s.user_name?.toLowerCase().includes(q);
-      const matchId = s.student_id?.toLowerCase().includes(q);
-      const matchPc = s.pc_number?.toString().includes(q);
-      return matchName || matchId || matchPc;
-    }
-
-    return true;
-  });
-
-  // Page size 10; filter changes reset to page 1
-  const { page, setPage, pageItems, totalPages, total, from, to, pageSize, setPageSize } = usePagination(filteredSessions, 10);
-  const changeSchedule = (id: string) => { setSelectedScheduleId(id); setPage(1); };
-  const changeStatus = (status: string) => { setSelectedStatus(status); setPage(1); };
-  const changeSearch = (q: string) => { setSearchQuery(q); setPage(1); };
-
-  // Export CSV Handler (FR-07 Attendance CSV Export)
-  const handleExportCsv = () => {
-    const headers = [
-      'Session ID',
-      'Student ID',
-      'Full Name',
-      'Subject Code',
-      'Laboratory Room',
-      'Workstation PC',
-      'Time In',
-      'Time Out',
-      'Session Status',
-      'Is Flagged',
-      'Flag Reason',
-      'Review Status',
-      'Cadence Delta (ms)',
-      'Geofence Distance (m)',
-    ];
-
-    const rows = filteredSessions.map((s) => [
-      `"${s.id}"`,
-      `"${s.student_id || 'N/A'}"`,
-      `"${s.user_name || 'N/A'}"`,
-      `"${s.subject_code || 'N/A'}"`,
-      `"${s.room_name || currentLab.room_name}"`,
-      `"${s.pc_number ? `PC-${s.pc_number.toString().padStart(2, '0')}` : 'Unseated'}"`,
-      `"${new Date(s.time_in).toLocaleString()}"`,
-      `"${s.time_out ? new Date(s.time_out).toLocaleString() : 'N/A'}"`,
-      `"${s.status}"`,
-      s.is_flagged ? 'TRUE' : 'FALSE',
-      `"${s.flag_reason || 'NONE'}"`,
-      `"${s.review_status}"`,
-      s.cadence_delta_ms || '',
-      s.distance_m || '',
-    ]);
-
-    const csvContent = [headers.join(','), ...rows.map((r) => r.join(','))].join('\n');
-
-    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.href = url;
-    link.setAttribute(
-      'download',
-      `smartlab_attendance_${currentLab.kiosk_id}_${new Date().toISOString().slice(0, 10)}.csv`,
-    );
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
-    URL.revokeObjectURL(url);
-    toast.success('Attendance logs exported to CSV successfully!');
+  const items = sessions.data?.items ?? [];
+  const total = sessions.data?.total ?? 0;
+  const totalPages = Math.max(1, Math.ceil(total / pageSize));
+  const reset = <T,>(set: (v: T) => void) => (v: T) => {
+    set(v);
+    setPage(1);
   };
 
-  // Summary Metrics
-  const totalCompleted = labSessions.filter((s) => s.status === 'COMPLETED').length;
-  const totalOccupied = labSessions.filter((s) => s.status === 'OCCUPIED').length;
-  const totalUnverified = labSessions.filter((s) => s.status === 'UNVERIFIED_EXIT').length;
+  const handleExport = async () => {
+    setExporting(true);
+    try {
+      downloadBlob(await exportSessionsCsv(filters), 'attendance.csv');
+      toast.success('Attendance exported to CSV');
+    } catch (e) {
+      toast.error(errorMessage(e));
+    } finally {
+      setExporting(false);
+    }
+  };
 
   return (
     <div className="space-y-6 max-w-7xl mx-auto font-sans">
-      {/* Header Bar */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-2">
         <div>
-          <h1 className="font-display font-bold text-xl text-ink">
-            Attendance Logs & CSV Export
-          </h1>
+          <h1 className="font-display font-bold text-xl text-ink">Attendance Logs & CSV Export</h1>
           <p className="text-xs text-ink-muted mt-0.5">
-            Filter historical and live attendance records by schedule block and export official CSV reports.
+            Filter attendance records by class and date, check who was absent, and export official CSV reports.
           </p>
         </div>
-
-        <Button
-          variant="primary"
-          onClick={handleExportCsv}
-          className="font-mono text-xs gap-2 shadow-sm self-start sm:self-auto cursor-pointer"
-        >
+        <Button variant="primary" onClick={handleExport} disabled={exporting} className="font-mono text-xs gap-2 shadow-sm self-start sm:self-auto cursor-pointer">
           <Download className="w-3.5 h-3.5" />
-          Export CSV
+          {exporting ? 'Exporting...' : 'Export CSV'}
         </Button>
       </div>
 
-      {/* Metric Counters */}
-      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-        <div className="p-3 bg-surface rounded-xl border border-hairline shadow-xs space-y-0.5">
-          <span className="text-xs text-ink-muted">Total Records</span>
-          <div className="text-xl font-bold font-display text-ink tabular-nums">
-            {labSessions.length}
-          </div>
+      <div className="p-4 bg-surface rounded-xl border border-hairline shadow-xs grid grid-cols-1 sm:grid-cols-12 gap-3 items-end">
+        <div className="sm:col-span-6">
+          <Label htmlFor="logs-class" className="block text-xs font-mono uppercase text-ink-muted mb-1 font-semibold">Class</Label>
+          <Select value={scheduleId} onValueChange={(v) => reset(setScheduleId)(v || 'ALL')}>
+            <SelectTrigger id="logs-class" className="w-full text-xs font-mono h-8 bg-surface border-outline text-ink">
+              <SelectValue placeholder="All my classes" />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectGroup>
+                <SelectItem value="ALL">All my classes</SelectItem>
+                {schedules.data?.items.map((s) => (
+                  <SelectItem key={s.id} value={s.id}>
+                    {s.subject_code} · {DAYS[s.day_of_week]} {s.start_time.slice(0, 5)} – {s.end_time.slice(0, 5)}
+                  </SelectItem>
+                ))}
+              </SelectGroup>
+            </SelectContent>
+          </Select>
         </div>
-        <div className="p-3 bg-surface rounded-xl border border-hairline shadow-xs space-y-0.5">
-          <span className="text-xs text-ink-muted">Completed Sessions</span>
-          <div className="text-xl font-bold font-display text-status-teal-text tabular-nums">
-            {totalCompleted}
-          </div>
+        <div className="sm:col-span-3">
+          <Label htmlFor="logs-from" className="block text-xs font-mono uppercase text-ink-muted mb-1 font-semibold">From</Label>
+          <Input id="logs-from" type="date" className="h-8 text-xs font-mono" value={from} max={to || undefined} onChange={(e) => reset(setFrom)(e.target.value)} />
         </div>
-        <div className="p-3 bg-surface rounded-xl border border-hairline shadow-xs space-y-0.5">
-          <span className="text-xs text-ink-muted">Currently Active</span>
-          <div className="text-xl font-bold font-display text-status-blue-text tabular-nums">
-            {totalOccupied}
-          </div>
-        </div>
-        <div className="p-3 bg-surface rounded-xl border border-hairline shadow-xs space-y-0.5">
-          <span className="text-xs text-ink-muted">Unverified Exits</span>
-          <div className="text-xl font-bold font-display text-status-red-text tabular-nums">
-            {totalUnverified}
-          </div>
-        </div>
-      </div>
-
-      {/* Filter Toolbar */}
-      <div className="p-4 bg-surface rounded-xl border border-hairline shadow-xs space-y-3">
-        <div className="grid grid-cols-1 sm:grid-cols-12 gap-3 items-center">
-          {/* Schedule Select */}
-          <div className="sm:col-span-5">
-            <label className="block text-xs font-mono uppercase text-ink-muted mb-1 font-semibold">
-              Filter by Schedule
-            </label>
-            <Select
-              value={selectedScheduleId}
-              onValueChange={(val) => changeSchedule(val || 'ALL')}
-            >
-              <SelectTrigger className="w-full text-xs font-mono h-8 bg-surface border-outline text-ink">
-                <SelectValue placeholder="All Schedules (Active & Past)" />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectGroup>
-                  <SelectItem value="ALL">All Schedules (Active & Past)</SelectItem>
-                  {labSchedules.map((sched) => (
-                    <SelectItem key={sched.id} value={sched.id}>
-                      {sched.subject_code} ({sched.start_time} – {sched.end_time})
-                    </SelectItem>
-                  ))}
-                </SelectGroup>
-              </SelectContent>
-            </Select>
-          </div>
-
-          {/* Search Input */}
-          <div className="sm:col-span-7">
-            <label className="block text-xs font-mono uppercase text-ink-muted mb-1 font-semibold">
-              Search Student or PC
-            </label>
-            <InputGroup className="bg-surface border-outline h-8">
-              <InputGroupAddon align="inline-start">
-                <Search className="w-3.5 h-3.5 text-ink-muted" />
-              </InputGroupAddon>
-              <InputGroupInput
-                type="text"
-                placeholder="Search by student name, ID number, or PC-01..."
-                value={searchQuery}
-                onChange={(e) => changeSearch(e.target.value)}
-                className="text-xs text-ink placeholder:text-ink-muted"
-              />
-            </InputGroup>
-          </div>
-        </div>
-
-        {/* Status Filter Chips */}
-        <div className="flex flex-wrap items-center gap-1.5 pt-2 border-t border-hairline">
-          <FilterChip active={selectedStatus === 'ALL'} onClick={() => changeStatus('ALL')}>
-            All Statuses
-          </FilterChip>
-          <FilterChip
-            active={selectedStatus === 'OCCUPIED'}
-            onClick={() => changeStatus('OCCUPIED')}
-          >
-            Occupied
-          </FilterChip>
-          <FilterChip
-            active={selectedStatus === 'COMPLETED'}
-            onClick={() => changeStatus('COMPLETED')}
-          >
-            Completed
-          </FilterChip>
-          <FilterChip
-            active={selectedStatus === 'PENDING_SEAT'}
-            onClick={() => changeStatus('PENDING_SEAT')}
-          >
-            Pending Seat
-          </FilterChip>
-          <FilterChip
-            active={selectedStatus === 'AWAITING_TIMEOUT'}
-            onClick={() => changeStatus('AWAITING_TIMEOUT')}
-          >
-            Awaiting Timeout
-          </FilterChip>
-          <FilterChip
-            active={selectedStatus === 'UNVERIFIED_EXIT'}
-            onClick={() => changeStatus('UNVERIFIED_EXIT')}
-          >
-            Unverified Exit
-          </FilterChip>
-          <FilterChip
-            active={selectedStatus === 'EXPIRED'}
-            onClick={() => changeStatus('EXPIRED')}
-          >
-            Expired
-          </FilterChip>
+        <div className="sm:col-span-3">
+          <Label htmlFor="logs-to" className="block text-xs font-mono uppercase text-ink-muted mb-1 font-semibold">To</Label>
+          <Input id="logs-to" type="date" className="h-8 text-xs font-mono" value={to} min={from || undefined} onChange={(e) => reset(setTo)(e.target.value)} />
         </div>
       </div>
 
-      {/* Attendance Session Data Table */}
       <Card className="border border-hairline shadow-sm overflow-hidden">
-        {filteredSessions.length === 0 ? (
+        {sessions.isPending ? (
+          <TableSkeleton rows={8} cols={8} />
+        ) : sessions.isError ? (
+          <p className="py-12 text-center text-xs text-status-red-text">{errorMessage(sessions.error)}</p>
+        ) : items.length === 0 ? (
           <Empty className="py-12">
             <EmptyMedia>
               <FileSpreadsheet className="w-8 h-8 text-ink-muted/50" />
             </EmptyMedia>
             <EmptyHeader>
               <EmptyTitle className="font-semibold text-ink text-sm">No Attendance Records Found</EmptyTitle>
-              <EmptyDescription className="text-xs text-ink-muted">
-                No records match the selected schedule or filter criteria.
-              </EmptyDescription>
+              <EmptyDescription className="text-xs text-ink-muted">No records match the selected class or dates.</EmptyDescription>
             </EmptyHeader>
           </Empty>
         ) : (
-        <Table>
-          <TableHeader className="bg-surface-low border-b border-hairline text-ink-muted font-mono uppercase text-xs tracking-wider select-none">
-            <TableRow>
-              <TableHead className="py-3 px-4">Student</TableHead>
-              <TableHead className="py-3 px-4">Workstation</TableHead>
-              <TableHead className="py-3 px-4">Subject</TableHead>
-              <TableHead className="py-3 px-4">Time In / Out</TableHead>
-              <TableHead className="py-3 px-4">Session Status</TableHead>
-              <TableHead className="py-3 px-4">Anomaly Flag</TableHead>
-              <TableHead className="py-3 px-4">Review State</TableHead>
-            </TableRow>
-          </TableHeader>
-          <TableBody className="divide-y divide-hairline">
-            {pageItems.map((session) => (
-                <TableRow
-                  key={session.id}
-                  className="hover:bg-surface-low/60 transition-colors duration-100"
-                >
-                  {/* Student Info */}
+          <Table>
+            <TableHeader className="bg-surface-low border-b border-hairline text-ink-muted font-mono uppercase text-xs tracking-wider select-none">
+              <TableRow>
+                <TableHead className="py-3 px-4">Student</TableHead>
+                <TableHead className="py-3 px-4">Workstation</TableHead>
+                <TableHead className="py-3 px-4">Subject</TableHead>
+                <TableHead className="py-3 px-4">Time In / Out</TableHead>
+                <TableHead className="py-3 px-4">Status</TableHead>
+                <TableHead className="py-3 px-4">Result</TableHead>
+                <TableHead className="py-3 px-4">Review</TableHead>
+                <TableHead className="py-3 px-4">Notes</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody className="divide-y divide-hairline">
+              {items.map((s) => (
+                <TableRow key={s.id} className="hover:bg-surface-low/60 transition-colors duration-100">
                   <TableCell className="py-3 px-4">
-                    <div className="font-semibold text-ink">{session.user_name}</div>
-                    <div className="text-xs font-mono text-ink-muted">
-                      {session.student_id || 'N/A'}
-                    </div>
+                    <div className="font-semibold text-ink">{s.full_name}</div>
+                    <div className="text-xs font-mono text-ink-muted">{s.student_id || 'N/A'}</div>
                   </TableCell>
-
-                  {/* Workstation */}
                   <TableCell className="py-3 px-4 font-mono font-medium">
-                    {session.pc_number ? (
+                    {s.pc_number ? (
                       <span className="inline-flex items-center gap-1 text-ink">
                         <Monitor className="w-3.5 h-3.5 text-action" />
-                        PC-{session.pc_number.toString().padStart(2, '0')}
+                        PC-{s.pc_number.toString().padStart(2, '0')}
                       </span>
                     ) : (
                       <span className="text-ink-muted italic">Unseated</span>
                     )}
                   </TableCell>
-
-                  {/* Subject */}
-                  <TableCell className="py-3 px-4">
-                    <span className="text-ink truncate block max-w-[180px]">
-                      {session.subject_code || 'Lab Class'}
-                    </span>
-                  </TableCell>
-
-                  {/* Time In / Out */}
+                  <TableCell className="py-3 px-4 text-ink">{s.subject_code}</TableCell>
                   <TableCell className="py-3 px-4 font-mono text-xs text-ink-secondary">
-                    <div>In: {new Date(session.time_in).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</div>
-                    <div className="text-ink-muted">
-                      Out:{' '}
-                      {session.time_out
-                        ? new Date(session.time_out).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
-                        : '—'}
-                    </div>
+                    <div>{new Date(s.time_in).toLocaleDateString()} In: {time(s.time_in)}</div>
+                    <div className="text-ink-muted">Out: {time(s.time_out)}</div>
                   </TableCell>
-
-                  {/* Status Badge */}
+                  <TableCell className="py-3 px-4"><StatusBadge status={s.status} size="sm" /></TableCell>
+                  <TableCell className="py-3 px-4"><StatusBadge status={s.result} size="sm" /></TableCell>
                   <TableCell className="py-3 px-4">
-                    <StatusBadge status={session.status} size="sm" />
+                    {s.review_status === 'NONE' ? <span className="text-ink-muted text-xs">—</span> : <StatusBadge status={s.review_status} size="sm" />}
                   </TableCell>
-
-                  {/* Anomaly Flag */}
-                  <TableCell className="py-3 px-4 font-mono text-xs">
-                    {session.is_flagged ? (
-                      <span className="text-status-red-text font-semibold flex items-center gap-1">
-                        {session.flag_reason ? flagReasonLabel(session.flag_reason) : 'Flagged'}
-                      </span>
-                    ) : (
-                      <span className="text-ink-muted">None</span>
-                    )}
-                  </TableCell>
-
-                  {/* Review State */}
-                  <TableCell className="py-3 px-4">
-                    <StatusBadge status={session.review_status} size="sm" />
+                  <TableCell className="py-3 px-4 text-xs text-ink-secondary">
+                    {s.notes.length === 0 ? <span className="text-ink-muted">None</span> : s.notes.map(noteLabel).join(', ')}
                   </TableCell>
                 </TableRow>
               ))}
-          </TableBody>
-        </Table>
+            </TableBody>
+          </Table>
         )}
         <div className="px-4 pb-3">
           <TablePagination
-            page={page}
+            page={Math.min(page, totalPages)}
             totalPages={totalPages}
             total={total}
-            from={from}
-            to={to}
+            from={total === 0 ? 0 : (page - 1) * pageSize + 1}
+            to={Math.min(page * pageSize, total)}
             onPageChange={setPage}
             pageSize={pageSize}
-            onPageSizeChange={setPageSize}
+            onPageSizeChange={(s) => {
+              setPageSize(s);
+              setPage(1);
+            }}
           />
         </div>
+      </Card>
+
+      <Card className="border border-hairline shadow-sm p-4 space-y-3">
+        <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
+          <div>
+            <h2 className="font-display font-semibold text-sm text-ink flex items-center gap-2">
+              <UserX className="w-4 h-4 text-status-red-dot" />
+              Absences
+            </h2>
+            <p className="text-xs text-ink-muted mt-0.5">Roster students with no tap that day, or whose sessions are all marked absent.</p>
+          </div>
+          <div className="w-full sm:w-44">
+            <Label htmlFor="abs-date" className="block text-xs font-mono uppercase text-ink-muted mb-1 font-semibold">Date</Label>
+            <Input id="abs-date" type="date" className="h-8 text-xs font-mono" value={absDate} onChange={(e) => setAbsDate(e.target.value)} />
+          </div>
+        </div>
+
+        {!filters.schedule_id ? (
+          <p className="text-xs text-ink-muted">Pick a class above to see its absences.</p>
+        ) : absences.isPending ? (
+          <Skeleton className="h-24 w-full rounded-lg" />
+        ) : absences.isError ? (
+          <p className="text-xs text-status-red-text">{errorMessage(absences.error)}</p>
+        ) : absences.data.absent.length === 0 ? (
+          <p className="text-xs text-status-teal-text">No absences on {absences.data.date}.</p>
+        ) : (
+          <ul className="rounded-lg border border-hairline divide-y divide-hairline text-xs">
+            {absences.data.absent.map((a) => (
+              <li key={a.user_id} className="flex items-center justify-between gap-2 px-3 py-2">
+                <span className="truncate">
+                  <span className="font-medium text-ink">{a.full_name}</span>{' '}
+                  <span className="font-mono text-ink-muted">{a.student_id}</span>
+                </span>
+                <StatusBadge status={a.reason === 'NO_TAP' ? 'IDLE' : 'ABSENT'} label={REASON[a.reason]} size="sm" />
+              </li>
+            ))}
+          </ul>
+        )}
       </Card>
     </div>
   );

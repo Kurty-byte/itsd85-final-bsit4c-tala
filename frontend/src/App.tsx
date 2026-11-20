@@ -1,10 +1,10 @@
 import type { ReactElement } from 'react';
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router';
-import { useSmartLabStore } from './store/useSmartLabStore';
-import type { UserRole } from './types/domain';
+import { useAuth } from './lib/auth';
+import type { Role } from './types/api';
 import { LoginPage } from './pages/auth/LoginPage';
-import { SimulatorPage } from './pages/simulator/SimulatorPage';
 import { TooltipProvider } from '@/components/ui/tooltip';
+import { Spinner } from '@/components/ui/spinner';
 import { Toaster } from '@/components/ui/sonner';
 
 // Student PWA Views
@@ -27,30 +27,30 @@ import { CustodianPeoplePage } from './pages/custodian/CustodianPeoplePage';
 import { CustodianSchedulesPage } from './pages/custodian/CustodianSchedulesPage';
 import { CustodianLabSettingsPage } from './pages/custodian/CustodianLabSettingsPage';
 
-const HOME: Record<UserRole, string> = {
+const HOME: Record<Role, string> = {
   STUDENT: '/student',
   INSTRUCTOR: '/instructor',
   CUSTODIAN: '/custodian',
 };
 
-function RequireRole({ role, children }: { role: UserRole; children: ReactElement }) {
-  const { currentUser } = useSmartLabStore();
-  if (!currentUser) return <Navigate to="/login" replace />;
+function RequireRole({ role, children }: { role: Role; children: ReactElement }) {
+  const { user, status } = useAuth();
+  if (status === 'loading') return <div className="min-h-screen grid place-items-center bg-canvas"><Spinner className="size-6 text-ink-muted" /></div>;
+  if (!user) return <Navigate to="/login" replace />;
   // Forced first-login password change happens on the login page.
-  if (currentUser.must_change_password) return <Navigate to="/login" replace />;
-  if (currentUser.role !== role) return <Navigate to={HOME[currentUser.role]} replace />;
+  if (user.must_change_password) return <Navigate to="/login" replace />;
+  if (user.role !== role) return <Navigate to={HOME[user.role]} replace />;
   return children;
 }
 
 export default function App() {
-  const { currentUser } = useSmartLabStore();
+  const { user, status } = useAuth();
 
   return (
     <TooltipProvider>
       <BrowserRouter>
         <Routes>
           <Route path="/login" element={<LoginPage />} />
-          <Route path="/simulator" element={<SimulatorPage />} />
 
           {/* Student Mobile PWA Routes */}
           <Route path="/student" element={<RequireRole role="STUDENT"><StudentMobileLayout /></RequireRole>}>
@@ -80,13 +80,13 @@ export default function App() {
           {/* Fallback & Root Navigation */}
           <Route
             path="/"
-            element={<Navigate to={currentUser ? HOME[currentUser.role] : '/login'} replace />}
+            element={status === 'loading' ? <></> : <Navigate to={user ? HOME[user.role] : '/login'} replace />}
           />
 
           <Route path="*" element={<Navigate to="/login" replace />} />
         </Routes>
       </BrowserRouter>
-      <Toaster position="top-right" richColors />
+      <Toaster position="bottom-right" richColors />
     </TooltipProvider>
   );
 }

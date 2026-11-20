@@ -1,0 +1,113 @@
+// Backend wire types (snake_case, ISO timestamps). Source of truth: backend/src/*/types.ts.
+export type Role = 'STUDENT' | 'INSTRUCTOR' | 'CUSTODIAN';
+export type PcStatus = 'AVAILABLE' | 'OCCUPIED' | 'MAINTENANCE';
+export type SessionStatus = 'PENDING_SEAT' | 'OCCUPIED' | 'AWAITING_TIMEOUT' | 'COMPLETED' | 'UNVERIFIED_EXIT' | 'EXPIRED';
+export type AttendanceResult = 'PRESENT' | 'LATE' | 'ABSENT';
+export type ReviewState = 'NONE' | 'PENDING_REVIEW' | 'APPROVED' | 'REJECTED';
+
+export interface PublicUser {
+  id: string;
+  full_name: string;
+  email: string;
+  role: Role;
+  student_id: string | null;
+  has_rfid: boolean;
+  rfid_blocked_at: string | null;
+  is_active: boolean;
+  must_change_password: boolean;
+  created_at: string;
+}
+
+export interface Laboratory {
+  id: string;
+  kiosk_id: string;
+  room_name: string;
+  location_lat: number;
+  location_lng: number;
+  geofence_radius_m: number;
+  is_active: boolean;
+}
+
+export type LabGeofence = Pick<Laboratory, 'id' | 'room_name' | 'location_lat' | 'location_lng' | 'geofence_radius_m'>;
+
+export interface Workstation {
+  id: string;
+  lab_id: string;
+  pc_number: number;
+  status: PcStatus;
+  qr_token?: string; // custodians only
+}
+
+export interface Schedule {
+  id: string;
+  instructor_id: string;
+  instructor_name: string;
+  lab_id: string;
+  room_name: string;
+  subject_code: string;
+  day_of_week: number; // 0 = Sunday
+  start_time: string; // HH:MM:SS
+  end_time: string;
+  roster_size: number;
+}
+
+export interface RosterStudent {
+  id: string;
+  full_name: string;
+  student_id: string | null;
+  email: string;
+}
+
+export interface SessionView {
+  id: string;
+  user_id: string;
+  full_name: string;
+  student_id: string | null;
+  schedule_id: string;
+  subject_code: string;
+  workstation_id: string | null;
+  pc_number: number | null;
+  time_in: string;
+  time_out: string | null;
+  status: SessionStatus;
+  result: AttendanceResult;
+  notes: string[];
+  review_status: ReviewState;
+  grace_expires_at: string | null;
+}
+
+export interface Absence {
+  user_id: string;
+  full_name: string;
+  student_id: string | null;
+  reason: 'NO_TAP' | 'ABSENT_RESULT';
+}
+export interface AbsenceReport {
+  date: string;
+  absent: Absence[];
+}
+
+export interface KioskAck {
+  status: 'CHECKED_IN' | 'CHECKED_OUT' | 'ALREADY_CHECKED_IN' | 'INVALID_CARD' | 'NO_SCHEDULE';
+  student_name: string;
+  lcd_line_1: string;
+  lcd_line_2: string;
+  beep_pattern: 'SHORT_DOUBLE' | 'SHORT_SINGLE' | 'LONG';
+}
+
+export interface Page<T> {
+  items: T[];
+  total: number;
+}
+
+export type LiveEvent =
+  | { event: 'SESSION_UPDATED'; payload: SessionView }
+  | { event: 'WORKSTATION_UPDATED'; payload: Pick<Workstation, 'id' | 'lab_id' | 'pc_number' | 'status'> }
+  | {
+      event: 'CARD_TAPPED';
+      payload: { kiosk_id: string; rfid_uid: string; recorded_at_ms: number; bound_to: { id: string; full_name: string } | null };
+    };
+
+export interface ApiErrorBody {
+  error: { code: string; message: string; [detail: string]: unknown };
+}
