@@ -1,5 +1,6 @@
 import type pg from "pg";
 import { buildApp } from "../../src/app.js";
+import type { Hub } from "../../src/adapters/ws/plugin.js";
 import { createAttendance } from "../../src/attendance/index.js";
 import { loadConfig } from "../../src/config.js";
 import { createFacilities } from "../../src/facilities/index.js";
@@ -89,8 +90,8 @@ export async function makeApp(db: pg.Pool, clock = fakeClock(at("08:00"))) {
 }
 
 /** Same app but with the real WebSocket hub as the event sink (no recorder), for socket-level tests. */
-export async function makeLiveApp(db: pg.Pool, clock = fakeClock(at("08:00"))) {
-  const app = await buildApp({ config, db, clock, logger: false, mqtt: false, ticker: false });
+export async function makeLiveApp(db: pg.Pool, clock = fakeClock(at("08:00")), hub?: Hub) {
+  const app = await buildApp({ config, db, clock, hub, logger: false, mqtt: false, ticker: false });
   await app.ready();
   return { app, clock };
 }

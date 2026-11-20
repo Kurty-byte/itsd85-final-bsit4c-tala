@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { after, afterEach, before, beforeEach, describe, test } from "node:test";
 import type pg from "pg";
 import WebSocket from "ws";
+import { createHub } from "../../src/adapters/ws/plugin.js";
 import { closeDb, dbSkip, resetDb, testDb } from "../helpers/db.js";
 import { at, makeApp, makeLiveApp, makeWorld, ms, UIDS, type World } from "../helpers/world.js";
 
@@ -166,6 +167,9 @@ describe("REST API end to end (inject)", { skip: dbSkip }, () => {
     const gil = await login("gil@t.test");
     const hana = await login("hana@t.test");
     assert.deepEqual((await call(gil, "GET", "/api/v1/class-schedules")).json().items.map((s: { subject_code: string }) => s.subject_code), ["CS101"]);
+    const live = await call(gil, "GET", "/api/v1/class-schedules?current=true"); // app clock starts at 08:00, inside CS101
+    assert.deepEqual(live.json().items.map((s: { subject_code: string; phase: string }) => `${s.subject_code}:${s.phase}`), ["CS101:RUNNING"]);
+    assert.equal((await call(gil, "GET", "/api/v1/class-schedules?current=true&upcoming=true")).statusCode, 400);
 
     const put = await call(gil, "PUT", `/api/v1/class-schedules/${w.ids.cs101}/roster`, { user_ids: [w.ids.ana, w.ids.ben] });
     assert.equal(put.statusCode, 200);
@@ -293,7 +297,8 @@ describe("REST API end to end (inject)", { skip: dbSkip }, () => {
     });
 
     test("CARD_TAPPED reaches only the custodian socket that armed ENROLL_LISTEN", async () => {
-      const live = await makeLiveApp(db, w.clock);
+      const hub = createHub({ clock: w.clock });
+      const live = await makeLiveApp(db, w.clock, hub);
       await live.app.listen({ port: 0, host: "127.0.0.1" });
       try {
         const armed = await connect(live.app, "cust@t.test");
@@ -302,7 +307,7 @@ describe("REST API end to end (inject)", { skip: dbSkip }, () => {
         const fi = frames(idle);
         armed.send(JSON.stringify({ event: "ENROLL_LISTEN", payload: { kiosk_id: "lab-1", enabled: true } }));
         await new Promise((r) => setTimeout(r, 100));
-        await tapViaHttp(live.app, UIDS.stranger, "08:00");
+        assert.equal(hub.enrollRead("lab-1", UIDS.stranger, ms("08:00"), null), "UID_SENT");
         const got = await fa.waitFor("CARD_TAPPED");
         assert.ok(got, "armed socket got no CARD_TAPPED");
         assert.equal(got.payload.kiosk_id, "lab-1");

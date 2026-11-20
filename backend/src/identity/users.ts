@@ -133,6 +133,13 @@ export function createUsers({ db, rfidSecret }: UserDeps) {
       }
     },
 
+    /** Who owns this card, if anyone. Used by kiosk enrollment to tell the custodian a card is taken. */
+    async findByRfid(rawUid: string): Promise<{ id: string; full_name: string } | null> {
+      const uid = normalizeUid(rawUid);
+      if (!uid) return null;
+      return (await db.query<{ id: string; full_name: string }>("SELECT id, full_name FROM users WHERE rfid_uid_hash = $1", [await hashUid(uid, rfidSecret)])).rows[0] ?? null;
+    },
+
     async bindRfid(id: string, rawUid: string): R<PublicUser> {
       const uid = normalizeUid(rawUid);
       if (!uid) return fail("INVALID_UID", "rfid_uid is not a valid card UID");

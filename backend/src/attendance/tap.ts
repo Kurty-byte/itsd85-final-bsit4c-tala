@@ -4,12 +4,11 @@ import { hashUid, maskUid, normalizeUid } from "../identity/rfid.js";
 import type { LiveEvent } from "../shared/events.js";
 import { acks, shortName } from "./acks.js";
 import { decide, type SessionRow } from "./decide.js";
-import { classEnd, loadViews, PENDING_SEAT_MINUTES } from "./sql.js";
+import { classEnd, EARLY_WINDOW_MIN, loadViews, PENDING_SEAT_MINUTES } from "./sql.js";
 import type { Ack, AttendanceDeps, AttendanceResult, TapInput } from "./types.js";
 
 const MIN = 60_000;
 const CLOCK_SKEW_LIMIT_MS = 5 * MIN;
-const EARLY_WINDOW_MIN = 15;
 
 interface TapOutcome {
   ack: Ack;
@@ -98,12 +97,6 @@ async function tapInTx(deps: AttendanceDeps, c: pg.PoolClient, input: TapInput):
       [uidHash],
     )
   ).rows[0];
-  if (input.mode === "LIVE") {
-    events.push({
-      event: "CARD_TAPPED",
-      payload: { kiosk_id: input.kioskId, rfid_uid: uid, recorded_at_ms: input.recordedAtMs, bound_to: user ? { id: user.id, full_name: user.full_name } : null },
-    });
-  }
 
   if (!lab.is_active) return done(acks.noSchedule("LAB INACTIVE"));
   if (!user) return done(acks.invalidCard("UNKNOWN CARD"));

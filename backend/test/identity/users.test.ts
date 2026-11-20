@@ -111,6 +111,13 @@ describe("identity: auth, users, RFID, CSV import", { skip: dbSkip }, () => {
   });
 
   describe("RFID cards", () => {
+    test("findByRfid returns the owner of a card, null for unbound or invalid UIDs", async () => {
+      const owner = await w.identity.users.findByRfid(UIDS.ana.toLowerCase());
+      assert.equal(owner?.id, w.ids.ana);
+      assert.equal(await w.identity.users.findByRfid(UIDS.stranger), null);
+      assert.equal(await w.identity.users.findByRfid("not a uid!"), null);
+    });
+
     test("bind, replace, conflict, unbind", async () => {
       assert.equal((await w.identity.users.unbindRfid(w.ids.ana)).ok, true);
       assert.equal((await w.tapAt(UIDS.ana, "08:00")).lcd_line_2, "UNKNOWN CARD");

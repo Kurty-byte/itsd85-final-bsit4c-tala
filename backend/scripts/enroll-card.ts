@@ -30,7 +30,7 @@ if (!student) throw new Error(`no student with email ${email}`);
 const ws = new WebSocket(`${API.replace("http", "ws")}/api/v1/iot/live?token=${token}`);
 await new Promise((res, rej) => ((ws.onopen = res), (ws.onerror = rej)));
 ws.send(JSON.stringify({ event: "ENROLL_LISTEN", payload: { kiosk_id: KIOSK, enabled: true } }));
-console.log(`Tap the card for ${student.full_name} on ${KIOSK} within 60 s...`);
+console.log(`${KIOSK} is in ENROLL mode (LCD: ENROLL MODE). Tap the card for ${student.full_name} within 60 s...`);
 
 const uid = await new Promise<string>((res, rej) => {
   const timer = setTimeout(() => rej(new Error("no tap within 60 s")), 60_000);
@@ -42,8 +42,11 @@ const uid = await new Promise<string>((res, rej) => {
     if (owner && owner.id !== student.id) rej(new Error(`card already bound to ${owner.full_name}; unbind it first`));
     else res(e.payload.rfid_uid);
   };
+}).finally(() => {
+  // Ends ENROLL mode so the kiosk goes back to taking attendance.
+  ws.send(JSON.stringify({ event: "ENROLL_LISTEN", payload: { kiosk_id: KIOSK, enabled: false } }));
+  ws.close();
 });
-ws.close();
 
 await api(`/api/v1/users/${student.id}/rfid`, { method: "POST", body: JSON.stringify({ rfid_uid: uid }) }, token);
 console.log(`Card bound to ${student.full_name}. Its next tap during a class checks in.`);

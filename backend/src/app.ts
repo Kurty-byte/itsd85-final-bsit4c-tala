@@ -15,7 +15,7 @@ import { userRoutes } from "./adapters/http/routes/users.js";
 import { workstationRoutes } from "./adapters/http/routes/workstations.js";
 import { mqttPlugin } from "./adapters/mqtt/plugin.js";
 import { tickerPlugin } from "./adapters/ticker/plugin.js";
-import { createHub, wsPlugin } from "./adapters/ws/plugin.js";
+import { createHub, wsPlugin, type Hub } from "./adapters/ws/plugin.js";
 import { createAttendance } from "./attendance/index.js";
 import { loadConfig, type Config } from "./config.js";
 import { createPool, type Db } from "./db/pool.js";
@@ -32,6 +32,8 @@ export interface BuildAppOptions {
   /** Replaces the WebSocket hub as the modules' event sink (tests record events). */
   events?: Events;
   logger?: boolean;
+  /** Tests pass their own hub to drive kiosk enrollment without a broker. */
+  hub?: Hub;
   mqtt?: boolean; // false in tests: no broker connection
   ticker?: boolean; // false in tests: drive attendance.tick() by hand
 }
@@ -45,7 +47,8 @@ export async function buildApp(opts: BuildAppOptions = {}) {
   // Registered first so it runs last on close: workers must stop before the pool goes away.
   if (!opts.db) app.addHook("onClose", async () => db.end());
 
-  const hub = createHub();
+  const kioskIds = async () => (await facilities.laboratories.list()).flatMap((l) => (l.kiosk_id ? [l.kiosk_id] : []));
+  const hub = opts.hub ?? createHub({ clock, isKnownKiosk: async (id) => (await kioskIds()).includes(id) });
   const events = opts.events ?? hub.events;
   const identity = createIdentity({ db, rfidSecret: config.rfidHmacSecret });
   const facilities = createFacilities({ db, events });
@@ -70,6 +73,9 @@ export async function buildApp(opts: BuildAppOptions = {}) {
       username: config.mqttUsername,
       password: config.mqttPassword,
       attendance,
+      identity,
+      hub,
+      kioskIds,
     });
   }
   if (opts.ticker !== false) await app.register(tickerPlugin, { attendance, clock });

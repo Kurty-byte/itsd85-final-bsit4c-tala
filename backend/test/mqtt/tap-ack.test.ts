@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { handleTapMessage } from "../../src/adapters/mqtt/plugin.js";
+import { handleEnrollMessage, handleTapMessage, modePayload, type EnrollDeps } from "../../src/adapters/mqtt/plugin.js";
 import type { Attendance } from "../../src/attendance/index.js";
 
 const calls: unknown[] = [];
@@ -39,4 +39,50 @@ test("malformed JSON or fields still get an ack so the kiosk does not queue the 
 test("topics that are not a kiosk tap topic are ignored", async () => {
   assert.equal(await handleTapMessage(attendance, "smartlab/kiosk/lab-1/ack", payload({})), null);
   assert.equal(await handleTapMessage(attendance, "other/topic", payload({})), null);
+});
+
+const enrollCalls: unknown[][] = [];
+const enrollDeps = (owner: { id: string; full_name: string } | null, status: "UID_SENT" | "ALREADY_BOUND" | "NOT_LISTENING"): EnrollDeps => ({
+  findOwner: async () => owner,
+  read: (...args) => (enrollCalls.push(args), status),
+});
+
+test("an enroll read is answered on enroll-ack, never on ack, and never reaches attendance", async () => {
+  calls.length = 0;
+  enrollCalls.length = 0;
+  const out = await handleEnrollMessage(enrollDeps(null, "UID_SENT"), "smartlab/kiosk/lab-1/enroll", payload({}));
+  assert.equal(out?.topic, "smartlab/kiosk/lab-1/enroll-ack");
+  assert.equal(out?.ack.status, "UID_SENT");
+  assert.deepEqual(enrollCalls, [["lab-1", "04A1B2C3", 1763164800125, null]]);
+  assert.equal(calls.length, 0);
+});
+
+test("an enroll read of a bound card names the owner; no armed socket says NOT_LISTENING", async () => {
+  const bound = await handleEnrollMessage(enrollDeps({ id: "u1", full_name: "Reyes, Ana" }, "ALREADY_BOUND"), "smartlab/kiosk/lab-1/enroll", payload({}));
+  assert.equal(bound?.ack.status, "ALREADY_BOUND");
+  assert.equal(bound?.ack.lcd_line_2, "Reyes, A.");
+  const idle = await handleEnrollMessage(enrollDeps(null, "NOT_LISTENING"), "smartlab/kiosk/lab-1/enroll", payload({}));
+  assert.equal(idle?.ack.status, "NOT_LISTENING");
+});
+
+test("an enroll payload kiosk_id that differs from the topic, or bad data, is rejected without a lookup", async () => {
+  enrollCalls.length = 0;
+  for (const bad of [payload({ kiosk_id: "lab-2" }), "not json", payload({ recorded_at_ms: "soon" })]) {
+    const out = await handleEnrollMessage(enrollDeps(null, "UID_SENT"), "smartlab/kiosk/lab-1/enroll", bad);
+    assert.equal(out?.ack.status, "NOT_LISTENING");
+    assert.equal(out?.ack.lcd_line_2, "BAD DATA");
+  }
+  assert.equal(enrollCalls.length, 0);
+  assert.equal(await handleEnrollMessage(enrollDeps(null, "UID_SENT"), "smartlab/kiosk/lab-1/tap", payload({})), null);
+});
+
+test("an internal failure still answers the kiosk", async () => {
+  const deps: EnrollDeps = { findOwner: async () => Promise.reject(new Error("db down")), read: () => "UID_SENT" };
+  const out = await handleEnrollMessage(deps, "smartlab/kiosk/lab-1/enroll", payload({}));
+  assert.equal(out?.ack.lcd_line_2, "SYSTEM ERROR");
+});
+
+test("mode payloads match the contract", () => {
+  assert.deepEqual(JSON.parse(modePayload({ mode: "ENROLL", untilMs: 5 })), { mode: "ENROLL", until_ms: 5 });
+  assert.deepEqual(JSON.parse(modePayload({ mode: "ATTENDANCE" })), { mode: "ATTENDANCE" });
 });

@@ -106,4 +106,35 @@ describe("listSessions, exportSessions, absences", { skip: dbSkip }, () => {
       assert.ok(!missing.ok && missing.error.code === "NOT_FOUND");
     });
   });
+
+  describe("classesForLiveMap", () => {
+    const codes = async (who: ReturnType<typeof instructor>, kind: "current" | "upcoming", hhmm: string) => {
+      w.clock.set(at(hhmm));
+      return (await w.attendance.classesForLiveMap(who, kind)).items.map((c) => `${c.subject_code}:${(c as { phase?: string }).phase ?? "-"}`);
+    };
+
+    test("window opens 15 min before start and closes 30 min after end, with phases", async () => {
+      assert.deepEqual(await codes(instructor(), "current", "07:44"), []);
+      assert.deepEqual(await codes(instructor(), "current", "07:45"), ["CS101:OPEN"]);
+      assert.deepEqual(await codes(instructor(), "current", "08:00"), ["CS101:RUNNING"]);
+      assert.deepEqual(await codes(instructor(), "current", "10:00"), ["CS101:GRACE"]);
+      assert.deepEqual(await codes(instructor(), "current", "10:29"), ["CS101:GRACE"]);
+      assert.deepEqual(await codes(instructor(), "current", "10:30"), []);
+    });
+
+    test("upcoming lists today's classes that have not opened yet", async () => {
+      assert.deepEqual(await codes(instructor(), "upcoming", "07:00"), ["CS101:-"]);
+      assert.deepEqual(await codes(instructor(), "upcoming", "07:45"), []);
+    });
+
+    test("an instructor sees only their own classes, a custodian sees all", async () => {
+      assert.deepEqual(await codes(w.principal(w.ids.otherInstructor, "INSTRUCTOR"), "current", "09:50"), ["CS102:OPEN"]);
+      assert.deepEqual(await codes(custodian(), "current", "09:50"), ["CS101:RUNNING", "CS102:OPEN"]);
+    });
+
+    test("another weekday has no current class", async () => {
+      w.clock.set(at("09:00", "2026-11-17"));
+      assert.equal((await w.attendance.classesForLiveMap(instructor(), "current")).total, 0);
+    });
+  });
 });

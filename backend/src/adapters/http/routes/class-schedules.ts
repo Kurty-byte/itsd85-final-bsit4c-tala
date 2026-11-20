@@ -4,7 +4,7 @@ import type { Services } from "../deps.js";
 import { respond } from "../errors.js";
 import { IdParams, IsoDate, Page, Time, Uuid } from "../schemas.js";
 
-const ListQuery = Type.Object({ ...Page, lab_id: Type.Optional(Uuid), instructor_id: Type.Optional(Uuid), day_of_week: Type.Optional(Type.Integer({ minimum: 0, maximum: 6 })) });
+const ListQuery = Type.Object({ ...Page, lab_id: Type.Optional(Uuid), instructor_id: Type.Optional(Uuid), day_of_week: Type.Optional(Type.Integer({ minimum: 0, maximum: 6 })), current: Type.Optional(Type.Boolean()), upcoming: Type.Optional(Type.Boolean()) });
 const Body = Type.Object({
   lab_id: Uuid,
   instructor_id: Uuid,
@@ -25,9 +25,13 @@ export const classScheduleRoutes: FastifyPluginAsync<{ services: Services }> = a
   const staff = { preHandler: app.requireRole("CUSTODIAN", "INSTRUCTOR") };
 
   // Instructors list only their own classes (My Classes); custodians list all.
-  app.get<{ Querystring: Static<typeof ListQuery> }>("/api/v1/class-schedules", { ...staff, schema: { querystring: ListQuery } }, (req) =>
-    schedules.list({ ...req.query, ...(req.principal.role === "INSTRUCTOR" ? { instructor_id: req.principal.id } : {}) }),
-  );
+  // `current` / `upcoming` feed the live seat map: the server decides "now" in LAB_TZ, never the browser.
+  app.get<{ Querystring: Static<typeof ListQuery> }>("/api/v1/class-schedules", { ...staff, schema: { querystring: ListQuery } }, async (req, reply) => {
+    const { current, upcoming, ...filters } = req.query;
+    if (current && upcoming) return reply.code(400).send({ error: { code: "BAD_REQUEST", message: "current and upcoming are exclusive" } });
+    if (current || upcoming) return attendance.classesForLiveMap(req.principal, current ? "current" : "upcoming");
+    return schedules.list({ ...filters, ...(req.principal.role === "INSTRUCTOR" ? { instructor_id: req.principal.id } : {}) });
+  });
 
   app.post<{ Body: Static<typeof CreateBody> }>("/api/v1/class-schedules", { ...custodian, schema: { body: CreateBody } }, async (req, reply) =>
     respond(reply, await schedules.create(req.body), 201),

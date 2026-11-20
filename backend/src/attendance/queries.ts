@@ -1,6 +1,8 @@
 import type { Principal } from "../shared/principal.js";
 import { fail, ok, type Failure, type Result } from "../shared/result.js";
-import { SESSION_VIEW } from "./sql.js";
+import { SCHEDULE_SELECT } from "../facilities/schedules.js";
+import type { Schedule } from "../facilities/types.js";
+import { EARLY_WINDOW_MIN, GRACE_MINUTES, SESSION_VIEW } from "./sql.js";
 import type { AttendanceDeps, SessionFilters, SessionView } from "./types.js";
 
 /** Scoping (SPEC Section 5): students see their own, instructors their classes', custodians all. */
@@ -91,4 +93,32 @@ export async function absences(deps: AttendanceDeps, who: Principal, scheduleId:
     [scheduleId, day.day, deps.labTz],
   );
   return ok({ date: day.day, absent: rows });
+}
+
+export type ClassPhase = "OPEN" | "RUNNING" | "GRACE";
+
+/**
+ * Classes behind the instructor live map. "current": today's classes whose window is open now, from
+ * start - EARLY to end + GRACE (the tap-in window plus the Remote Time-Out grace window), with their phase.
+ * "upcoming": the rest of today's classes, which start later. Instructors get their own, custodians all.
+ * shortcut: a class that ends before midnight never matches its grace window after 00:00 (same day-bound as tap-in), fine for daytime labs.
+ */
+export async function classesForLiveMap(deps: AttendanceDeps, who: Principal, kind: "current" | "upcoming") {
+  const params: unknown[] = [deps.clock.now(), deps.labTz];
+  const where = [
+    "cs.day_of_week = EXTRACT(DOW FROM x.lt)::int",
+    kind === "current"
+      ? `x.lt >= (x.lt::date + cs.start_time) - interval '${EARLY_WINDOW_MIN} minutes' AND x.lt < (x.lt::date + cs.end_time) + interval '${GRACE_MINUTES} minutes'`
+      : `x.lt < (x.lt::date + cs.start_time) - interval '${EARLY_WINDOW_MIN} minutes'`,
+  ];
+  if (who.role === "INSTRUCTOR") where.push(`cs.instructor_id = $${params.push(who.id)}`);
+  const phase = `CASE WHEN x.lt < x.lt::date + cs.start_time THEN 'OPEN' WHEN x.lt < x.lt::date + cs.end_time THEN 'RUNNING' ELSE 'GRACE' END`;
+  const { rows } = await deps.db.query<Schedule & { phase?: ClassPhase }>(
+    `WITH x AS (SELECT $1::timestamptz AT TIME ZONE $2 AS lt)
+     SELECT s.*${kind === "current" ? `, ${phase} AS phase` : ""} FROM (${SCHEDULE_SELECT}) s
+     JOIN class_schedules cs ON cs.id = s.id, x
+     WHERE ${where.join(" AND ")} ORDER BY cs.start_time`,
+    params,
+  );
+  return { items: rows, total: rows.length };
 }

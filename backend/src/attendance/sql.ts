@@ -5,6 +5,7 @@ import type { SessionView } from "./types.js";
 export const classEnd = (s: string, cs: string, tz: string) => `(((${s}.time_in AT TIME ZONE ${tz})::date + ${cs}.end_time) AT TIME ZONE ${tz})`;
 
 export const GRACE_MINUTES = 30;
+export const EARLY_WINDOW_MIN = 15;
 export const PENDING_SEAT_MINUTES = 10;
 
 /** One row per session, in the shape clients see. `$1` must be the lab time zone. */

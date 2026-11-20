@@ -252,13 +252,10 @@ describe("tap (SPEC section 2, rules 1 and 7 to 14)", { skip: dbSkip }, () => {
     assert.equal((await w.sessionsOf(w.ids.ana)).length, 1);
   });
 
-  test("CARD_TAPPED is emitted for live taps (known or unknown card) with the raw UID, never for batch taps", async () => {
+  test("tap() never emits CARD_TAPPED: enrollment reads do not go through attendance", async () => {
     await w.tapAt(UIDS.stranger, "08:00");
     await w.tapAt(UIDS.ana, "08:01");
-    const tapped = w.events.of("CARD_TAPPED").map((e) => e.payload as { bound_to: { full_name: string } | null; rfid_uid: string });
-    assert.deepEqual(tapped.map((t) => t.bound_to?.full_name ?? null), [null, "Reyes, Ana"]);
-    w.events.all.length = 0;
     await w.attendance.ingestBatch("lab-1", [{ rfidUid: UIDS.ben, recordedAtMs: ms("08:02") }]);
-    assert.equal(w.events.of("CARD_TAPPED").length, 0);
+    assert.equal(w.events.all.some((e) => (e.event as string) === "CARD_TAPPED"), false);
   });
 });
