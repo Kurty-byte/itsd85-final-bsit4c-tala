@@ -69,11 +69,12 @@ export default function App() {
 
           {/* Custodian Desktop Dashboard Routes */}
           <Route path="/custodian" element={<RequireRole role="CUSTODIAN"><CustodianLayout /></RequireRole>}>
-            <Route index element={<CustodianWorkstationsPage />} />
+            <Route index element={<CustodianLabSettingsPage />} />
+            <Route path="workstations" element={<CustodianWorkstationsPage />} />
             <Route path="audit" element={<CustodianAuditLogsPage />} />
             <Route path="people" element={<CustodianPeoplePage />} />
             <Route path="rfid" element={<Navigate to="/custodian/people" replace />} />
-            <Route path="labs" element={<CustodianLabSettingsPage />} />
+            <Route path="labs" element={<Navigate to="/custodian" replace />} />
             <Route path="schedules" element={<CustodianSchedulesPage />} />
           </Route>
 

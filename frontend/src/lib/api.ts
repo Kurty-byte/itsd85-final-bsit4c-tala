@@ -61,11 +61,14 @@ export function downloadBlob(blob: Blob, filename: string) {
 }
 
 const MESSAGES: Record<string, string> = {
+  SUBJECT_TAKEN: 'That subject code already exists.',
+  SECTION_TAKEN: 'That section already exists.',
   IMPORT_INVALID: 'The CSV has errors. Nothing was imported.',
   INVALID_QR: 'That QR code is not a SmartLab workstation.',
   WORKSTATION_UNAVAILABLE: 'That PC is not available right now.',
   INVALID_STATE: 'That action is not possible in the current session state.',
-  HAS_HISTORY: 'This record has attendance history, so it cannot be deleted.',
+  // HAS_HISTORY and LAB_HAS_SCHEDULES carry a specific server message that says what to do instead.
+  INVALID_ROSTER: 'A class needs at least one active student on its roster.',
   WORKSTATION_IN_USE: 'That PC is in use right now.',
   SCHEDULE_OVERLAP: 'Another class already uses this room at that time.',
   EMAIL_TAKEN: 'That email is already registered.',

@@ -45,13 +45,12 @@ function MapViewUpdater({ center }: { center: [number, number] }) {
 }
 
 interface LabEditorProps {
-  labsTable: React.ReactNode;
   lab: Laboratory;
   saving: boolean;
   onSave: (labId: string, lat: number, lng: number, radiusM: number) => void;
 }
 
-const LabEditor: React.FC<LabEditorProps> = ({ lab, onSave, saving, labsTable }) => {
+const LabEditor: React.FC<LabEditorProps> = ({ lab, onSave, saving }) => {
   const [lat, setLat] = useState<number>(lab.location_lat);
   const [lng, setLng] = useState<number>(lab.location_lng);
   const [latText, setLatText] = useState(String(lab.location_lat));
@@ -90,7 +89,7 @@ const LabEditor: React.FC<LabEditorProps> = ({ lab, onSave, saving, labsTable })
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-2 border-b border-hairline">
         <div>
           <h1 className="font-display font-bold text-xl text-ink">
-            Laboratory Rooms & Geofence Configuration
+            Geofence Calibration
           </h1>
           <p className="text-xs text-ink-muted mt-0.5">
             Calibrate laboratory physical anchor coordinates, and set the geofence radius (30–50 m).
@@ -253,7 +252,6 @@ const LabEditor: React.FC<LabEditorProps> = ({ lab, onSave, saving, labsTable })
         </div>
       </div>
 
-      {labsTable}
     </div>
   );
 };
@@ -274,22 +272,25 @@ export const CustodianLabSettingsPage: React.FC = () => {
     );
 
   if (labs.isPending) return <PageSkeleton />;
-  if (labs.isError || !lab)
+  if (labs.isError)
     return (
       <Alert variant="destructive" className="py-2 px-3">
-        <AlertDescription className="text-xs">{labs.isError ? errorMessage(labs.error) : 'No laboratory found.'}</AlertDescription>
+        <AlertDescription className="text-xs">{errorMessage(labs.error)}</AlertDescription>
       </Alert>
     );
 
+  // The first thing a custodian does is create a lab, so the list (with its checklist and add button) comes first.
   return (
     <div className="space-y-6 max-w-7xl mx-auto font-sans">
-      <LabEditor
-        key={`${lab.id}:${lab.location_lat}:${lab.location_lng}:${lab.geofence_radius_m}`}
-        lab={lab}
-        saving={updateLab.isPending}
-        onSave={handleSave}
-        labsTable={<LaboratoriesPanel labs={labs.data} />}
-      />
+      <LaboratoriesPanel labs={labs.data} />
+      {lab && (
+        <LabEditor
+          key={`${lab.id}:${lab.location_lat}:${lab.location_lng}:${lab.geofence_radius_m}`}
+          lab={lab}
+          saving={updateLab.isPending}
+          onSave={handleSave}
+        />
+      )}
     </div>
   );
 };

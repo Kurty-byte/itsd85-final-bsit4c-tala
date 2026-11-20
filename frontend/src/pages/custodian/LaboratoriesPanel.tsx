@@ -1,56 +1,127 @@
 import React, { useState } from 'react';
 import { errorMessage } from '@/lib/api';
 import { useLab } from '@/lib/lab';
-import { useUpdateLab } from '@/lib/queries';
+import { useCreateLab, useDeleteLab, useUpdateLab } from '@/lib/queries';
+import { useNow } from '@/lib/useNow';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Field, FieldLabel } from '@/components/ui/field';
 import { Switch } from '@/components/ui/switch';
 import { Alert, AlertDescription } from '@/components/ui/alert';
+import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from '@/components/ui/empty';
 import { Modal } from '@/components/app/modal';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import type { Laboratory } from '../../types/api';
 import { Badge } from '@/components/ui/badge';
 import { ConfirmDialog } from '@/components/app/confirm-dialog';
+import { SetupChecklist } from './SetupChecklist';
 import { toast } from 'sonner';
-import { Building2, Pencil } from 'lucide-react';
+import { Building2, LocateFixed, Pencil, Plus, Trash2 } from 'lucide-react';
 
 const INPUT_CLS = 'w-full h-8 px-2.5 text-xs bg-surface border-outline rounded-lg text-ink';
 
-export interface LabFormState {
-  id: string;
+interface FormState {
+  id: string | null; // null = adding a new laboratory
   room_name: string;
   kiosk_id: string;
+  lat: string;
+  lng: string;
 }
+
+const EMPTY_FORM: FormState = { id: null, room_name: '', kiosk_id: '', lat: '', lng: '' };
+
+const validLat = (t: string) => t.trim() !== '' && Number.isFinite(Number(t)) && Math.abs(Number(t)) <= 90;
+const validLng = (t: string) => t.trim() !== '' && Number.isFinite(Number(t)) && Math.abs(Number(t)) <= 180;
+
+function ago(iso: string, now: number): string {
+  const min = Math.floor((now - new Date(iso).getTime()) / 60_000);
+  if (min < 1) return 'just now';
+  if (min < 60) return `${min} min ago`;
+  const h = Math.floor(min / 60);
+  return h < 24 ? `${h} h ago` : new Date(iso).toLocaleDateString();
+}
+
+/** "Last tap" is not a live heartbeat: it only says when the kiosk last scanned a card. */
+const KioskStatus: React.FC<{ lab: Laboratory; now: number }> = ({ lab, now }) => {
+  if (!lab.kiosk_id) return <Badge variant="secondary" className="bg-status-amber-bg text-status-amber-text">No kiosk</Badge>;
+  return (
+    <div className="flex items-center gap-2">
+      <span className="font-mono text-ink-secondary">{lab.kiosk_id}</span>
+      {lab.kiosk_last_seen_at ? (
+        <Badge variant="secondary" className="bg-status-teal-bg text-status-teal-text">Last tap {ago(lab.kiosk_last_seen_at, now)}</Badge>
+      ) : (
+        <Badge variant="secondary" className="bg-status-slate-bg text-status-slate-text">No taps yet</Badge>
+      )}
+    </div>
+  );
+};
 
 export const LaboratoriesPanel: React.FC<{ labs: Laboratory[] }> = ({ labs }) => {
   const { selectedLabId, setSelectedLabId } = useLab();
+  const now = useNow();
+  const createLab = useCreateLab();
   const updateLab = useUpdateLab();
-  const [form, setForm] = useState<LabFormState | null>(null);
-  const [deactivateTarget, setDeactivateTarget] = useState<Laboratory | null>(null);
+  const deleteLab = useDeleteLab();
+  const [form, setForm] = useState<FormState | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
+  const [locating, setLocating] = useState(false);
+  const [moveFrom, setMoveFrom] = useState<Laboratory | null>(null); // lab that currently holds the kiosk being assigned
+  const [deactivateTarget, setDeactivateTarget] = useState<Laboratory | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<Laboratory | null>(null);
 
+  const adding = form?.id === null;
+  const saving = createLab.isPending || updateLab.isPending;
+  const selectedLab = labs.find((l) => l.id === selectedLabId);
+
+  const openAdd = () => { setFormError(null); setForm(EMPTY_FORM); };
   const openEdit = (lab: Laboratory) => {
     setFormError(null);
-    setForm({ id: lab.id, room_name: lab.room_name, kiosk_id: lab.kiosk_id });
+    setForm({ id: lab.id, room_name: lab.room_name, kiosk_id: lab.kiosk_id ?? '', lat: '', lng: '' });
+  };
+  const closeForm = () => { setFormError(null); setForm(null); setMoveFrom(null); };
+
+  const useMyLocation = () => {
+    if (!('geolocation' in navigator)) { toast.error('This browser cannot provide a location.'); return; }
+    setLocating(true);
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        setForm((f) => f && { ...f, lat: pos.coords.latitude.toFixed(6), lng: pos.coords.longitude.toFixed(6) });
+        setLocating(false);
+      },
+      (err) => {
+        setLocating(false);
+        toast.error(err.code === err.PERMISSION_DENIED ? 'Location permission denied. Allow location access in the browser and try again.' : 'Could not read your location. Try again.');
+      },
+      { enableHighAccuracy: true, timeout: 8000 },
+    );
   };
 
-  const closeForm = () => {
-    setFormError(null);
-    setForm(null);
+  const save = () => {
+    if (!form) return;
+    const kiosk = form.kiosk_id.trim() || null;
+    const opts = { onError: (err: unknown) => { setMoveFrom(null); setFormError(errorMessage(err)); } };
+    if (form.id === null) {
+      createLab.mutate(
+        { room_name: form.room_name.trim(), location_lat: Number(form.lat), location_lng: Number(form.lng), kiosk_id: kiosk },
+        { ...opts, onSuccess: (lab) => { setSelectedLabId(lab.id); toast.success(`${lab.room_name} created`); closeForm(); } },
+      );
+    } else {
+      updateLab.mutate(
+        { id: form.id, room_name: form.room_name.trim(), kiosk_id: kiosk },
+        { ...opts, onSuccess: () => { toast.success('Laboratory updated'); closeForm(); } },
+      );
+    }
   };
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!form) return;
-    updateLab.mutate(
-      { id: form.id, room_name: form.room_name.trim(), kiosk_id: form.kiosk_id.trim() },
-      {
-        onSuccess: () => { toast.success('Laboratory updated'); closeForm(); },
-        onError: (err) => setFormError(errorMessage(err)),
-      },
-    );
+    const kiosk = form.kiosk_id.trim();
+    // Another lab holding this kiosk loses it: say so before doing it.
+    const holder = kiosk ? labs.find((l) => l.kiosk_id === kiosk && l.id !== form.id) : undefined;
+    if (holder) setMoveFrom(holder);
+    else save();
   };
 
   const handleToggleActive = (lab: Laboratory, active: boolean) =>
@@ -62,63 +133,99 @@ export const LaboratoriesPanel: React.FC<{ labs: Laboratory[] }> = ({ labs }) =>
       },
     );
 
+  const handleDelete = (lab: Laboratory) =>
+    deleteLab.mutate(lab.id, {
+      onSuccess: () => toast.success(`${lab.room_name} deleted`),
+      onError: (err) => toast.error(errorMessage(err)), // names what blocks it: schedules or attendance history
+      onSettled: () => setDeleteTarget(null),
+    });
+
+  const canSave = form && form.room_name.trim() !== '' && (!adding || (validLat(form.lat) && validLng(form.lng)));
+
   return (
     <div className="space-y-3">
-      <div className="flex items-center justify-between gap-3">
-        <div className="flex items-center gap-2">
-          <Building2 className="w-4 h-4 text-action" />
-          <h2 className="font-display font-semibold text-sm text-ink">Laboratories</h2>
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-2 border-b border-hairline">
+        <div>
+          <h1 className="font-display font-bold text-xl text-ink">Laboratories</h1>
+          <p className="text-xs text-ink-muted mt-0.5">
+            Add laboratories, assign each its kiosk, and activate or remove them.
+          </p>
         </div>
+        <Button variant="primary" className="text-xs gap-2 shadow-xs cursor-pointer self-start sm:self-auto" onClick={openAdd}>
+          <Plus className="w-3.5 h-3.5" />
+          Add laboratory
+        </Button>
       </div>
 
-      <Card className="border border-hairline shadow-sm overflow-hidden">
-        <Table>
-          <TableHeader className="bg-surface-low border-b border-hairline text-ink-muted uppercase text-xs tracking-wider select-none">
-            <TableRow>
-              <TableHead className="py-3 px-4">Room</TableHead>
-              <TableHead className="py-3 px-4">Kiosk ID</TableHead>
-              <TableHead className="py-3 px-4">Active</TableHead>
-              <TableHead className="py-3 px-4 text-right">Actions</TableHead>
-            </TableRow>
-          </TableHeader>
-          <TableBody className="divide-y divide-hairline">
-            {labs.map((lab) => {
-              const selected = lab.id === selectedLabId;
-              return (
-                <TableRow key={lab.id} className={selected ? 'bg-action/5' : 'hover:bg-surface-low/60'}>
-                  <TableCell className="py-3 px-4 font-semibold text-ink">
-                    {lab.room_name}
-                    {selected && (
-                      <Badge variant="secondary" className="ml-2 bg-status-blue-bg text-status-blue-text">Selected</Badge>
-                    )}
-                  </TableCell>
-                  <TableCell className="py-3 px-4 font-mono text-ink-secondary">{lab.kiosk_id}</TableCell>
-                  <TableCell className="py-3 px-4">
-                    <Switch
-                      checked={lab.is_active}
-                      disabled={updateLab.isPending}
-                      onCheckedChange={(v) => (v ? handleToggleActive(lab, true) : setDeactivateTarget(lab))}
-                      aria-label={`${lab.room_name} active`}
-                    />
-                  </TableCell>
-                  <TableCell className="py-3 px-4">
-                    <div className="flex justify-end gap-1">
-                      {!selected && lab.is_active && (
-                        <Button variant="subtle" size="sm" className="text-xs" onClick={() => setSelectedLabId(lab.id)}>
-                          Select
+      {selectedLab && <SetupChecklist lab={selectedLab} onAssignKiosk={() => openEdit(selectedLab)} />}
+
+      {labs.length === 0 ? (
+        <Card className="border border-hairline shadow-sm">
+          <Empty className="py-12">
+            <EmptyMedia>
+              <Building2 className="w-8 h-8 text-ink-muted/50" />
+            </EmptyMedia>
+            <EmptyHeader>
+              <EmptyTitle className="font-semibold text-ink text-sm">No laboratory yet</EmptyTitle>
+              <EmptyDescription className="text-xs text-ink-muted">Start here: add the laboratory, then assign the kiosk to it.</EmptyDescription>
+            </EmptyHeader>
+            <Button variant="primary" size="sm" onClick={openAdd} className="text-xs gap-2">
+              <Plus className="w-3.5 h-3.5" />
+              Add laboratory
+            </Button>
+          </Empty>
+        </Card>
+      ) : (
+        <Card className="border border-hairline shadow-sm overflow-hidden">
+          <Table>
+            <TableHeader className="bg-surface-low border-b border-hairline text-ink-muted uppercase text-xs tracking-wider select-none">
+              <TableRow>
+                <TableHead className="py-3 px-4">Room</TableHead>
+                <TableHead className="py-3 px-4">Kiosk</TableHead>
+                <TableHead className="py-3 px-4">Active</TableHead>
+                <TableHead className="py-3 px-4 text-right">Actions</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody className="divide-y divide-hairline">
+              {labs.map((lab) => {
+                const selected = lab.id === selectedLabId;
+                return (
+                  <TableRow key={lab.id} className={selected ? 'bg-action/5' : 'hover:bg-surface-low/60'}>
+                    <TableCell className="py-3 px-4 font-semibold text-ink">
+                      {lab.room_name}
+                      {selected && <Badge variant="secondary" className="ml-2 bg-status-blue-bg text-status-blue-text">Selected</Badge>}
+                    </TableCell>
+                    <TableCell className="py-3 px-4"><KioskStatus lab={lab} now={now} /></TableCell>
+                    <TableCell className="py-3 px-4">
+                      <Switch
+                        checked={lab.is_active}
+                        disabled={updateLab.isPending}
+                        onCheckedChange={(v) => (v ? handleToggleActive(lab, true) : setDeactivateTarget(lab))}
+                        aria-label={`${lab.room_name} active`}
+                      />
+                    </TableCell>
+                    <TableCell className="py-3 px-4">
+                      <div className="flex justify-end gap-1">
+                        {!selected && lab.is_active && (
+                          <Button variant="subtle" size="sm" className="text-xs" onClick={() => setSelectedLabId(lab.id)}>
+                            Select
+                          </Button>
+                        )}
+                        <Button variant="ghost" size="icon-sm" aria-label={`Edit ${lab.room_name}`} onClick={() => openEdit(lab)}>
+                          <Pencil className="size-3.5" />
                         </Button>
-                      )}
-                      <Button variant="ghost" size="icon-sm" aria-label={`Edit ${lab.room_name}`} onClick={() => openEdit(lab)}>
-                        <Pencil className="size-3.5" />
-                      </Button>
-                    </div>
-                  </TableCell>
-                </TableRow>
-              );
-            })}
-          </TableBody>
-        </Table>
-      </Card>
+                        <Button variant="ghost" size="icon-sm" aria-label={`Delete ${lab.room_name}`} onClick={() => setDeleteTarget(lab)}>
+                          <Trash2 className="size-3.5 text-status-red-text" />
+                        </Button>
+                      </div>
+                    </TableCell>
+                  </TableRow>
+                );
+              })}
+            </TableBody>
+          </Table>
+        </Card>
+      )}
 
       <ConfirmDialog
         open={deactivateTarget !== null}
@@ -131,11 +238,36 @@ export const LaboratoriesPanel: React.FC<{ labs: Laboratory[] }> = ({ labs }) =>
         onConfirm={() => deactivateTarget && handleToggleActive(deactivateTarget, false)}
       />
 
+      <ConfirmDialog
+        open={deleteTarget !== null}
+        onOpenChange={(o) => !o && setDeleteTarget(null)}
+        title={`Delete ${deleteTarget?.room_name ?? 'laboratory'}?`}
+        description="Its workstations and QR codes are deleted too. A laboratory with class schedules or attendance history cannot be deleted: deactivate it instead."
+        confirmLabel="Delete"
+        destructive
+        pending={deleteLab.isPending}
+        onConfirm={() => deleteTarget && handleDelete(deleteTarget)}
+      />
+
+      <ConfirmDialog
+        open={moveFrom !== null}
+        onOpenChange={(o) => !o && setMoveFrom(null)}
+        title="Move the kiosk?"
+        description={
+          <>
+            Kiosk <span className="font-mono">{form?.kiosk_id.trim()}</span> is assigned to <strong>{moveFrom?.room_name}</strong>. Moving it here means {moveFrom?.room_name} will stop receiving taps until another kiosk is assigned.
+          </>
+        }
+        confirmLabel="Move kiosk"
+        pending={saving}
+        onConfirm={save}
+      />
+
       <Modal
         isOpen={form !== null}
         onClose={closeForm}
-        title="Edit Laboratory"
-        subtitle="Map pin and geofence are edited above."
+        title={adding ? 'Add Laboratory' : 'Edit Laboratory'}
+        subtitle={adding ? 'You can fine-tune the pin and geofence radius afterwards.' : 'Map pin and geofence are edited below.'}
         maxWidth="sm:max-w-md"
       >
         {form && (
@@ -153,16 +285,35 @@ export const LaboratoriesPanel: React.FC<{ labs: Laboratory[] }> = ({ labs }) =>
               />
             </Field>
             <Field className="gap-1">
-              <FieldLabel htmlFor="lab-kiosk" className="text-xs font-medium text-ink-secondary">Kiosk ID</FieldLabel>
+              <FieldLabel htmlFor="lab-kiosk" className="text-xs font-medium text-ink-secondary">Kiosk ID (optional)</FieldLabel>
               <Input
                 id="lab-kiosk"
                 maxLength={50}
                 value={form.kiosk_id}
                 onChange={(e) => setForm({ ...form, kiosk_id: e.target.value })}
-                placeholder="e.g. kiosk-lab26"
+                placeholder="e.g. kiosk-lab25"
                 className={INPUT_CLS}
               />
+              <p className="text-xs text-ink-muted">The ID the ESP32 reader publishes with. Leave empty for a lab without a kiosk.</p>
             </Field>
+            {adding && (
+              <>
+                <div className="grid grid-cols-2 gap-3">
+                  <Field className="gap-1">
+                    <FieldLabel htmlFor="lab-lat" className="text-xs font-medium text-ink-secondary">Latitude</FieldLabel>
+                    <Input id="lab-lat" inputMode="decimal" value={form.lat} onChange={(e) => setForm({ ...form, lat: e.target.value })} placeholder="7.8596" aria-invalid={form.lat !== '' && !validLat(form.lat)} className={INPUT_CLS} />
+                  </Field>
+                  <Field className="gap-1">
+                    <FieldLabel htmlFor="lab-lng" className="text-xs font-medium text-ink-secondary">Longitude</FieldLabel>
+                    <Input id="lab-lng" inputMode="decimal" value={form.lng} onChange={(e) => setForm({ ...form, lng: e.target.value })} placeholder="125.0515" aria-invalid={form.lng !== '' && !validLng(form.lng)} className={INPUT_CLS} />
+                  </Field>
+                </div>
+                <Button type="button" variant="subtle" size="sm" className="text-xs gap-2" onClick={useMyLocation} disabled={locating}>
+                  <LocateFixed className="w-3.5 h-3.5" />
+                  Use my current location
+                </Button>
+              </>
+            )}
             {formError && (
               <Alert variant="destructive" className="py-2 px-3">
                 <AlertDescription className="text-xs">{formError}</AlertDescription>
@@ -172,8 +323,8 @@ export const LaboratoriesPanel: React.FC<{ labs: Laboratory[] }> = ({ labs }) =>
               <Button type="button" variant="subtle" size="sm" onClick={closeForm}>
                 Cancel
               </Button>
-              <Button type="submit" variant="primary" size="sm" disabled={updateLab.isPending}>
-                Save changes
+              <Button type="submit" variant="primary" size="sm" disabled={saving || !canSave}>
+                {adding ? 'Add laboratory' : 'Save changes'}
               </Button>
             </div>
           </form>

@@ -46,12 +46,25 @@ import {
   Pencil,
   Trash2,
   MoreHorizontal,
+  Building2,
 } from 'lucide-react';
+import { useNavigate } from 'react-router';
 import { cn } from '../../lib/utils';
 
 export const CustodianWorkstationsPage: React.FC = () => {
   const { currentLab } = useLab();
-  if (!currentLab) return <p className="text-xs text-ink-muted">No laboratory available.</p>;
+  const navigate = useNavigate();
+  if (!currentLab)
+    return (
+      <Empty className="py-12">
+        <EmptyMedia><Building2 className="w-8 h-8 text-ink-muted/50" /></EmptyMedia>
+        <EmptyHeader>
+          <EmptyTitle className="font-semibold text-ink text-sm">No laboratory yet</EmptyTitle>
+          <EmptyDescription className="text-xs text-ink-muted">PCs belong to a laboratory. Add one first.</EmptyDescription>
+        </EmptyHeader>
+        <Button variant="primary" size="sm" className="text-xs" onClick={() => navigate('/custodian')}>Add a laboratory</Button>
+      </Empty>
+    );
   return <WorkstationsView lab={currentLab} />;
 };
 

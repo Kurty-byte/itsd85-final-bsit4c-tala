@@ -1,7 +1,8 @@
 import React, { useState } from 'react';
 import { errorMessage } from '@/lib/api';
 import { useLab } from '@/lib/lab';
-import { useCreateSchedule, useDeleteSchedule, useSchedules, useUpdateSchedule, useUsers, type ScheduleInput } from '@/lib/queries';
+import { useCreateSchedule, useDeleteSchedule, useSchedules, useSections, useSubjects, useUpdateSchedule, useUsers, type ScheduleInput } from '@/lib/queries';
+import { StudentPicker } from '@/components/app/student-picker';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Field, FieldLabel } from '@/components/ui/field';
@@ -26,28 +27,76 @@ import {
   TableRow,
   TableCell,
 } from '../../components/ui/table';
+import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs';
+import { Combobox, ComboboxContent, ComboboxEmpty, ComboboxInput, ComboboxItem, ComboboxList } from '@/components/ui/combobox';
+import { SubjectsPanel } from './SubjectsPanel';
+import { SectionsPanel } from './SectionsPanel';
 import { Alert, AlertDescription } from '../../components/ui/alert';
 import { Badge } from '@/components/ui/badge';
 import { Spinner } from '@/components/ui/spinner';
 import { TableSkeleton } from '@/components/app/skeletons';
-import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from '@/components/ui/empty';
+import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from '@/components/ui/empty';
+import { useNavigate } from 'react-router';
 import { toast } from 'sonner';
-import type { Schedule } from '../../types/api';
-import { Clock, User, Plus, Pencil, Trash2, Users } from 'lucide-react';
+import type { RosterStudent, Schedule } from '../../types/api';
+import { Building2, Clock, User, Plus, Pencil, Trash2, Users } from 'lucide-react';
 
 type FormInput = Omit<ScheduleInput, 'lab_id'>;
 const dayNames = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 
+type Tab = 'schedules' | 'subjects' | 'sections';
+type Option = { value: string; label: string };
+
+/** Searchable single-select; clearing it (optional pickers only) gives null. */
+const OptionPicker: React.FC<{ id: string; options: Option[]; value: string | null; onChange: (v: string | null) => void; placeholder: string; clearable?: boolean }> = ({ id, options, value, onChange, placeholder, clearable }) => (
+  <Combobox items={options} value={options.find((o) => o.value === value) ?? null} onValueChange={(o: Option | null) => onChange(o?.value ?? null)}>
+    <ComboboxInput id={id} placeholder={placeholder} showClear={clearable} className="w-full h-8 text-xs" />
+    <ComboboxContent>
+      <ComboboxEmpty>No match.</ComboboxEmpty>
+      <ComboboxList>{(o: Option) => <ComboboxItem key={o.value} value={o}>{o.label}</ComboboxItem>}</ComboboxList>
+    </ComboboxContent>
+  </Combobox>
+);
+
 export const CustodianSchedulesPage: React.FC = () => {
   const { currentLab } = useLab();
-  if (!currentLab) return <p className="text-xs text-ink-muted">No laboratory available.</p>;
-  return <SchedulesView lab={currentLab} />;
+  const navigate = useNavigate();
+  const [tab, setTab] = useState<Tab>('schedules');
+  return (
+    <div className="space-y-6 max-w-7xl mx-auto font-sans">
+      <Tabs value={tab} onValueChange={(v) => setTab(v as Tab)}>
+        <TabsList className="bg-surface-low border border-hairline p-1">
+          <TabsTrigger value="schedules" className="text-xs">Schedules</TabsTrigger>
+          <TabsTrigger value="subjects" className="text-xs">Subjects</TabsTrigger>
+          <TabsTrigger value="sections" className="text-xs">Sections</TabsTrigger>
+        </TabsList>
+        <TabsContent value="schedules" className="mt-4">
+          {currentLab ? (
+            <SchedulesView lab={currentLab} onGoTab={setTab} />
+          ) : (
+            <Empty className="py-12">
+              <EmptyMedia><Building2 className="w-8 h-8 text-ink-muted/50" /></EmptyMedia>
+              <EmptyHeader>
+                <EmptyTitle className="font-semibold text-ink text-sm">No laboratory yet</EmptyTitle>
+                <EmptyDescription className="text-xs text-ink-muted">Schedules belong to a laboratory. Add one first.</EmptyDescription>
+              </EmptyHeader>
+              <Button variant="primary" size="sm" className="text-xs" onClick={() => navigate('/custodian')}>Add a laboratory</Button>
+            </Empty>
+          )}
+        </TabsContent>
+        <TabsContent value="subjects" className="mt-4"><SubjectsPanel /></TabsContent>
+        <TabsContent value="sections" className="mt-4"><SectionsPanel /></TabsContent>
+      </Tabs>
+    </div>
+  );
 };
 
-const SchedulesView: React.FC<{ lab: { id: string; room_name: string } }> = ({ lab: currentLab }) => {
+const SchedulesView: React.FC<{ lab: { id: string; room_name: string }; onGoTab: (t: Tab) => void }> = ({ lab: currentLab, onGoTab }) => {
   const [page, setPage] = useState(1);
   const [pageSize, setPageSizeState] = useState(5);
   const schedulesQuery = useSchedules({ lab_id: currentLab.id, limit: pageSize, offset: (page - 1) * pageSize });
+  const subjectOptions = (useSubjects({ limit: 200 }).data?.items ?? []).map((x) => ({ value: x.id, label: `${x.code} · ${x.title}` }));
+  const sectionOptions = (useSections({ limit: 200 }).data?.items ?? []).map((x) => ({ value: x.id, label: x.name }));
   const instructorsQuery = useUsers({ role: 'INSTRUCTOR', limit: 200 });
   const createSchedule = useCreateSchedule();
   const updateSchedule = useUpdateSchedule();
@@ -66,19 +115,22 @@ const SchedulesView: React.FC<{ lab: { id: string; room_name: string } }> = ({ l
 
   const emptyForm: FormInput = {
     instructor_id: instructors[0]?.id ?? '',
-    subject_code: '',
+    subject_id: '',
+    section_id: null,
     day_of_week: new Date().getDay(),
     start_time: '08:00',
     end_time: '12:00',
   };
   const [form, setForm] = useState<{ id: string | null; input: FormInput } | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
+  const [students, setStudents] = useState<RosterStudent[]>([]); // roster of a new class: required
   const [rosterTarget, setRosterTarget] = useState<Schedule | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<Schedule | null>(null);
   const [deleteError, setDeleteError] = useState<string | null>(null);
 
   const openAdd = () => {
     setFormError(null);
+    setStudents([]);
     setForm({ id: null, input: emptyForm });
   };
   const openEdit = (sched: Schedule) => {
@@ -87,7 +139,8 @@ const SchedulesView: React.FC<{ lab: { id: string; room_name: string } }> = ({ l
       id: sched.id,
       input: {
         instructor_id: sched.instructor_id,
-        subject_code: sched.subject_code,
+        subject_id: sched.subject_id,
+        section_id: sched.section_id,
         day_of_week: sched.day_of_week,
         start_time: sched.start_time.slice(0, 5),
         end_time: sched.end_time.slice(0, 5),
@@ -106,7 +159,7 @@ const SchedulesView: React.FC<{ lab: { id: string; room_name: string } }> = ({ l
       onError: (err: unknown) => setFormError(errorMessage(err)),
     };
     if (form.id) updateSchedule.mutate({ id: form.id, ...body }, opts);
-    else createSchedule.mutate(body, opts);
+    else createSchedule.mutate({ ...body, user_ids: students.map((s) => s.id) }, opts);
   };
   const handleConfirmDelete = () => {
     if (!deleteTarget) return;
@@ -131,7 +184,7 @@ const SchedulesView: React.FC<{ lab: { id: string; room_name: string } }> = ({ l
 
 
   return (
-    <div className="space-y-6 max-w-7xl mx-auto font-sans">
+    <div className="space-y-6">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-2 border-b border-hairline">
         <div>
           <h1 className="font-display font-bold text-xl text-ink">Class Schedules</h1>
@@ -150,7 +203,7 @@ const SchedulesView: React.FC<{ lab: { id: string; room_name: string } }> = ({ l
           <Table>
             <TableHeader className="bg-surface-low border-b border-hairline text-ink-muted uppercase text-xs tracking-wider select-none">
               <TableRow>
-                <TableHead className="py-3 px-4">Subject Code & Course</TableHead>
+                <TableHead className="py-3 px-4">Subject & Section</TableHead>
                 <TableHead className="py-3 px-4">Instructor</TableHead>
                 <TableHead className="py-3 px-4">Day of Week</TableHead>
                 <TableHead className="py-3 px-4">Time Slot</TableHead>
@@ -175,6 +228,11 @@ const SchedulesView: React.FC<{ lab: { id: string; room_name: string } }> = ({ l
                 <TableRow key={sched.id} className="hover:bg-surface-low/60 transition-colors">
                   <TableCell className="py-3 px-4 font-semibold text-ink">
                     {sched.subject_code}
+                    <span className="ml-2 font-normal text-ink-muted">{sched.subject_title}</span>
+                    {sched.section && <span className="ml-2 font-normal text-ink-secondary">{sched.section}</span>}
+                    {sched.roster_size === 0 && (
+                      <Badge variant="secondary" className="ml-2 bg-status-red-bg text-status-red-text" title="Nobody can tap in to this class until students are added">Roster empty</Badge>
+                    )}
                   </TableCell>
 
                   <TableCell className="py-3 px-4 text-ink-secondary">
@@ -260,18 +318,23 @@ const SchedulesView: React.FC<{ lab: { id: string; room_name: string } }> = ({ l
         {form && (
           <form onSubmit={handleSubmitForm} className="space-y-3.5">
             <Field className="gap-1">
-              <FieldLabel htmlFor="sched-subject" className="text-xs font-medium text-ink-secondary">
-                Subject code
-              </FieldLabel>
-              <Input
-                id="sched-subject"
-                autoFocus
-                maxLength={50}
-                value={form.input.subject_code}
-                onChange={(e) => setField('subject_code', e.target.value)}
-                placeholder="e.g. CISC 101 Laboratory"
-                className="w-full h-8 px-2.5 text-xs bg-surface border-outline rounded-lg text-ink"
-              />
+              <FieldLabel htmlFor="sched-subject" className="text-xs font-medium text-ink-secondary">Subject</FieldLabel>
+              <OptionPicker id="sched-subject" options={subjectOptions} value={form.input.subject_id || null} onChange={(v) => setField('subject_id', v ?? '')} placeholder="Search by code or title" />
+              {subjectOptions.length === 0 && (
+                <p className="text-xs text-ink-muted">
+                  No subjects yet. <Button type="button" variant="link" size="sm" className="h-auto p-0 text-xs" onClick={() => onGoTab('subjects')}>Add subjects</Button>
+                </p>
+              )}
+            </Field>
+
+            <Field className="gap-1">
+              <FieldLabel htmlFor="sched-section" className="text-xs font-medium text-ink-secondary">Section (optional)</FieldLabel>
+              <OptionPicker id="sched-section" options={sectionOptions} value={form.input.section_id ?? null} onChange={(v) => setField('section_id', v)} placeholder="None" clearable />
+              {sectionOptions.length === 0 && (
+                <p className="text-xs text-ink-muted">
+                  No sections yet. <Button type="button" variant="link" size="sm" className="h-auto p-0 text-xs" onClick={() => onGoTab('sections')}>Add sections</Button>
+                </p>
+              )}
             </Field>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -348,6 +411,13 @@ const SchedulesView: React.FC<{ lab: { id: string; room_name: string } }> = ({ l
               </Field>
             </div>
 
+            {!form.id && (
+              <div className="space-y-1.5">
+                <p className="text-xs text-ink-muted">Only the students added here can check in to this class.</p>
+                <StudentPicker value={students} onChange={setStudents} disabled={createSchedule.isPending} />
+              </div>
+            )}
+
             {formError && (
               <Alert variant="destructive" className="py-2 px-3">
                 <AlertDescription className="text-xs">{formError}</AlertDescription>
@@ -358,7 +428,7 @@ const SchedulesView: React.FC<{ lab: { id: string; room_name: string } }> = ({ l
               <Button type="button" variant="subtle" size="sm" onClick={() => setForm(null)}>
                 Cancel
               </Button>
-              <Button type="submit" variant="primary" size="sm" disabled={createSchedule.isPending || updateSchedule.isPending}>
+              <Button type="submit" variant="primary" size="sm" disabled={createSchedule.isPending || updateSchedule.isPending || !form.input.subject_id || (!form.id && students.length === 0)}>
                 {form.id ? 'Save changes' : 'Add schedule'}
               </Button>
             </div>

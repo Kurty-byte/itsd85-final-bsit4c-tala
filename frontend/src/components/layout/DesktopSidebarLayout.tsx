@@ -9,10 +9,10 @@ import {
   Monitor,
   ShieldAlert,
   FileSpreadsheet,
-  Layers,
+  Building2,
+  History,
   Users,
   BookOpen,
-  Settings,
   CalendarDays,
 } from 'lucide-react';
 import { cn } from '../../lib/utils';
@@ -90,9 +90,6 @@ const SidebarShell: React.FC<DesktopSidebarLayoutProps> = ({
 
         {/* Navigation Items */}
         <div className="flex-1 py-4 px-3 space-y-1 overflow-y-auto">
-          <div className="px-3 pb-2 text-xs font-mono font-semibold uppercase tracking-wider text-ink-muted">
-            Workspace Views
-          </div>
           {navItems.map((item) => (
             <NavLink
               key={item.to}
@@ -291,30 +288,31 @@ export const InstructorLayout: React.FC = () => {
 // Convenience Layout wrapper for Custodian
 export const CustodianLayout: React.FC = () => {
   const navItems: NavItem[] = [
+    // Setup order: lab -> its PCs -> people -> schedules, then the audit trail.
     {
       to: '/custodian',
-      label: 'Workstations & QR',
-      icon: Layers,
+      label: 'Laboratories',
+      icon: Building2,
     },
     {
-      to: '/custodian/audit',
-      label: 'Equipment Accountability',
-      icon: FileSpreadsheet,
+      to: '/custodian/workstations',
+      label: 'Workstations',
+      icon: Monitor,
     },
     {
       to: '/custodian/people',
-      label: 'People & RFID Cards',
+      label: 'People',
       icon: Users,
     },
     {
-      to: '/custodian/labs',
-      label: 'Rooms & Geofence Map',
-      icon: Settings,
+      to: '/custodian/schedules',
+      label: 'Schedules',
+      icon: CalendarDays,
     },
     {
-      to: '/custodian/schedules',
-      label: 'Class Schedules',
-      icon: CalendarDays,
+      to: '/custodian/audit',
+      label: 'PC Usage History',
+      icon: History,
     },
   ];
 

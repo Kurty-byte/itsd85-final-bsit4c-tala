@@ -1,6 +1,6 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type {
-  AbsenceReport, AttendanceResult, Laboratory, LabGeofence, Page, PcStatus, PublicUser, RosterStudent, Schedule, SessionView, Workstation,
+  AbsenceReport, AttendanceResult, Laboratory, LabGeofence, Page, PcStatus, PublicUser, RosterStudent, Schedule, Section, SessionView, Subject, Workstation,
   ReviewState,
 } from '@/types/api';
 import { api, apiBlob } from './api';
@@ -26,15 +26,19 @@ export interface SessionFilters {
 }
 export interface WorkstationFilters { lab_id?: string; status?: PcStatus; limit?: number; offset?: number }
 export interface ScheduleFilters { lab_id?: string; instructor_id?: string; day_of_week?: number; limit?: number; offset?: number }
-export interface UserFilters { role?: 'STUDENT' | 'INSTRUCTOR'; q?: string; limit?: number; offset?: number }
+export interface UserFilters { role?: 'STUDENT' | 'INSTRUCTOR'; q?: string; student_ids?: string[]; limit?: number; offset?: number }
+export interface CatalogFilters { q?: string; limit?: number; offset?: number }
 export interface ScheduleInput {
   lab_id: string;
   instructor_id: string;
-  subject_code: string;
+  subject_id: string;
+  section_id?: string | null;
   day_of_week: number;
   start_time: string;
   end_time: string;
 }
+/** A new class must come with its roster (at least one student). */
+export interface ScheduleCreateInput extends ScheduleInput { user_ids: string[] }
 export interface UserInput {
   full_name: string;
   email: string;
@@ -43,9 +47,16 @@ export interface UserInput {
   rfid_uid?: string | null;
   is_active?: boolean;
 }
+export interface LabCreateInput {
+  room_name: string;
+  location_lat: number;
+  location_lng: number;
+  kiosk_id?: string | null;
+  geofence_radius_m?: number;
+}
 export interface LabPatch {
   room_name?: string;
-  kiosk_id?: string;
+  kiosk_id?: string | null;
   location_lat?: number;
   location_lng?: number;
   geofence_radius_m?: number;
@@ -57,6 +68,8 @@ export const keys = {
   sessions: ['sessions'] as const,
   workstations: ['workstations'] as const,
   schedules: ['schedules'] as const,
+  subjects: ['subjects'] as const,
+  sections: ['sections'] as const,
   roster: ['roster'] as const,
   absences: ['absences'] as const,
   users: ['users'] as const,
@@ -112,7 +125,23 @@ export function useAbsences(scheduleId: string | undefined, date: string | undef
 export function useUsers(filters: UserFilters = {}) {
   return useQuery({
     queryKey: [...keys.users, filters],
-    queryFn: () => api<Page<PublicUser>>('GET', `/api/v1/users${qs({ ...filters })}`),
+    queryFn: () => api<Page<PublicUser>>('GET', `/api/v1/users${qs({ ...filters, student_ids: filters.student_ids?.join(',') })}`),
+    placeholderData: keepPreviousData,
+  });
+}
+
+export function useSubjects(filters: CatalogFilters = {}) {
+  return useQuery({
+    queryKey: [...keys.subjects, filters],
+    queryFn: () => api<Page<Subject>>('GET', `/api/v1/subjects${qs({ ...filters })}`),
+    placeholderData: keepPreviousData,
+  });
+}
+
+export function useSections(filters: CatalogFilters = {}) {
+  return useQuery({
+    queryKey: [...keys.sections, filters],
+    queryFn: () => api<Page<Section>>('GET', `/api/v1/sections${qs({ ...filters })}`),
     placeholderData: keepPreviousData,
   });
 }
@@ -168,7 +197,7 @@ export const useUpdateWorkstation = () =>
 
 export const useDeleteWorkstation = () => useInvalidating((id: string) => api<void>('DELETE', `/api/v1/workstations/${id}`), keys.workstations);
 
-export const useCreateSchedule = () => useInvalidating((v: ScheduleInput) => api<Schedule>('POST', '/api/v1/class-schedules', v), keys.schedules);
+export const useCreateSchedule = () => useInvalidating((v: ScheduleCreateInput) => api<Schedule>('POST', '/api/v1/class-schedules', v), keys.schedules);
 
 /** PATCH needs the full body. */
 export const useUpdateSchedule = () =>
@@ -181,12 +210,6 @@ export const useDeleteSchedule = () => useInvalidating((id: string) => api<void>
 
 export const usePutRoster = () =>
   useInvalidating((v: { scheduleId: string; user_ids: string[] }) => api<RosterStudent[]>('PUT', `/api/v1/class-schedules/${v.scheduleId}/roster`, { user_ids: v.user_ids }), keys.roster, keys.schedules, keys.absences);
-
-export const useCopyRoster = () =>
-  useInvalidating(async (v: { fromScheduleId: string; toScheduleId: string }) => {
-    const source = await api<RosterStudent[]>('GET', `/api/v1/class-schedules/${v.fromScheduleId}/roster`);
-    return api<RosterStudent[]>('PUT', `/api/v1/class-schedules/${v.toScheduleId}/roster`, { user_ids: source.map((s) => s.id) });
-  }, keys.roster, keys.schedules, keys.absences);
 
 export const useCreateUser = () => useInvalidating((v: UserInput) => api<{ user: PublicUser; temporary_password: string }>('POST', '/api/v1/users', v), keys.users);
 
@@ -202,11 +225,38 @@ export const useDeleteUser = () => useInvalidating((id: string) => api<void>('DE
 export const useImportUsers = () =>
   useInvalidating((csv: string) => api<{ created: { email: string; temporary_password: string }[] }>('POST', '/api/v1/users/import', { csv }), keys.users);
 
+export interface SubjectInput { code: string; title: string }
+export interface SectionInput { name: string }
+
+export const useCreateSubject = () => useInvalidating((v: SubjectInput) => api<Subject>('POST', '/api/v1/subjects', v), keys.subjects, keys.schedules);
+export const useUpdateSubject = () =>
+  useInvalidating((v: { id: string } & Partial<SubjectInput>) => {
+    const { id, ...body } = v;
+    return api<Subject>('PATCH', `/api/v1/subjects/${id}`, body);
+  }, keys.subjects, keys.schedules);
+export const useDeleteSubject = () => useInvalidating((id: string) => api<void>('DELETE', `/api/v1/subjects/${id}`), keys.subjects, keys.schedules);
+/** Rejects with ApiError code IMPORT_INVALID; per-row errors are in `err.details.errors` (ImportRowError[]). */
+export const useImportSubjects = () => useInvalidating((csv: string) => api<{ created: Subject[] }>('POST', '/api/v1/subjects/import', { csv }), keys.subjects, keys.schedules);
+
+export const useCreateSection = () => useInvalidating((v: SectionInput) => api<Section>('POST', '/api/v1/sections', v), keys.sections, keys.schedules);
+export const useUpdateSection = () =>
+  useInvalidating((v: { id: string } & Partial<SectionInput>) => {
+    const { id, ...body } = v;
+    return api<Section>('PATCH', `/api/v1/sections/${id}`, body);
+  }, keys.sections, keys.schedules);
+export const useDeleteSection = () => useInvalidating((id: string) => api<void>('DELETE', `/api/v1/sections/${id}`), keys.sections, keys.schedules);
+export const useImportSections = () => useInvalidating((csv: string) => api<{ created: Section[] }>('POST', '/api/v1/sections/import', { csv }), keys.sections, keys.schedules);
+
 export const useBindRfid = () => useInvalidating((v: { id: string; rfid_uid: string }) => api<PublicUser>('POST', `/api/v1/users/${v.id}/rfid`, { rfid_uid: v.rfid_uid }), keys.users);
 export const useUnbindRfid = () => useInvalidating((id: string) => api<PublicUser>('DELETE', `/api/v1/users/${id}/rfid`), keys.users);
 export const useBlockRfid = () => useInvalidating((id: string) => api<PublicUser>('POST', `/api/v1/users/${id}/rfid/block`), keys.users);
 export const useUnblockRfid = () => useInvalidating((id: string) => api<PublicUser>('DELETE', `/api/v1/users/${id}/rfid/block`), keys.users);
 export const useResetPassword = () => useInvalidating((id: string) => api<{ temporary_password: string }>('POST', `/api/v1/users/${id}/reset-password`), keys.users);
+
+export const useCreateLab = () => useInvalidating((v: LabCreateInput) => api<Laboratory>('POST', '/api/v1/laboratories', v), keys.labs, keys.geofences);
+
+export const useDeleteLab = () =>
+  useInvalidating((id: string) => api<void>('DELETE', `/api/v1/laboratories/${id}`), keys.labs, keys.geofences, keys.workstations, keys.schedules);
 
 export const useUpdateLab = () =>
   useInvalidating((v: { id: string } & LabPatch) => {
