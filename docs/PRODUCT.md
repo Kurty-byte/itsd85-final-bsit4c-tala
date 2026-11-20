@@ -24,14 +24,14 @@ Currently, college computer laboratories rely on paper logbooks for tracking stu
 5. To evaluate the end-to-end latency of the IoT integration and the accuracy of the late/absent classification and the unverified-exit review queue.
 
 ## 3. Target Users and Roles
-- **Lab Custodian (Admin):** Manages physical laboratory rooms, PC statuses (`AVAILABLE`, `OCCUPIED`, `MAINTENANCE`), generates printable static QR codes for workstations, registers ESP32 kiosks, and maps RFID cards to student ID numbers.
+- **Lab Custodian (Admin):** Manages physical laboratory rooms, PC statuses (`AVAILABLE`, `OCCUPIED`, `MAINTENANCE`), generates printable static QR codes for workstations, creates laboratories, assigns the ESP32 kiosk to a laboratory, and maps RFID cards to student ID numbers.
 - **Instructor (Staff):** Views the live classroom seat map on a desktop browser via WebSockets, approves/rejects unverified exits, overrides late/absent results, reviews the absence report, and exports attendance reports.
 - **Student (Client):** Uses the mobile web application to scan the physical QR code on their assigned PC terminal after tapping in at the door, view their attendance history, and initiate a geolocation-verified remote time-out within the grace window if they forget to tap out at the kiosk.
 
 ## 4. Scope and Limitations
 **Scope:** The system covers room-level class schedule validation, RFID-based time-in and state-gated time-out, live-camera static QR code workstation claiming paired with geolocation verification, geolocation-backed remote time-outs with automatic class-end workstation release, and real-time dashboard visualization via WebSockets. The public web app is routed through a Caddy reverse proxy and Cloudflare Tunnel, while the ESP32 communicates with Mosquitto and the Fastify backend over the local laboratory LAN.
 
-**Limitations:** The system does not handle official university grading, tuition billing, or individual subject enrollment rosters (schedule validation verifies that the laboratory room has an active scheduled class block at the time of tap). Geolocation tracking is strictly ephemeral (captured only at the exact moment of physical PC QR claiming and Remote Time-Out requests). The ESP32 uses an internal NTP-synced software RTC without an external battery-backed RTC module, accepting taps optimistically while Wi-Fi is temporarily down and deferring schedule validation until batch upload.
+**Limitations:** The system does not handle official university grading, tuition billing, or official subject enrollment (each class schedule carries its own roster of allowed students, and schedule validation verifies that the laboratory room has an active class block at the time of tap and that the student is on that class's roster). Geolocation tracking is strictly ephemeral (captured only at the exact moment of physical PC QR claiming and Remote Time-Out requests). The ESP32 uses an internal NTP-synced software RTC without an external battery-backed RTC module, accepting taps optimistically while Wi-Fi is temporarily down and deferring schedule validation until batch upload.
 
 ## 5. Core Features (MVP / User Stories)
 1. **As a Student**, I want to tap my RFID card at the door kiosk to log my presence, with repeat taps before claiming a seat safely re-confirming my check-in without accidentally logging me out.
@@ -46,7 +46,7 @@ Currently, college computer laboratories rely on paper logbooks for tracking stu
 - **Integration 1: Hybrid IoT Telemetry (MQTT + REST Batch Sync).** An ESP32 microcontroller with an RC522 RFID reader, I2C LCD, and buzzer communicates over the local LAN with an Eclipse Mosquitto container for real-time taps (sub-20ms pub/sub via a `mqtt.js` subscriber running inside the Fastify process) and publishes instant LCD/buzzer acknowledgments. If Wi-Fi drops, the ESP32 logs taps with internal NTP millisecond timestamps to LittleFS and flushes the queued JSON batch via `POST /api/v1/iot/telemetry` (authenticated with `X-Kiosk-Secret`) in a single database transaction upon reconnection. The reader refuses to scan until its first NTP sync, and queued taps keep their original timestamp so a retried tap is never counted twice.
 - **Integration 2: Live-Camera QR + Browser Geolocation API.** Students scan a static QR sticker on their PC using the HTML5 MediaDevices (`getUserMedia`) live camera stream (disallowing gallery image uploads) paired with an HTML5 Browser Geolocation capture. Geolocation is also captured during a fallback "Remote Time-Out", where the Fastify backend computes the Haversine geodesic distance against the laboratory's coordinates and geofence radius.
 - **Traceability & Evaluation (T4 & T5):** Every live tap, offline batch flush, QR seat claim, and remote time-out records telemetry metrics (13-digit Unix millisecond timestamps and geodesic distance in meters) into the `telemetry_logs` table.
-- **Responsible Use (T6):** Expired `AWAITING_TIMEOUT` grace windows become `UNVERIFIED_EXIT` with `review_status = 'PENDING_REVIEW'` rather than automatically penalizing the student, queuing them on the instructor dashboard for human review. Informational tags (`NOT_ON_ROSTER`, `CLOCK_SKEW`) never enter the queue. Geolocation beyond the lab radius blocks the QR claim or Remote Time-Out outright.
+- **Responsible Use (T6):** Expired `AWAITING_TIMEOUT` grace windows become `UNVERIFIED_EXIT` with `review_status = 'PENDING_REVIEW'` rather than automatically penalizing the student, queuing them on the instructor dashboard for human review. Informational tags (`CLOCK_SKEW`) never enter the queue. Geolocation beyond the lab radius blocks the QR claim or Remote Time-Out outright.
 
 ## 7. Proposed Technology Stack
 - **Frontend Client:** React 19 with Vite and Tailwind CSS v4 (Mobile-responsive PWA and Admin/Instructor Dashboard).
@@ -57,10 +57,10 @@ Currently, college computer laboratories rely on paper logbooks for tracking stu
 
 ## 8. Initial Data Model
 1. **users** (`id`, `full_name`, `email`, `password_hash` [Argon2id/bcrypt], `role`, `student_id`, `rfid_uid_hash` [UNIQUE B-Tree Index, deterministic HMAC-SHA256 with server secret], `rfid_blocked_at`, `created_at`).
-2. **laboratories** (`id`, `kiosk_id` [UNIQUE], `room_name`, `location_lat`, `location_lng`, `geofence_radius_m`) and **workstations** (`id`, `lab_id`, `pc_number`, `qr_token` [UNIQUE], `status` [`AVAILABLE` | `OCCUPIED` | `MAINTENANCE`]).
-3. **class_schedules** (`id`, `instructor_id`, `lab_id`, `subject_code`, `day_of_week`, `start_time`, `end_time`).
+2. **laboratories** (`id`, `kiosk_id` [UNIQUE, nullable], `room_name`, `location_lat`, `location_lng`, `geofence_radius_m`) and **workstations** (`id`, `lab_id`, `pc_number`, `qr_token` [UNIQUE], `status` [`AVAILABLE` | `OCCUPIED` | `MAINTENANCE`]).
+3. **class_schedules** (`id`, `instructor_id`, `lab_id`, `subject_code`, `section`, `day_of_week`, `start_time`, `end_time`).
 4. **attendance_sessions** (`id`, `user_id`, `schedule_id`, `workstation_id`, `time_in`, `time_out`, `claim_lat`, `claim_lng`, `timeout_lat`, `timeout_lng`, `status` [`PENDING_SEAT` | `OCCUPIED` | `AWAITING_TIMEOUT` | `COMPLETED` | `UNVERIFIED_EXIT` | `EXPIRED`], `result` [`PRESENT` | `LATE` | `ABSENT`], `notes`, `review_status` [`NONE` | `PENDING_REVIEW` | `APPROVED` | `REJECTED`]).
-5. **telemetry_logs** (`id`, `kiosk_id`, `event_type` [`LIVE_TAP` | `OFFLINE_BATCH` | `QR_CLAIM` | `REMOTE_TIMEOUT`], `payload` [JSONB], `distance_m`, `recorded_at`, `ingested_at`).
+5. **telemetry_logs** (`id`, `kiosk_id`, `lab_id`, `event_type` [`LIVE_TAP` | `OFFLINE_BATCH` | `QR_CLAIM` | `REMOTE_TIMEOUT`], `payload` [JSONB], `distance_m`, `recorded_at`, `ingested_at`).
 
 ## 9. Proposed REST & IoT Resources
 All REST endpoints follow standards prefixed with `/api/v1/`, complemented by local MQTT telemetry topics:
