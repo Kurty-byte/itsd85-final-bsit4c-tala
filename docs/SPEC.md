@@ -76,12 +76,25 @@ CREATE TABLE workstations (
 );
 CREATE UNIQUE INDEX idx_workstations_qr_token ON workstations(qr_token);
 
+CREATE TABLE subjects (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    code VARCHAR(50) NOT NULL,
+    title VARCHAR(150) NOT NULL
+);
+CREATE UNIQUE INDEX idx_subjects_code ON subjects (lower(code));
+
+CREATE TABLE sections ( -- a plain label list: holds no students and is not linked to subjects
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    name VARCHAR(50) NOT NULL
+);
+CREATE UNIQUE INDEX idx_sections_name ON sections (lower(name));
+
 CREATE TABLE class_schedules (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     instructor_id UUID NOT NULL REFERENCES users(id),
     lab_id UUID NOT NULL REFERENCES laboratories(id) ON DELETE CASCADE,
-    subject_code VARCHAR(50) NOT NULL,
-    section VARCHAR(50), -- optional free text, for example 'BSIT 3A'
+    subject_id UUID NOT NULL REFERENCES subjects(id),
+    section_id UUID REFERENCES sections(id), -- optional, for example 'BSIT 3A'
     day_of_week INT NOT NULL CHECK (day_of_week BETWEEN 0 AND 6),
     start_time TIME NOT NULL,
     end_time TIME NOT NULL,
@@ -118,7 +131,7 @@ CREATE UNIQUE INDEX idx_sessions_one_occupied_per_pc ON attendance_sessions(work
 
 CREATE TABLE telemetry_logs (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    kiosk_id VARCHAR(50) NOT NULL, -- the device id as sent; no FK because a kiosk can be reassigned or unassigned
+    kiosk_id VARCHAR(50), -- the device id as sent; no FK because a kiosk can be reassigned or unassigned. NULL for QR_CLAIM / REMOTE_TIMEOUT in a lab with no kiosk
     lab_id UUID REFERENCES laboratories(id) ON DELETE SET NULL, -- the lab the kiosk was assigned to when the row was written (NULL for unknown kiosks)
     event_type telemetry_event NOT NULL,
     payload JSONB NOT NULL,
@@ -167,13 +180,14 @@ CREATE UNIQUE INDEX idx_telemetry_tap_identity ON telemetry_logs(kiosk_id, uid_h
 - **`POST /api/v1/users/{id}/reset-password`** (CUSTODIAN) forgotten-password flow: returns `{ "temporary_password": "..." }` once and sets `must_change_password = TRUE`. Students get it in person from the custodian; there is no self-service reset.
 - **`GET /api/v1/laboratories/geofence`** (any authenticated role) returns the active laboratories' `{ id, room_name, location_lat, location_lng, geofence_radius_m }` so the student PWA can pre-check distance before a claim; `kiosk_id` is not included. **`GET /api/v1/auth/me`** (any authenticated role, allowed while `must_change_password` is set) returns the current user, to restore a session after a page reload.
 - **Laboratories (CUSTODIAN):** `GET /api/v1/laboratories`, `POST /api/v1/laboratories`, `PATCH /api/v1/laboratories/{id}`, `DELETE /api/v1/laboratories/{id}`.
-  `kiosk_id` is optional and may be `null`. Setting a `kiosk_id` already held by another laboratory moves the kiosk: it is cleared from the other lab in the same transaction. `DELETE` returns `409` if the laboratory has class schedules or any of its workstations is referenced by `attendance_sessions` (otherwise its workstations are removed with it); use `is_active = false` to retire a lab with history.
+  `kiosk_id` is optional and may be `null`. Setting a `kiosk_id` already held by another laboratory moves the kiosk: it is cleared from the other lab in the same transaction. `GET` also returns `kiosk_last_seen_at` (the latest `LIVE_TAP` or `OFFLINE_BATCH` from the assigned kiosk, `null` if none; phone events do not count). `DELETE` returns `409 LAB_HAS_SCHEDULES` if the laboratory has class schedules, or `409 HAS_HISTORY` if any of its workstations is referenced by `attendance_sessions` (otherwise its workstations are removed with it); use `is_active = false` to retire a lab with history.
   Body: `{ "room_name": "CISC - Lab25", "kiosk_id": "kiosk-lab25", "location_lat": 7.8596, "location_lng": 125.0515, "geofence_radius_m": 50, "is_active": true }` (radius 30 to 50).
 - **Class schedules (CUSTODIAN):** `GET/POST /api/v1/class-schedules`, `PATCH/DELETE /api/v1/class-schedules/{id}`.
-  Body: `{ "lab_id", "instructor_id", "subject_code", "section"?, "day_of_week", "start_time", "end_time", "user_ids": ["uuid"] }`. `user_ids` is the roster and must hold at least one active student (`422` otherwise); the schedule and its roster are created in one transaction. Overlapping slots in the same lab and day return `422`. `day_of_week` follows PostgreSQL: 0 = Sunday. `GET` is also allowed for an `INSTRUCTOR`, limited to their own schedules (My Classes).
+  Body: `{ "lab_id", "instructor_id", "subject_id", "section_id"?, "day_of_week", "start_time", "end_time", "user_ids": ["uuid"] }`. `user_ids` is the roster and must hold at least one active student (`422` otherwise); the schedule and its roster are created in one transaction. Overlapping slots in the same lab and day return `422`. An unknown `subject_id` or `section_id` returns `422 VALIDATION_ERROR`. Responses keep `subject_code` and `section` (the names) and add `subject_id`, `subject_title`, `section_id`. `day_of_week` follows PostgreSQL: 0 = Sunday. `GET` is also allowed for an `INSTRUCTOR`, limited to their own schedules (My Classes).
+- **Subjects and sections (CUSTODIAN only, read and write):** `GET/POST /api/v1/subjects`, `PATCH/DELETE /api/v1/subjects/{id}`, `POST /api/v1/subjects/import`; the same set under `/api/v1/sections`. `GET` takes `limit`, `offset` and `q` (ILIKE on code and title, or name) and returns `{ items, total }` ordered by code or name; each item has `schedule_count`. Bodies: subject `{ "code", "title" }`, section `{ "name" }`; values are trimmed and unique case-insensitively (`409 SUBJECT_TAKEN` / `409 SECTION_TAKEN`). `DELETE` returns `409 IN_USE` while any schedule references the entry. Import CSV columns are `code,title` (subjects) or `name` (sections), with the same transport, 500-row cap, all-or-nothing rule and `IMPORT_INVALID` error shape as the student import; duplicates inside the file and against existing rows are row errors.
 - **Absence report:** `GET /api/v1/class-schedules/{id}/absences?date=YYYY-MM-DD` (default today; `CUSTODIAN` or owning `INSTRUCTOR`) returns `{ "date": "...", "absent": [{ "user_id", "full_name", "student_id", "reason": "NO_TAP" | "ABSENT_RESULT" }] }`: roster students with no session that day (`NO_TAP`) plus students whose sessions that day are all `ABSENT` (`ABSENT_RESULT`, one row per student even with several re-entry sessions). An open class (empty roster) lists only `ABSENT_RESULT` rows. A `date` whose weekday (in `LAB_TZ`) is not the schedule's `day_of_week` returns `422`.
 - **Class rosters:** `GET/PUT /api/v1/class-schedules/{id}/roster` with `{ "user_ids": ["uuid"] }`. Allowed for `CUSTODIAN`, or for the `INSTRUCTOR` who owns the schedule. Only active students. `PUT` with an empty `user_ids` returns `422`: a schedule always keeps at least one student.
-- **Users (CUSTODIAN):** `GET/POST /api/v1/users`, `PATCH/DELETE /api/v1/users/{id}`.
+- **Users (CUSTODIAN):** `GET/POST /api/v1/users`, `PATCH/DELETE /api/v1/users/{id}`. `GET` filters: `role`, `q` (name, email or student ID), `student_ids` (comma-separated student numbers, at most 200: used to paste a class list).
   Body: `{ "full_name", "email", "role": "STUDENT" | "INSTRUCTOR", "student_id", "rfid_uid", "is_active" }`. `POST` returns `{ "user": {...}, "temporary_password": "..." }` once. Responses never include `password_hash` or `rfid_uid_hash`; a user shows `has_rfid` instead. Custodian accounts cannot be edited, deleted, blocked or password-reset through these endpoints (`403`), so a custodian cannot lock themselves out.
 - **`POST /api/v1/users/import`** Student CSV (`full_name,email,student_id[,rfid_uid]`; body as `text/csv` or JSON `{ "csv": "..." }`; at most 500 rows; `row` in errors counts the header as row 1), all-or-nothing: `201` with `{ "created": [{ "email", "temporary_password" }] }` (shown once) when every row is valid, otherwise `422` with `{ "error": { "code": "IMPORT_INVALID", "message": "...", "errors": [{ "row": 3, "field": "email", "message": "..." }] } }` and nothing imported.
 - **`POST /api/v1/auth/change-password`** `{ "current_password", "new_password" }` (any authenticated role); clears `must_change_password`.
