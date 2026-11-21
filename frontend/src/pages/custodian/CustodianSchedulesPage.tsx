@@ -1,13 +1,12 @@
 import React, { useState } from 'react';
 import { errorMessage } from '@/lib/api';
 import { useLab } from '@/lib/lab';
-import { useCreateSchedule, useDeleteSchedule, useSchedules, useSections, useSubjects, useUpdateSchedule, useUsers, type ScheduleInput } from '@/lib/queries';
+import { useBulkSchedules, useCreateSchedule, useDeleteSchedule, useSchedules, useSections, useSubjects, useUpdateSchedule, useUsers, type ScheduleInput } from '@/lib/queries';
 import { StudentPicker } from '@/components/app/student-picker';
 import { PageHeader } from '@/components/app/page-header';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Field, FieldLabel } from '@/components/ui/field';
-import { Card } from '@/components/ui/card';
 import {
   Select,
   SelectContent,
@@ -16,18 +15,12 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select';
-import { TablePagination } from '@/components/app/table-pagination';
+import { DataTable, RowActions, useBulkFeedback, useServerTable } from '@/components/app/data-table';
+import { ConfirmDialog } from '@/components/app/confirm-dialog';
+import type { ColumnDef } from '@tanstack/react-table';
 import { Modal } from '@/components/app/modal';
 import { RosterDrawer } from '@/components/app/roster-drawer';
 import { useNow } from '../../lib/useNow';
-import {
-  Table,
-  TableHeader,
-  TableBody,
-  TableHead,
-  TableRow,
-  TableCell,
-} from '../../components/ui/table';
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs';
 import { Combobox, ComboboxContent, ComboboxEmpty, ComboboxInput, ComboboxItem, ComboboxList } from '@/components/ui/combobox';
 import { SubjectsPanel } from './SubjectsPanel';
@@ -35,7 +28,6 @@ import { SectionsPanel } from './SectionsPanel';
 import { Alert, AlertDescription } from '../../components/ui/alert';
 import { Badge } from '@/components/ui/badge';
 import { Spinner } from '@/components/ui/spinner';
-import { TableSkeleton } from '@/components/app/skeletons';
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from '@/components/ui/empty';
 import { useNavigate } from 'react-router';
 import { toast } from 'sonner';
@@ -102,22 +94,20 @@ export const CustodianSchedulesPage: React.FC = () => {
 };
 
 const SchedulesView: React.FC<{ lab: { id: string; room_name: string }; onGoTab: (t: Tab) => void }> = ({ lab: currentLab, onGoTab }) => {
-  const [page, setPage] = useState(1);
-  const [pageSize, setPageSizeState] = useState(5);
-  const schedulesQuery = useSchedules({ lab_id: currentLab.id, limit: pageSize, offset: (page - 1) * pageSize });
+  const st = useServerTable({ pageSize: 5 });
+  const days = st.facet('day').map(Number);
+  const schedulesQuery = useSchedules({ lab_id: currentLab.id, day_of_week: days, ...st.params });
+  const bulkDelete = useBulkSchedules();
   const subjectOptions = (useSubjects({ limit: 200 }).data?.items ?? []).map((x) => ({ value: x.id, label: `${x.code} · ${x.title}` }));
   const sectionOptions = (useSections({ limit: 200 }).data?.items ?? []).map((x) => ({ value: x.id, label: x.name }));
   const instructorsQuery = useUsers({ role: 'INSTRUCTOR', limit: 200 });
   const createSchedule = useCreateSchedule();
   const updateSchedule = useUpdateSchedule();
   const deleteSchedule = useDeleteSchedule();
+  const [bulkTarget, setBulkTarget] = useState<{ rows: Schedule[]; clear: () => void } | null>(null);
 
   const pageItems = schedulesQuery.data?.items ?? [];
   const total = schedulesQuery.data?.total ?? 0;
-  const totalPages = Math.max(1, Math.ceil(total / pageSize));
-  const from = total === 0 ? 0 : (page - 1) * pageSize + 1;
-  const to = Math.min(total, page * pageSize);
-  const setPageSize = (n: number) => { setPageSizeState(n); setPage(1); };
   const instructors = instructorsQuery.data?.items ?? [];
   const nowDate = new Date(useNow());
   const nowTime = `${String(nowDate.getHours()).padStart(2, '0')}:${String(nowDate.getMinutes()).padStart(2, '0')}:00`;
@@ -179,19 +169,76 @@ const SchedulesView: React.FC<{ lab: { id: string; room_name: string }; onGoTab:
     });
   };
 
-  if (schedulesQuery.isPending)
-    return (
-      <Card className="border border-hairline shadow-sm overflow-hidden">
-        <TableSkeleton rows={5} cols={6} />
-      </Card>
-    );
-  if (schedulesQuery.isError)
-    return (
-      <Alert variant="destructive" className="py-2 px-3">
-        <AlertDescription className="text-xs">{errorMessage(schedulesQuery.error)}</AlertDescription>
-      </Alert>
-    );
-
+  const columns: ColumnDef<Schedule>[] = [
+    {
+      id: 'subject',
+      header: 'Subject & Section',
+      meta: { className: 'font-semibold text-ink' },
+      cell: ({ row: { original: sched } }) => (
+        <>
+          {sched.subject_code}
+          <span className="ml-2 font-normal text-ink-muted">{sched.subject_title}</span>
+          <span className="ml-2 font-normal text-ink-secondary">{sched.section}</span>
+          {sched.roster_size === 0 && (
+            <Badge variant="secondary" className="ml-2 bg-status-red-bg text-status-red-text" title="Nobody can tap in to this class until students are added">Roster empty</Badge>
+          )}
+        </>
+      ),
+    },
+    {
+      id: 'instructor',
+      header: 'Instructor',
+      meta: { className: 'text-ink-secondary' },
+      cell: ({ row: { original: sched } }) => (
+        <span className="flex items-center gap-1.5">
+          <User className="w-3.5 h-3.5 text-ink-muted" />
+          {sched.instructor_name || 'Unassigned'}
+        </span>
+      ),
+    },
+    { id: 'day', header: 'Day of Week', accessorFn: (s) => String(s.day_of_week), cell: ({ row }) => dayNames[row.original.day_of_week] || 'Weekly', meta: { className: 'font-mono text-ink' } },
+    {
+      id: 'time',
+      header: 'Time Slot',
+      enableSorting: false,
+      meta: { className: 'font-mono text-ink' },
+      cell: ({ row: { original: sched } }) => (
+        <span className="flex items-center gap-1.5 text-action font-medium">
+          <Clock className="w-3.5 h-3.5" />
+          {sched.start_time.slice(0, 5)} – {sched.end_time.slice(0, 5)}
+        </span>
+      ),
+    },
+    {
+      id: 'status',
+      header: 'Status',
+      enableSorting: false,
+      cell: ({ row }) =>
+        isActiveNow(row.original) ? (
+          <Badge variant="secondary" className="bg-status-teal-bg text-status-teal-text">Active now</Badge>
+        ) : (
+          <Badge variant="secondary" className="bg-status-slate-bg text-status-slate-text">Scheduled</Badge>
+        ),
+    },
+    {
+      id: 'actions',
+      header: 'Actions',
+      enableSorting: false,
+      enableHiding: false,
+      meta: { align: 'right' },
+      cell: ({ row: { original: sched } }) => (
+        <RowActions
+          label={sched.subject_code}
+          items={[
+            { label: `Roster (${sched.roster_size})`, icon: <Users />, onSelect: () => setRosterTarget(sched) },
+            { label: 'Edit', icon: <Pencil />, onSelect: () => openEdit(sched) },
+            { label: 'Delete', icon: <Trash2 />, destructive: true, separator: true, onSelect: () => { setDeleteError(null); setDeleteTarget(sched); } },
+          ]}
+        />
+      ),
+    },
+  ];
+  const feedback = useBulkFeedback((id) => { const x = pageItems.find((r) => r.id === id); return x ? `${x.subject_code} ${x.section}` : id; });
 
   return (
     <div className="space-y-4">
@@ -208,114 +255,49 @@ const SchedulesView: React.FC<{ lab: { id: string; room_name: string }; onGoTab:
         </Button>
       </div>
 
-      <div className="space-y-3">
-        <Card className="border border-hairline shadow-sm overflow-hidden">
-          <Table>
-            <TableHeader sticky className="bg-surface-low border-b border-hairline text-ink-muted uppercase text-xs tracking-wider select-none">
-              <TableRow>
-                <TableHead className="py-3 px-4">Subject & Section</TableHead>
-                <TableHead className="py-3 px-4">Instructor</TableHead>
-                <TableHead className="py-3 px-4">Day of Week</TableHead>
-                <TableHead className="py-3 px-4">Time Slot</TableHead>
-                <TableHead className="py-3 px-4">Status</TableHead>
-                <TableHead className="py-3 px-4 text-right">Actions</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody className="divide-y divide-hairline">
-              {pageItems.length === 0 && (
-                <TableRow>
-                  <TableCell colSpan={6}>
-                    <Empty className="py-10">
-                      <EmptyHeader>
-                        <EmptyTitle className="font-semibold text-ink text-sm">No class schedules yet</EmptyTitle>
-                        <EmptyDescription className="text-xs text-ink-muted">Use Add Schedule to create the first class slot.</EmptyDescription>
-                      </EmptyHeader>
-                    </Empty>
-                  </TableCell>
-                </TableRow>
-              )}
-              {pageItems.map((sched) => (
-                <TableRow key={sched.id} className="hover:bg-surface-low/60 transition-colors">
-                  <TableCell className="py-3 px-4 font-semibold text-ink">
-                    {sched.subject_code}
-                    <span className="ml-2 font-normal text-ink-muted">{sched.subject_title}</span>
-                    <span className="ml-2 font-normal text-ink-secondary">{sched.section}</span>
-                    {sched.roster_size === 0 && (
-                      <Badge variant="secondary" className="ml-2 bg-status-red-bg text-status-red-text" title="Nobody can tap in to this class until students are added">Roster empty</Badge>
-                    )}
-                  </TableCell>
+      <DataTable
+        tableId="schedules"
+        columns={columns}
+        data={pageItems}
+        getRowId={(r) => r.id}
+        server={st}
+        total={total}
+        isLoading={schedulesQuery.isPending}
+        error={schedulesQuery.isError ? errorMessage(schedulesQuery.error) : null}
+        rowLabel={(r) => `${r.subject_code} ${r.section}`}
+        facets={[{ columnId: 'day', title: 'Day', options: dayNames.map((d, i) => ({ value: String(i), label: d })) }]}
+        bulkActions={(rows, clear) => (
+          <Button type="button" variant="danger" size="xs" className="gap-1" onClick={() => setBulkTarget({ rows, clear })}>
+            <Trash2 className="size-3" />
+            Delete
+          </Button>
+        )}
+        empty={
+          <Empty className="py-10">
+            <EmptyHeader>
+              <EmptyTitle className="font-semibold text-ink text-sm">No class schedules yet</EmptyTitle>
+              <EmptyDescription className="text-xs text-ink-muted">Use Add Schedule to create the first class slot.</EmptyDescription>
+            </EmptyHeader>
+          </Empty>
+        }
+      />
 
-                  <TableCell className="py-3 px-4 text-ink-secondary">
-                    <span className="flex items-center gap-1.5">
-                      <User className="w-3.5 h-3.5 text-ink-muted" />
-                      {sched.instructor_name || 'Unassigned'}
-                    </span>
-                  </TableCell>
-
-                  <TableCell className="py-3 px-4 font-mono text-ink">
-                    {dayNames[sched.day_of_week] || 'Weekly'}
-                  </TableCell>
-
-                  <TableCell className="py-3 px-4 font-mono text-ink">
-                    <span className="flex items-center gap-1.5 text-action font-medium">
-                      <Clock className="w-3.5 h-3.5" />
-                      {sched.start_time.slice(0, 5)} – {sched.end_time.slice(0, 5)}
-                    </span>
-                  </TableCell>
-
-                  <TableCell className="py-3 px-4">
-                    {isActiveNow(sched) ? (
-                      <Badge variant="secondary" className="bg-status-teal-bg text-status-teal-text">Active now</Badge>
-                    ) : (
-                      <Badge variant="secondary" className="bg-status-slate-bg text-status-slate-text">Scheduled</Badge>
-                    )}
-                  </TableCell>
-
-                  <TableCell className="py-3 px-4">
-                    <div className="flex justify-end gap-1">
-                      <Button variant="subtle" size="sm" className="text-xs gap-1.5" onClick={() => setRosterTarget(sched)}>
-                        <Users className="w-3 h-3 text-action" />
-                        Roster ({sched.roster_size})
-                      </Button>
-                      <Button
-                        variant="ghost"
-                        size="icon-sm"
-                        aria-label={`Edit ${sched.subject_code}`}
-                        onClick={() => openEdit(sched)}
-                      >
-                        <Pencil className="size-3.5" />
-                      </Button>
-                      <Button
-                        variant="ghost"
-                        size="icon-sm"
-                        aria-label={`Delete ${sched.subject_code}`}
-                        onClick={() => {
-                          setDeleteError(null);
-                          setDeleteTarget(sched);
-                        }}
-                      >
-                        <Trash2 className="size-3.5" />
-                      </Button>
-                    </div>
-                  </TableCell>
-                </TableRow>
-              ))}
-            </TableBody>
-          </Table>
-          <div className="px-4 pb-3">
-            <TablePagination
-              page={page}
-              totalPages={totalPages}
-              total={total}
-              from={from}
-              to={to}
-              onPageChange={setPage}
-              pageSize={pageSize}
-              onPageSizeChange={setPageSize}
-            />
-          </div>
-        </Card>
-      </div>
+      <ConfirmDialog
+        open={bulkTarget !== null}
+        onOpenChange={(o) => !o && setBulkTarget(null)}
+        title={`Delete ${bulkTarget?.rows.length ?? 0} schedule${bulkTarget?.rows.length === 1 ? '' : 's'}?`}
+        description="All of them are deleted together, or none if any already has attendance history. It cannot be undone."
+        confirmLabel="Delete selected"
+        destructive
+        pending={bulkDelete.isPending}
+        onConfirm={async () => {
+          if (!bulkTarget) return;
+          const done = await feedback.run(bulkDelete.mutateAsync(bulkTarget.rows.map((r) => r.id)), (n) => `Deleted ${n} schedule${n === 1 ? '' : 's'}`);
+          if (done) bulkTarget.clear();
+          setBulkTarget(null);
+        }}
+      />
+      {feedback.dialog}
 
       <RosterDrawer schedule={rosterTarget} onClose={() => setRosterTarget(null)} />
 

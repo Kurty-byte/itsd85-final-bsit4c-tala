@@ -1,6 +1,6 @@
 import React from 'react';
 import { CatalogPanel, type CatalogConfig } from './CatalogPanel';
-import { useCreateSection, useDeleteSection, useImportSections, useSections, useUpdateSection } from '@/lib/queries';
+import { useCreateSection, useBulkSections, useDeleteSection, useImportSections, useSections, useUpdateSection } from '@/lib/queries';
 
 const config = {
   noun: 'section',
@@ -10,6 +10,7 @@ const config = {
   useCreate: useCreateSection,
   useUpdate: useUpdateSection,
   useDelete: useDeleteSection,
+  useBulkDelete: useBulkSections,
   useImport: useImportSections,
 } as unknown as CatalogConfig;
 

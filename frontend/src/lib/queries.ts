@@ -1,17 +1,24 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type {
   AbsenceReport, AttendanceResult, Laboratory, LabGeofence, Page, PcStatus, PublicUser, RosterStudent, Schedule, Section, SessionView, Subject, Workstation,
-  ReviewState,
+  ReviewState, SessionStatus,
 } from '@/types/api';
 import { api, apiBlob } from './api';
 
-type Params = Record<string, string | number | boolean | undefined>;
-const qs = (p: Params = {}) => {
+type Params = Record<string, string | number | boolean | undefined | (string | number)[]>;
+/** Arrays become repeated params (`status=A&status=B`); empty values and empty arrays are dropped. */
+export const qs = (p: Params = {}) => {
   const q = new URLSearchParams();
-  for (const [k, v] of Object.entries(p)) if (v !== undefined && v !== '') q.set(k, String(v));
+  for (const [k, v] of Object.entries(p)) {
+    if (Array.isArray(v)) v.forEach((x) => q.append(k, String(x)));
+    else if (v !== undefined && v !== '') q.set(k, String(v));
+  }
   const s = q.toString();
   return s ? `?${s}` : '';
 };
+
+export type SortOrder = 'asc' | 'desc';
+interface Sorted { sort?: string; order?: SortOrder }
 
 export interface SessionFilters {
   me?: boolean;
@@ -20,14 +27,19 @@ export interface SessionFilters {
   schedule_id?: string;
   from?: string; // ISO date, inclusive
   to?: string;
-  review_status?: ReviewState;
+  review_status?: ReviewState | ReviewState[];
+  status?: SessionStatus[];
+  result?: AttendanceResult[];
+  has_workstation?: boolean;
+  sort?: string;
+  order?: SortOrder;
   limit?: number;
   offset?: number;
 }
 export interface WorkstationFilters { lab_id?: string; status?: PcStatus; limit?: number; offset?: number }
-export interface ScheduleFilters { lab_id?: string; instructor_id?: string; day_of_week?: number; limit?: number; offset?: number }
-export interface UserFilters { role?: 'STUDENT' | 'INSTRUCTOR'; q?: string; student_ids?: string[]; limit?: number; offset?: number }
-export interface CatalogFilters { q?: string; limit?: number; offset?: number }
+export interface ScheduleFilters extends Sorted { lab_id?: string; instructor_id?: string; day_of_week?: number | number[]; limit?: number; offset?: number }
+export interface UserFilters extends Sorted { role?: 'STUDENT' | 'INSTRUCTOR'; q?: string; student_ids?: string[]; is_active?: boolean; limit?: number; offset?: number }
+export interface CatalogFilters extends Sorted { q?: string; limit?: number; offset?: number }
 export interface ScheduleInput {
   lab_id: string;
   instructor_id: string;
@@ -192,6 +204,23 @@ export const useReviewSession = () =>
 
 export const useSetResult = () =>
   useInvalidating((v: { id: string; result: AttendanceResult }) => patchSession(v.id, { action: 'set_result', result: v.result }), keys.sessions, keys.absences);
+
+// ---- bulk (all-or-nothing: one failing id rejects the batch with ApiError BULK_FAILED, `err.details.errors` = BulkError[]) ----
+
+export interface BulkError { id: string; code: string; message: string }
+const bulkPost = (path: string, body: object) => api<{ count: number }>('POST', path, body);
+
+export const useBulkUsers = () =>
+  useInvalidating((v: { action: 'activate' | 'deactivate' | 'delete'; ids: string[] }) => bulkPost('/api/v1/users/bulk', v), keys.users, keys.roster, keys.schedules);
+export const useBulkSubjects = () => useInvalidating((ids: string[]) => bulkPost('/api/v1/subjects/bulk', { action: 'delete', ids }), keys.subjects, keys.schedules);
+export const useBulkSections = () => useInvalidating((ids: string[]) => bulkPost('/api/v1/sections/bulk', { action: 'delete', ids }), keys.sections, keys.schedules);
+export const useBulkSchedules = () => useInvalidating((ids: string[]) => bulkPost('/api/v1/class-schedules/bulk', { action: 'delete', ids }), keys.schedules, keys.roster, keys.absences);
+export const useBulkSessions = () =>
+  useInvalidating(
+    (v: { action: 'set_result'; result: AttendanceResult; ids: string[] } | { action: 'instructor_review'; review_status: 'APPROVED' | 'REJECTED'; ids: string[] }) => bulkPost('/api/v1/attendance-sessions/bulk', v),
+    keys.sessions,
+    keys.absences,
+  );
 
 export const useCreateWorkstation = () =>
   useInvalidating((v: { lab_id: string; pc_number: number }) => api<Workstation>('POST', '/api/v1/workstations', v), keys.workstations);

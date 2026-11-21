@@ -1,27 +1,24 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { ApiError, downloadBlob, errorMessage } from '@/lib/api';
 import {
-  useBlockRfid, useCreateUser, useDeleteUser, useImportUsers, useResetPassword, useUnblockRfid, useUpdateUser, useUsers,
+  useBlockRfid, useBulkUsers, useCreateUser, useDeleteUser, useImportUsers, useResetPassword, useUnblockRfid, useUpdateUser, useUsers,
   type ImportRowError,
 } from '@/lib/queries';
 import { Button } from '@/components/ui/button';
 import { PageHeader } from '@/components/app/page-header';
-import { Card } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Field, FieldLabel } from '@/components/ui/field';
-import { Switch } from '@/components/ui/switch';
 import { Alert, AlertDescription } from '@/components/ui/alert';
+import { Switch } from '@/components/ui/switch';
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Modal } from '@/components/app/modal';
-import { TablePagination } from '@/components/app/table-pagination';
+import { DataTable, ImportErrorsTable, RowActions, useBulkFeedback, useServerTable } from '@/components/app/data-table';
+import type { ColumnDef } from '@tanstack/react-table';
 import { InputGroup, InputGroupAddon, InputGroupInput } from '@/components/ui/input-group';
-import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from '@/components/ui/empty';
 import { Badge } from '@/components/ui/badge';
 import { Spinner } from '@/components/ui/spinner';
 import { ConfirmDialog } from '@/components/app/confirm-dialog';
-import { TableSkeleton } from '@/components/app/skeletons';
 import { copyText } from '@/lib/copy';
 import { toast } from 'sonner';
 import type { PublicUser } from '../../types/api';
@@ -30,7 +27,6 @@ import { CreditCard, Copy, Download, KeyRound, Pencil, Plus, Search, ShieldBan, 
 
 const INPUT_CLS = 'w-full h-8 px-2.5 text-xs bg-surface border-outline rounded-lg text-ink';
 type Role = 'STUDENT' | 'INSTRUCTOR';
-type StatusFilter = 'ALL' | 'ACTIVE' | 'INACTIVE';
 interface Credential {
   email: string;
   temporary_password: string;
@@ -52,16 +48,18 @@ export const CustodianPeoplePage: React.FC = () => {
   const [role, setRole] = useState<Role>('STUDENT');
   const [search, setSearch] = useState('');
   const [debounced, setDebounced] = useState('');
-  const [status, setStatus] = useState<StatusFilter>('ALL');
-  const [page, setPage] = useState(1);
-  const [pageSize, setPageSizeState] = useState(10);
+  const st = useServerTable({ pageSize: 10 });
 
+  const resetTable = st.reset;
   useEffect(() => {
-    const t = setTimeout(() => { setDebounced(search.trim()); setPage(1); }, 300);
+    const t = setTimeout(() => { setDebounced(search.trim()); resetTable(); }, 300);
     return () => clearTimeout(t);
-  }, [search]);
+  }, [search, resetTable]);
 
-  const usersQuery = useUsers({ role, q: debounced || undefined, limit: pageSize, offset: (page - 1) * pageSize });
+  // One value selected is a filter; both or none is no filter.
+  const activeFacet = st.facet('is_active');
+  const usersQuery = useUsers({ role, q: debounced || undefined, is_active: activeFacet.length === 1 ? activeFacet[0] === 'ACTIVE' : undefined, ...st.params });
+  const bulkUsers = useBulkUsers();
   const createUser = useCreateUser();
   const updateUser = useUpdateUser();
   const deleteUser = useDeleteUser();
@@ -78,6 +76,7 @@ export const CustodianPeoplePage: React.FC = () => {
   const [credentials, setCredentials] = useState<Credential[] | null>(null);
   const [credsSaved, setCredsSaved] = useState(false);
   const [credsWarned, setCredsWarned] = useState(false);
+  const [bulkTarget, setBulkTarget] = useState<{ action: 'activate' | 'deactivate' | 'delete'; rows: PublicUser[]; clear: () => void } | null>(null);
   const [confirm, setConfirm] = useState<{ kind: 'reset' | 'block' | 'deactivate'; user: PublicUser } | null>(null);
   const showCredentials = (c: Credential[]) => { setCredentials(c); setCredsSaved(false); setCredsWarned(false); };
   const closeCredentials = () => {
@@ -91,13 +90,9 @@ export const CustodianPeoplePage: React.FC = () => {
   const [importErrors, setImportErrors] = useState<ImportRowError[]>([]);
   const fileRef = useRef<HTMLInputElement>(null);
 
-  // The API has no is_active filter, so status filters the current page only.
-  const pageItems = (usersQuery.data?.items ?? []).filter((u) => status === 'ALL' || u.is_active === (status === 'ACTIVE'));
+  const pageItems = usersQuery.data?.items ?? [];
   const total = usersQuery.data?.total ?? 0;
-  const totalPages = Math.max(1, Math.ceil(total / pageSize));
-  const from = total === 0 ? 0 : (page - 1) * pageSize + 1;
-  const to = Math.min(total, page * pageSize);
-  const setPageSize = (n: number) => { setPageSizeState(n); setPage(1); };
+  const feedback = useBulkFeedback((id) => pageItems.find((u) => u.id === id)?.full_name ?? id);
 
   // ---- add / edit ----
   const openAdd = () => {
@@ -185,7 +180,7 @@ export const CustodianPeoplePage: React.FC = () => {
         showCredentials(r.created);
         closeImport();
         setRole('STUDENT');
-        setPage(1);
+        st.reset();
       },
       onError: (err) => {
         if (err instanceof ApiError && err.code === 'IMPORT_INVALID') setImportErrors((err.details.errors as ImportRowError[]) ?? []);
@@ -195,8 +190,75 @@ export const CustodianPeoplePage: React.FC = () => {
 
   const changeTab = (r: Role) => {
     setRole(r);
-    setPage(1);
+    st.setSorting([]); // the other role may not have the sorted column; this also goes back to page 1
+    st.setFilters([]);
   };
+
+  const columns: ColumnDef<PublicUser>[] = [
+    {
+      id: 'full_name',
+      header: 'Name',
+      meta: { className: 'font-semibold text-ink' },
+      cell: ({ row: { original: u } }) => (
+        <>
+          {u.full_name}
+          {u.must_change_password && <Badge variant="secondary" className="ml-2 bg-status-amber-bg text-status-amber-text">Password not set</Badge>}
+        </>
+      ),
+    },
+    ...(role === 'STUDENT' ? [{ id: 'student_id', header: 'Student ID', accessorFn: (u: PublicUser) => u.student_id, meta: { className: 'font-mono text-ink-secondary' } } as ColumnDef<PublicUser>] : []),
+    { id: 'email', header: 'Email', accessorFn: (u) => u.email, meta: { className: 'font-mono text-ink-muted' } },
+    ...(role === 'STUDENT'
+      ? [{
+          id: 'rfid',
+          header: 'RFID Card',
+          enableSorting: false,
+          meta: { className: 'text-xs' },
+          cell: ({ row: { original: u } }) =>
+            !u.has_rfid ? (
+              <span className="text-ink-muted italic">None</span>
+            ) : u.rfid_blocked_at ? (
+              <Badge variant="secondary" className="bg-status-red-bg text-status-red-text">Blocked</Badge>
+            ) : (
+              <Badge variant="secondary" className="bg-status-teal-bg text-status-teal-text">Bound</Badge>
+            ),
+        } as ColumnDef<PublicUser>]
+      : []),
+    {
+      id: 'is_active',
+      header: 'Active',
+      cell: ({ row: { original: u } }) => (
+        <Switch checked={u.is_active} onCheckedChange={(v) => (v ? handleToggleActive(u, true) : setConfirm({ kind: 'deactivate', user: u }))} aria-label={`${u.full_name} active`} />
+      ),
+    },
+    {
+      id: 'actions',
+      header: 'Actions',
+      enableSorting: false,
+      enableHiding: false,
+      meta: { align: 'right' },
+      cell: ({ row: { original: u } }) => (
+        <RowActions
+          label={u.full_name}
+          items={[
+            { label: u.has_rfid ? 'Card' : 'Add card', icon: <CreditCard />, hidden: role !== 'STUDENT', onSelect: () => setCardStudent(u) },
+            {
+              label: u.rfid_blocked_at ? 'Unblock card' : 'Block card (lost)',
+              icon: u.rfid_blocked_at ? <ShieldCheck /> : <ShieldBan />,
+              hidden: role !== 'STUDENT' || !u.has_rfid,
+              onSelect: () => (u.rfid_blocked_at ? handleBlock(u) : setConfirm({ kind: 'block', user: u })),
+            },
+            { label: 'Reset password', icon: <KeyRound />, onSelect: () => setConfirm({ kind: 'reset', user: u }) },
+            { label: 'Edit', icon: <Pencil />, separator: true, onSelect: () => openEdit(u) },
+            { label: 'Delete', icon: <Trash2 />, destructive: true, onSelect: () => { setDeleteError(null); setDeleteTarget(u); } },
+          ]}
+        />
+      ),
+    },
+  ];
+
+  const bulkVerb = { activate: 'Activate', deactivate: 'Deactivate', delete: 'Delete' } as const;
+  const bulkDone = { activate: 'activated', deactivate: 'deactivated', delete: 'deleted' } as const;
 
   return (
     <div className="space-y-6 max-w-7xl mx-auto font-sans">
@@ -219,69 +281,54 @@ export const CustodianPeoplePage: React.FC = () => {
         }
       />
 
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <Tabs value={role} onValueChange={(v) => changeTab(v as Role)}>
-          <TabsList className="bg-surface-low border border-hairline p-1">
-            <TabsTrigger value="STUDENT" className="gap-1.5 text-xs">
-              Students
-            </TabsTrigger>
-            <TabsTrigger value="INSTRUCTOR" className="gap-1.5 text-xs">
-              Instructors
-            </TabsTrigger>
-          </TabsList>
-        </Tabs>
+      <Tabs value={role} onValueChange={(v) => changeTab(v as Role)}>
+        <TabsList className="bg-surface-low border border-hairline p-1">
+          <TabsTrigger value="STUDENT" className="gap-1.5 text-xs">
+            Students
+          </TabsTrigger>
+          <TabsTrigger value="INSTRUCTOR" className="gap-1.5 text-xs">
+            Instructors
+          </TabsTrigger>
+        </TabsList>
+      </Tabs>
 
-        <div className="flex flex-wrap items-center gap-2">
-          <div className="w-44">
-            <Select
-              value={status}
-              items={[
-                { value: 'ALL', label: 'All accounts' },
-                { value: 'ACTIVE', label: 'Active only' },
-                { value: 'INACTIVE', label: 'Inactive only' },
-              ]}
-              onValueChange={(v) => {
-                if (v) setStatus(v as StatusFilter);
-                setPage(1);
-              }}
-            >
-              <SelectTrigger className="w-full text-xs h-8 bg-surface border-outline text-ink">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectGroup>
-                  <SelectItem value="ALL">All accounts</SelectItem>
-                  <SelectItem value="ACTIVE">Active only</SelectItem>
-                  <SelectItem value="INACTIVE">Inactive only</SelectItem>
-                </SelectGroup>
-              </SelectContent>
-            </Select>
-          </div>
-          <div className="w-56">
-            <InputGroup className="bg-surface border-outline h-8">
-              <InputGroupAddon align="inline-start">
-                <Search className="w-3.5 h-3.5 text-ink-muted" />
-              </InputGroupAddon>
-              <InputGroupInput
-                type="text"
-                placeholder="Search name, email, ID..."
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-                className="text-xs text-ink placeholder:text-ink-muted"
-              />
-            </InputGroup>
-          </div>
-        </div>
-      </div>
-
-      <Card className="border border-hairline shadow-sm overflow-hidden">
-        {usersQuery.isError ? (
-          <Alert variant="destructive" className="m-4 py-2 px-3">
-            <AlertDescription className="text-xs">{errorMessage(usersQuery.error)}</AlertDescription>
-          </Alert>
-        ) : usersQuery.isPending ? (
-          <TableSkeleton rows={6} cols={role === 'STUDENT' ? 6 : 4} />
-        ) : pageItems.length === 0 ? (
+      <DataTable
+        tableId={`people-${role}`}
+        columns={columns}
+        data={pageItems}
+        getRowId={(u) => u.id}
+        server={st}
+        total={total}
+        isLoading={usersQuery.isPending}
+        isFetching={usersQuery.isFetching}
+        error={usersQuery.isError ? errorMessage(usersQuery.error) : null}
+        rowLabel={(u) => u.full_name}
+        facets={[{ columnId: 'is_active', title: 'Status', options: [{ value: 'ACTIVE', label: 'Active' }, { value: 'INACTIVE', label: 'Inactive' }] }]}
+        search={
+          <InputGroup className="bg-surface border-outline h-8 w-56">
+            <InputGroupAddon align="inline-start">
+              <Search className="w-3.5 h-3.5 text-ink-muted" />
+            </InputGroupAddon>
+            <InputGroupInput
+              type="text"
+              placeholder="Search name, email, ID..."
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              className="text-xs text-ink placeholder:text-ink-muted"
+            />
+          </InputGroup>
+        }
+        bulkActions={(rows, clear) => (
+          <>
+            <Button type="button" variant="subtle" size="xs" onClick={() => setBulkTarget({ action: 'activate', rows, clear })}>Activate</Button>
+            <Button type="button" variant="subtle" size="xs" onClick={() => setBulkTarget({ action: 'deactivate', rows, clear })}>Deactivate</Button>
+            <Button type="button" variant="danger" size="xs" className="gap-1" onClick={() => setBulkTarget({ action: 'delete', rows, clear })}>
+              <Trash2 className="size-3" />
+              Delete
+            </Button>
+          </>
+        )}
+        empty={
           <Empty className="py-12">
             <EmptyMedia>
               <Users className="w-8 h-8 text-ink-muted/50" />
@@ -291,101 +338,32 @@ export const CustodianPeoplePage: React.FC = () => {
               <EmptyDescription className="text-xs text-ink-muted">Adjust the search or filter, or add a new account.</EmptyDescription>
             </EmptyHeader>
           </Empty>
-        ) : (
-          <>
-            <Table>
-              <TableHeader sticky className="bg-surface-low border-b border-hairline text-ink-muted uppercase text-xs tracking-wider select-none">
-                <TableRow>
-                  <TableHead className="py-3 px-4">Name</TableHead>
-                  {role === 'STUDENT' && <TableHead className="py-3 px-4">Student ID</TableHead>}
-                  <TableHead className="py-3 px-4">Email</TableHead>
-                  {role === 'STUDENT' && <TableHead className="py-3 px-4">RFID Card</TableHead>}
-                  <TableHead className="py-3 px-4">Active</TableHead>
-                  <TableHead className="py-3 px-4 text-right">Actions</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody className="divide-y divide-hairline">
-                {pageItems.map((u) => (
-                  <TableRow key={u.id} className="hover:bg-surface-low/60 transition-colors">
-                    <TableCell className="py-3 px-4 font-semibold text-ink">
-                      {u.full_name}
-                      {u.must_change_password && (
-                        <Badge variant="secondary" className="ml-2 bg-status-amber-bg text-status-amber-text">Password not set</Badge>
-                      )}
-                    </TableCell>
-                    {role === 'STUDENT' && <TableCell className="py-3 px-4 font-mono text-ink-secondary">{u.student_id}</TableCell>}
-                    <TableCell className="py-3 px-4 text-ink-muted font-mono">{u.email}</TableCell>
-                    {role === 'STUDENT' && (
-                      <TableCell className="py-3 px-4 text-xs">
-                        {!u.has_rfid ? (
-                          <span className="text-ink-muted italic">None</span>
-                        ) : u.rfid_blocked_at ? (
-                          <Badge variant="secondary" className="bg-status-red-bg text-status-red-text">Blocked</Badge>
-                        ) : (
-                          <Badge variant="secondary" className="bg-status-teal-bg text-status-teal-text">Bound</Badge>
-                        )}
-                      </TableCell>
-                    )}
-                    <TableCell className="py-3 px-4">
-                      <Switch checked={u.is_active} onCheckedChange={(v) => (v ? handleToggleActive(u, true) : setConfirm({ kind: 'deactivate', user: u }))} aria-label={`${u.full_name} active`} />
-                    </TableCell>
-                    <TableCell className="py-3 px-4">
-                      <div className="flex justify-end gap-1">
-                        {role === 'STUDENT' && (
-                          <Button variant="subtle" size="sm" className="text-xs gap-1.5" onClick={() => setCardStudent(u)}>
-                            <CreditCard className="w-3 h-3 text-action" />
-                            {u.has_rfid ? 'Card' : 'Add card'}
-                          </Button>
-                        )}
-                        {role === 'STUDENT' && u.has_rfid && (
-                          <Button
-                            variant="ghost"
-                            size="icon-sm"
-                            aria-label={`${u.rfid_blocked_at ? 'Unblock' : 'Block'} card of ${u.full_name}`}
-                            title={u.rfid_blocked_at ? 'Unblock card' : 'Block card (lost)'}
-                            onClick={() => (u.rfid_blocked_at ? handleBlock(u) : setConfirm({ kind: 'block', user: u }))}
-                          >
-                            {u.rfid_blocked_at ? <ShieldCheck className="size-3.5" /> : <ShieldBan className="size-3.5" />}
-                          </Button>
-                        )}
-                        <Button variant="ghost" size="icon-sm" aria-label={`Reset password of ${u.full_name}`} title="Reset password" onClick={() => setConfirm({ kind: 'reset', user: u })}>
-                          <KeyRound className="size-3.5" />
-                        </Button>
-                        <Button variant="ghost" size="icon-sm" aria-label={`Edit ${u.full_name}`} onClick={() => openEdit(u)}>
-                          <Pencil className="size-3.5" />
-                        </Button>
-                        <Button
-                          variant="ghost"
-                          size="icon-sm"
-                          aria-label={`Delete ${u.full_name}`}
-                          onClick={() => {
-                            setDeleteError(null);
-                            setDeleteTarget(u);
-                          }}
-                        >
-                          <Trash2 className="size-3.5" />
-                        </Button>
-                      </div>
-                    </TableCell>
-                  </TableRow>
-                ))}
-              </TableBody>
-            </Table>
-            <div className="px-4 pb-3">
-              <TablePagination
-                page={page}
-                totalPages={totalPages}
-                total={total}
-                from={from}
-                to={to}
-                onPageChange={setPage}
-                pageSize={pageSize}
-                onPageSizeChange={setPageSize}
-              />
-            </div>
-          </>
-        )}
-      </Card>
+        }
+      />
+
+      <ConfirmDialog
+        open={bulkTarget !== null}
+        onOpenChange={(o) => !o && setBulkTarget(null)}
+        title={bulkTarget ? `${bulkVerb[bulkTarget.action]} ${bulkTarget.rows.length} account${bulkTarget.rows.length === 1 ? '' : 's'}?` : ''}
+        description={
+          bulkTarget?.action === 'delete'
+            ? 'All of them are deleted together, or none if any has attendance history (deactivate those instead). It cannot be undone.'
+            : bulkTarget?.action === 'deactivate'
+              ? 'They can no longer sign in or tap in until reactivated.'
+              : 'They can sign in and tap in again.'
+        }
+        confirmLabel={bulkTarget ? bulkVerb[bulkTarget.action] : 'Confirm'}
+        destructive={bulkTarget?.action !== 'activate'}
+        pending={bulkUsers.isPending}
+        onConfirm={async () => {
+          if (!bulkTarget) return;
+          const { action, rows, clear } = bulkTarget;
+          const done = await feedback.run(bulkUsers.mutateAsync({ action, ids: rows.map((u) => u.id) }), (n) => `${n} account${n === 1 ? '' : 's'} ${bulkDone[action]}`);
+          if (done) clear();
+          setBulkTarget(null);
+        }}
+      />
+      {feedback.dialog}
 
       <CardEnrollModal student={cardStudent} onClose={() => setCardStudent(null)} />
 
@@ -580,26 +558,7 @@ export const CustodianPeoplePage: React.FC = () => {
               <div className="text-xs font-semibold text-status-red-text">
                 {importErrors.length} problem{importErrors.length === 1 ? '' : 's'} found. Nothing was imported.
               </div>
-              <div className="max-h-48 overflow-y-auto rounded-lg border border-status-red-dot/30">
-                <Table>
-                  <TableHeader className="bg-status-red-bg text-status-red-text text-xs">
-                    <TableRow>
-                      <TableHead className="px-3 py-2">Line</TableHead>
-                      <TableHead className="px-3 py-2">Field</TableHead>
-                      <TableHead className="px-3 py-2">Problem</TableHead>
-                    </TableRow>
-                  </TableHeader>
-                  <TableBody>
-                    {importErrors.map((e, i) => (
-                      <TableRow key={`${e.row}-${i}`}>
-                        <TableCell className="px-3 py-2 font-mono">{e.row}</TableCell>
-                        <TableCell className="px-3 py-2 font-mono">{e.field}</TableCell>
-                        <TableCell className="px-3 py-2">{e.message}</TableCell>
-                      </TableRow>
-                    ))}
-                  </TableBody>
-                </Table>
-              </div>
+              <ImportErrorsTable errors={importErrors} />
             </div>
           )}
 
