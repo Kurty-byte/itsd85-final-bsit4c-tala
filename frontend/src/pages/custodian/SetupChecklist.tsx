@@ -3,7 +3,7 @@ import { useNavigate } from 'react-router';
 import { Check, Circle } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
-import { useSchedules, useSubjects, useUsers, useWorkstations } from '@/lib/queries';
+import { useSchedules, useSections, useSubjects, useUsers, useWorkstations } from '@/lib/queries';
 import type { Laboratory } from '../../types/api';
 
 interface Step {
@@ -19,20 +19,24 @@ interface Step {
 export const SetupChecklist: React.FC<{ lab: Laboratory; onAssignKiosk: () => void }> = ({ lab, onAssignKiosk }) => {
   const navigate = useNavigate();
   const pcs = useWorkstations({ lab_id: lab.id, limit: 1 });
+  const instructors = useUsers({ role: 'INSTRUCTOR', limit: 1 });
   const students = useUsers({ role: 'STUDENT', limit: 1 });
   const subjects = useSubjects({ limit: 1 });
+  const sections = useSections({ limit: 1 });
   const schedules = useSchedules({ lab_id: lab.id, limit: 1 });
 
   // Wait for every answer so the list does not flash steps as open and then tick them.
-  if (pcs.isPending || students.isPending || subjects.isPending || schedules.isPending) return null;
+  if (pcs.isPending || instructors.isPending || students.isPending || subjects.isPending || sections.isPending || schedules.isPending) return null;
 
   const steps: Step[] = [
     { label: 'Laboratory created', hint: lab.room_name, done: true, cta: '' },
     { label: 'Kiosk assigned', hint: 'Tell the system which ESP32 reader is in this lab.', done: Boolean(lab.kiosk_id), onClick: onAssignKiosk, cta: 'Assign kiosk' },
     { label: 'PCs registered', hint: 'Add each PC and print its QR sticker.', done: (pcs.data?.total ?? 0) > 0, to: '/custodian/workstations', cta: 'Add PCs' },
-    { label: 'Student accounts', hint: 'Create students (or import a CSV) and enroll their RFID cards.', done: (students.data?.total ?? 0) > 0, to: '/custodian/people', cta: 'Add students' },
-    { label: 'Subjects added', hint: 'Add the subjects (and optional sections) your classes use.', done: (subjects.data?.total ?? 0) > 0, to: '/custodian/schedules', cta: 'Add subjects' },
-    { label: 'Class schedule', hint: 'Pick the instructor, the time and the students allowed in.', done: (schedules.data?.total ?? 0) > 0, to: '/custodian/schedules', cta: 'Add a class' },
+    { label: 'Instructor accounts', hint: 'Create the instructors who will teach in this lab.', done: (instructors.data?.total ?? 0) > 0, to: '/custodian/people', cta: 'Add instructors' },
+    { label: 'Student accounts', hint: 'Create students (or import a CSV) and enroll their RFID cards. A class roster needs at least one.', done: (students.data?.total ?? 0) > 0, to: '/custodian/people', cta: 'Add students' },
+    { label: 'Subjects added', hint: 'Add the subjects your classes use.', done: (subjects.data?.total ?? 0) > 0, to: '/custodian/schedules', cta: 'Add subjects' },
+    { label: 'Sections added', hint: 'Add the class sections (for example BSIT 3A). Every class schedule needs one.', done: (sections.data?.total ?? 0) > 0, to: '/custodian/schedules', cta: 'Add sections' },
+    { label: 'Class schedule', hint: 'Pick the subject, section, instructor, time, and the roster (at least one student).', done: (schedules.data?.total ?? 0) > 0, to: '/custodian/schedules', cta: 'Add a class' },
   ];
   if (steps.every((s) => s.done)) return null;
   const next = steps.find((s) => !s.done)!;

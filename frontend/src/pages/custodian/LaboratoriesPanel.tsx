@@ -16,6 +16,8 @@ import type { Laboratory } from '../../types/api';
 import { Badge } from '@/components/ui/badge';
 import { ConfirmDialog } from '@/components/app/confirm-dialog';
 import { SetupChecklist } from './SetupChecklist';
+import { LocationPicker } from './LocationPicker';
+import { Spinner } from '@/components/ui/spinner';
 import { toast } from 'sonner';
 import { Building2, LocateFixed, MapPin, Pencil, Plus, Trash2 } from 'lucide-react';
 
@@ -281,65 +283,89 @@ export const LaboratoriesPanel: React.FC<{
         isOpen={form !== null}
         onClose={closeForm}
         title={adding ? 'Add Laboratory' : 'Edit Laboratory'}
-        subtitle={adding ? 'You can fine-tune the pin and geofence radius afterwards.' : 'Map pin and geofence are edited under Geofence Calibration.'}
-        maxWidth="sm:max-w-md"
+        subtitle={adding ? 'Name the room, then pin where it is.' : 'Map pin and geofence are edited under Geofence Calibration.'}
+        maxWidth={adding ? 'sm:max-w-3xl' : 'sm:max-w-md'}
       >
         {form && (
-          <form onSubmit={handleSubmit} className="space-y-3.5">
-            <Field className="gap-1">
-              <FieldLabel htmlFor="lab-room" className="text-xs font-medium text-ink-secondary">Room name</FieldLabel>
-              <Input
-                id="lab-room"
-                autoFocus
-                maxLength={100}
-                value={form.room_name}
-                onChange={(e) => setForm({ ...form, room_name: e.target.value })}
-                placeholder="e.g. CISC - Lab26"
-                className={INPUT_CLS}
-              />
-            </Field>
-            <Field className="gap-1">
-              <FieldLabel htmlFor="lab-kiosk" className="text-xs font-medium text-ink-secondary">Kiosk ID (optional)</FieldLabel>
-              <Input
-                id="lab-kiosk"
-                maxLength={50}
-                value={form.kiosk_id}
-                onChange={(e) => setForm({ ...form, kiosk_id: e.target.value })}
-                placeholder="e.g. kiosk-lab25"
-                className={INPUT_CLS}
-              />
-              <p className="text-xs text-ink-muted">The ID the ESP32 reader publishes with. Leave empty for a lab without a kiosk.</p>
-            </Field>
-            {adding && (
-              <>
-                <div className="grid grid-cols-2 gap-3">
-                  <Field className="gap-1">
-                    <FieldLabel htmlFor="lab-lat" className="text-xs font-medium text-ink-secondary">Latitude</FieldLabel>
-                    <Input id="lab-lat" inputMode="decimal" value={form.lat} onChange={(e) => setForm({ ...form, lat: e.target.value })} placeholder="7.8596" aria-invalid={form.lat !== '' && !validLat(form.lat)} className={INPUT_CLS} />
-                  </Field>
-                  <Field className="gap-1">
-                    <FieldLabel htmlFor="lab-lng" className="text-xs font-medium text-ink-secondary">Longitude</FieldLabel>
-                    <Input id="lab-lng" inputMode="decimal" value={form.lng} onChange={(e) => setForm({ ...form, lng: e.target.value })} placeholder="125.0515" aria-invalid={form.lng !== '' && !validLng(form.lng)} className={INPUT_CLS} />
-                  </Field>
-                </div>
-                <Button type="button" variant="subtle" size="sm" className="text-xs gap-2" onClick={useMyLocation} disabled={locating}>
-                  <LocateFixed className="w-3.5 h-3.5" />
-                  Use my current location
-                </Button>
-              </>
-            )}
+          <form onSubmit={handleSubmit} className="space-y-4 max-h-[75vh] overflow-y-auto -m-1 p-1">
+            <div className={adding ? 'grid gap-5 md:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]' : ''}>
+              <section className="space-y-3.5">
+                <h3 className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-ink-muted">
+                  <Building2 className="size-3.5" /> Room details
+                </h3>
+                <Field className="gap-1">
+                  <FieldLabel htmlFor="lab-room" className="text-xs font-medium text-ink-secondary">Room name</FieldLabel>
+                  <Input
+                    id="lab-room"
+                    autoFocus
+                    maxLength={100}
+                    value={form.room_name}
+                    onChange={(e) => setForm({ ...form, room_name: e.target.value })}
+                    placeholder="e.g. CISC - Lab26"
+                    className={INPUT_CLS}
+                  />
+                </Field>
+                <Field className="gap-1">
+                  <FieldLabel htmlFor="lab-kiosk" className="text-xs font-medium text-ink-secondary">Kiosk ID (optional)</FieldLabel>
+                  <Input
+                    id="lab-kiosk"
+                    maxLength={50}
+                    value={form.kiosk_id}
+                    onChange={(e) => setForm({ ...form, kiosk_id: e.target.value })}
+                    placeholder="e.g. kiosk-lab25"
+                    className={`${INPUT_CLS} font-mono`}
+                  />
+                  <p className="text-xs text-ink-muted">The ID the ESP32 reader publishes with. Leave empty for a lab without a kiosk.</p>
+                </Field>
+              </section>
+
+              {adding && (
+                <section className="space-y-3 md:border-l md:border-hairline md:pl-5">
+                  <h3 className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-ink-muted">
+                    <MapPin className="size-3.5" /> Location
+                  </h3>
+                  <LocationPicker
+                    point={validLat(form.lat) && validLng(form.lng) ? [Number(form.lat), Number(form.lng)] : null}
+                    onPick={(lat, lng) => setForm((f) => f && { ...f, lat: lat.toFixed(6), lng: lng.toFixed(6) })}
+                  />
+                  <p className="text-xs text-ink-muted">Search a place or click the map to drop the pin. You can fine-tune it and set the geofence radius later.</p>
+                  <div className="grid grid-cols-2 gap-3">
+                    <Field className="gap-1">
+                      <FieldLabel htmlFor="lab-lat" className="text-xs font-medium text-ink-secondary">Latitude</FieldLabel>
+                      <Input id="lab-lat" inputMode="decimal" value={form.lat} onChange={(e) => setForm({ ...form, lat: e.target.value })} placeholder="7.8596" aria-invalid={form.lat !== '' && !validLat(form.lat)} className={`${INPUT_CLS} font-mono tabular-nums`} />
+                      {form.lat !== '' && !validLat(form.lat) && <p className="text-xs text-status-red-text">Between -90 and 90.</p>}
+                    </Field>
+                    <Field className="gap-1">
+                      <FieldLabel htmlFor="lab-lng" className="text-xs font-medium text-ink-secondary">Longitude</FieldLabel>
+                      <Input id="lab-lng" inputMode="decimal" value={form.lng} onChange={(e) => setForm({ ...form, lng: e.target.value })} placeholder="125.0515" aria-invalid={form.lng !== '' && !validLng(form.lng)} className={`${INPUT_CLS} font-mono tabular-nums`} />
+                      {form.lng !== '' && !validLng(form.lng) && <p className="text-xs text-status-red-text">Between -180 and 180.</p>}
+                    </Field>
+                  </div>
+                  <Button type="button" variant="subtle" size="sm" className="text-xs gap-2" onClick={useMyLocation} disabled={locating}>
+                    {locating ? <Spinner className="w-3.5 h-3.5" /> : <LocateFixed className="w-3.5 h-3.5" />}
+                    {locating ? 'Locating…' : 'Use my current location'}
+                  </Button>
+                </section>
+              )}
+            </div>
             {formError && (
               <Alert variant="destructive" className="py-2 px-3">
                 <AlertDescription className="text-xs">{formError}</AlertDescription>
               </Alert>
             )}
-            <div className="flex justify-end gap-2 pt-1">
-              <Button type="button" variant="subtle" size="sm" onClick={closeForm}>
-                Cancel
-              </Button>
-              <Button type="submit" variant="primary" size="sm" disabled={saving || !canSave}>
-                {adding ? 'Add laboratory' : 'Save changes'}
-              </Button>
+            <div className="flex items-center justify-between gap-2 pt-3 border-t border-hairline">
+              <p className="text-xs text-ink-muted">
+                {adding && !canSave ? 'Room name and a valid location are required.' : ''}
+              </p>
+              <div className="flex gap-2">
+                <Button type="button" variant="subtle" size="sm" onClick={closeForm}>
+                  Cancel
+                </Button>
+                <Button type="submit" variant="primary" size="sm" disabled={saving || !canSave} className="gap-1.5">
+                  {saving && <Spinner className="w-3.5 h-3.5" />}
+                  {adding ? 'Add laboratory' : 'Save changes'}
+                </Button>
+              </div>
             </div>
           </form>
         )}

@@ -126,7 +126,7 @@ const SchedulesView: React.FC<{ lab: { id: string; room_name: string }; onGoTab:
   const emptyForm: FormInput = {
     instructor_id: instructors[0]?.id ?? '',
     subject_id: '',
-    section_id: null,
+    section_id: '',
     day_of_week: new Date().getDay(),
     start_time: '08:00',
     end_time: '12:00',
@@ -239,7 +239,7 @@ const SchedulesView: React.FC<{ lab: { id: string; room_name: string }; onGoTab:
                   <TableCell className="py-3 px-4 font-semibold text-ink">
                     {sched.subject_code}
                     <span className="ml-2 font-normal text-ink-muted">{sched.subject_title}</span>
-                    {sched.section && <span className="ml-2 font-normal text-ink-secondary">{sched.section}</span>}
+                    <span className="ml-2 font-normal text-ink-secondary">{sched.section}</span>
                     {sched.roster_size === 0 && (
                       <Badge variant="secondary" className="ml-2 bg-status-red-bg text-status-red-text" title="Nobody can tap in to this class until students are added">Roster empty</Badge>
                     )}
@@ -338,8 +338,8 @@ const SchedulesView: React.FC<{ lab: { id: string; room_name: string }; onGoTab:
             </Field>
 
             <Field className="gap-1">
-              <FieldLabel htmlFor="sched-section" className="text-xs font-medium text-ink-secondary">Section (optional)</FieldLabel>
-              <OptionPicker id="sched-section" options={sectionOptions} value={form.input.section_id ?? null} onChange={(v) => setField('section_id', v)} placeholder="None" clearable />
+              <FieldLabel htmlFor="sched-section" className="text-xs font-medium text-ink-secondary">Section</FieldLabel>
+              <OptionPicker id="sched-section" options={sectionOptions} value={form.input.section_id || null} onChange={(v) => setField('section_id', v ?? '')} placeholder="Search by section name" />
               {sectionOptions.length === 0 && (
                 <p className="text-xs text-ink-muted">
                   No sections yet. <Button type="button" variant="link" size="sm" className="h-auto p-0 text-xs" onClick={() => onGoTab('sections')}>Add sections</Button>
@@ -438,7 +438,7 @@ const SchedulesView: React.FC<{ lab: { id: string; room_name: string }; onGoTab:
               <Button type="button" variant="subtle" size="sm" onClick={() => setForm(null)}>
                 Cancel
               </Button>
-              <Button type="submit" variant="primary" size="sm" disabled={createSchedule.isPending || updateSchedule.isPending || !form.input.subject_id || (!form.id && students.length === 0)}>
+              <Button type="submit" variant="primary" size="sm" disabled={createSchedule.isPending || updateSchedule.isPending || !form.input.subject_id || !form.input.section_id || (!form.id && students.length === 0)}>
                 {form.id ? 'Save changes' : 'Add schedule'}
               </Button>
             </div>

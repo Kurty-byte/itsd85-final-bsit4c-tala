@@ -32,7 +32,7 @@ export interface ScheduleInput {
   lab_id: string;
   instructor_id: string;
   subject_id: string;
-  section_id?: string | null;
+  section_id: string;
   day_of_week: number;
   start_time: string;
   end_time: string;

@@ -202,10 +202,6 @@ const WorkstationsView: React.FC<{ lab: { id: string; room_name: string } }> = (
         description="Manage terminal maintenance states, rotate security QR tokens, and print laboratory sticker sheets."
         actions={
           <>
-            <Button variant="subtle" onClick={openAddForm} className="text-xs gap-2 shadow-xs cursor-pointer">
-              <Plus className="w-3.5 h-3.5" />
-              Add Workstation
-            </Button>
             <Button
               variant="primary"
               onClick={() => setIsPrintModalOpen(true)}
@@ -462,6 +458,16 @@ const WorkstationsView: React.FC<{ lab: { id: string; room_name: string } }> = (
             </Card>
           );
         })}
+        {labWorkstations.length > 0 && statusFilter === 'ALL' && (
+          <button
+            type="button"
+            onClick={openAddForm}
+            className="min-h-32 flex flex-col items-center justify-center gap-2 rounded-xl border-2 border-dashed border-outline text-ink-muted hover:border-action hover:text-action hover:bg-action/5 transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-action"
+          >
+            <Plus className="w-5 h-5" />
+            <span className="text-xs font-semibold">Add Workstation</span>
+          </button>
+        )}
       </div>
 
       {/* "Who Used It Last" Accountability Drawer (FR-08) */}
