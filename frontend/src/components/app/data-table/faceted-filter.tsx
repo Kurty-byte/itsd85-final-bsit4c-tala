@@ -10,9 +10,13 @@ export interface FacetOption {
 }
 
 /** Multi-select filter on one column. The value is a string[] in the column filter state; empty means no filter. */
-export function FacetedFilter<T>({ column, title, options }: { column: Column<T, unknown>; title: string; options: FacetOption[] }) {
+export function FacetedFilter<T>({ column, title, options, single }: { column: Column<T, unknown>; title: string; options: FacetOption[]; single?: boolean }) {
   const selected = new Set((column.getFilterValue() as string[] | undefined) ?? []);
   const toggle = (value: string, on: boolean) => {
+    if (single) {
+      column.setFilterValue(on ? [value] : undefined); // one choice at a time; unticking clears it
+      return;
+    }
     const next = new Set(selected);
     if (on) next.add(value);
     else next.delete(value);

@@ -303,7 +303,7 @@ export const CustodianPeoplePage: React.FC = () => {
         isFetching={usersQuery.isFetching}
         error={usersQuery.isError ? errorMessage(usersQuery.error) : null}
         rowLabel={(u) => u.full_name}
-        facets={[{ columnId: 'is_active', title: 'Status', options: [{ value: 'ACTIVE', label: 'Active' }, { value: 'INACTIVE', label: 'Inactive' }] }]}
+        facets={[{ columnId: 'is_active', title: 'Status', single: true, options: [{ value: 'ACTIVE', label: 'Active' }, { value: 'INACTIVE', label: 'Inactive' }] }]}
         search={
           <InputGroup className="bg-surface border-outline h-8 w-56">
             <InputGroupAddon align="inline-start">

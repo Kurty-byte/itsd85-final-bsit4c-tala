@@ -34,6 +34,8 @@ export interface Facet {
   columnId: string;
   title: string;
   options: FacetOption[];
+  /** Only one option can be selected at a time. */
+  single?: boolean;
 }
 
 export interface DataTableProps<T> {
@@ -187,7 +189,7 @@ export function DataTable<T>({
         {search}
         {facets?.map((f) => {
           const column = table.getColumn(f.columnId);
-          return column ? <FacetedFilter key={f.columnId} column={column} title={f.title} options={f.options} /> : null;
+          return column ? <FacetedFilter key={f.columnId} column={column} title={f.title} options={f.options} single={f.single} /> : null;
         })}
         {filtered && (
           <Button type="button" variant="ghost" size="xs" className="gap-1" onClick={() => table.resetColumnFilters()}>

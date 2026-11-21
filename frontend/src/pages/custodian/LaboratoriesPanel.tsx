@@ -218,7 +218,7 @@ export const LaboratoriesPanel: React.FC<{
         data={labs}
         getRowId={(l) => l.id}
         rowClassName={(l) => (l.id === selectedLabId ? 'bg-action/5' : undefined)}
-        facets={[{ columnId: 'is_active', title: 'Status', options: [{ value: 'ACTIVE', label: 'Active' }, { value: 'INACTIVE', label: 'Inactive' }] }]}
+        facets={[{ columnId: 'is_active', title: 'Status', single: true, options: [{ value: 'ACTIVE', label: 'Active' }, { value: 'INACTIVE', label: 'Inactive' }] }]}
         empty={
           <Empty className="py-12">
             <EmptyMedia>
