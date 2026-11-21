@@ -204,6 +204,9 @@ describe("REST API end to end (inject)", { skip: dbSkip }, () => {
     assert.deepEqual([noRoster.statusCode, noRoster.json().error.code], [422, "INVALID_ROSTER"]);
     const ok = await call(cust, "POST", "/api/v1/class-schedules", { ...sched, user_ids: [w.ids.ana] });
     assert.deepEqual([ok.statusCode, ok.json().section, ok.json().subject_code, ok.json().roster_size], [201, "BSIT 3A", "CS101", 1]);
+    const { section_id: _omit, ...noSection } = sched;
+    const missing = await call(cust, "POST", "/api/v1/class-schedules", { ...noSection, day_of_week: 3, user_ids: [w.ids.ana] });
+    assert.equal(missing.statusCode, 400); // schema: section_id is required
     const unknown = await call(cust, "POST", "/api/v1/class-schedules", { ...sched, subject_id: "00000000-0000-4000-8000-000000000000", day_of_week: 3, user_ids: [w.ids.ana] });
     assert.deepEqual([unknown.statusCode, unknown.json().error.code], [422, "VALIDATION_ERROR"]);
     assert.equal((await call(cust, "PUT", `/api/v1/class-schedules/${ok.json().id}/roster`, { user_ids: [] })).statusCode, 422);

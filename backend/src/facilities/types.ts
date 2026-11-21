@@ -43,8 +43,8 @@ export interface Schedule {
   subject_id: string;
   subject_code: string;
   subject_title: string;
-  section_id: string | null;
-  section: string | null;
+  section_id: string;
+  section: string;
   day_of_week: number;
   start_time: string;
   end_time: string;
@@ -55,7 +55,7 @@ export interface ScheduleInput {
   lab_id: string;
   instructor_id: string;
   subject_id: string;
-  section_id?: string | null;
+  section_id: string;
   day_of_week: number;
   start_time: string;
   end_time: string;

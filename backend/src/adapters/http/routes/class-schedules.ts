@@ -9,7 +9,7 @@ const Body = Type.Object({
   lab_id: Uuid,
   instructor_id: Uuid,
   subject_id: Uuid,
-  section_id: Type.Optional(Type.Union([Uuid, Type.Null()])),
+  section_id: Uuid,
   day_of_week: Type.Integer({ minimum: 0, maximum: 6 }), // 0 = Sunday, as PostgreSQL EXTRACT(DOW)
   start_time: Time,
   end_time: Time,

@@ -57,8 +57,9 @@ export async function makeWorld(db: pg.Pool, startAt = "08:00") {
   const subject = async (code: string, title: string) => (await db.query<{ id: string }>("INSERT INTO subjects (code, title) VALUES ($1,$2) RETURNING id", [code, title])).rows[0].id;
   const cs101Subject = await subject("CS101", "Intro to Computing");
   const cs102Subject = await subject("CS102", "Data Structures");
+  const sectionId = (await db.query<{ id: string }>("INSERT INTO sections (name) VALUES ('ZZ-1') RETURNING id")).rows[0].id;
   const schedule = async (subjectId: string, start: string, end: string, instr = instructor) => {
-    const id = (await db.query<{ id: string }>("INSERT INTO class_schedules (instructor_id, lab_id, subject_id, day_of_week, start_time, end_time) VALUES ($1,$2,$3,1,$4,$5) RETURNING id", [instr, lab, subjectId, start, end])).rows[0].id;
+    const id = (await db.query<{ id: string }>("INSERT INTO class_schedules (instructor_id, lab_id, subject_id, section_id, day_of_week, start_time, end_time) VALUES ($1,$2,$3,$6,1,$4,$5) RETURNING id", [instr, lab, subjectId, start, end, sectionId])).rows[0].id;
     await db.query("INSERT INTO class_enrollments (schedule_id, user_id) SELECT $1::uuid, unnest($2::uuid[])", [id, [ana, ben, carla]]);
     return id;
   };
@@ -75,7 +76,7 @@ export async function makeWorld(db: pg.Pool, startAt = "08:00") {
 
   return {
     db, clock, events, attendance, identity, facilities, deps,
-    ids: { custodian, instructor, otherInstructor, ana, ben, carla, lab, cs101, cs102, cs101Subject, cs102Subject },
+    ids: { custodian, instructor, otherInstructor, ana, ben, carla, lab, cs101, cs102, cs101Subject, cs102Subject, sectionId },
     pcs, principal, tapAt, sessionsOf,
     liveTap: tapAt,
   };

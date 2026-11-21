@@ -12,7 +12,7 @@ export const SCHEDULE_SELECT = `
   JOIN users u ON u.id = cs.instructor_id
   JOIN laboratories l ON l.id = cs.lab_id
   JOIN subjects sj ON sj.id = cs.subject_id
-  LEFT JOIN sections sc ON sc.id = cs.section_id`;
+  JOIN sections sc ON sc.id = cs.section_id`;
 
 type R = Promise<Result<Schedule, Failure>>;
 
@@ -37,13 +37,11 @@ export function createSchedules(db: Db) {
       if (clash.rowCount) return fail("SCHEDULE_OVERLAP", "another class already uses this lab at that time");
       const subject = await c.query("SELECT 1 FROM subjects WHERE id = $1", [input.subject_id]);
       if (!subject.rowCount) return fail("VALIDATION_ERROR", "subject_id must be an existing subject");
-      if (input.section_id) {
-        const section = await c.query("SELECT 1 FROM sections WHERE id = $1", [input.section_id]);
-        if (!section.rowCount) return fail("VALIDATION_ERROR", "section_id must be an existing section");
-      }
+      const section = await c.query("SELECT 1 FROM sections WHERE id = $1", [input.section_id]);
+      if (!section.rowCount) return fail("VALIDATION_ERROR", "section_id must be an existing section");
       const checked = roster ? await checkRoster(c, roster) : null; // before the INSERT: a failure Result would still commit it
       if (checked && !checked.ok) return checked;
-      const cols = [input.lab_id, input.instructor_id, input.subject_id, input.section_id || null, input.day_of_week, input.start_time, input.end_time];
+      const cols = [input.lab_id, input.instructor_id, input.subject_id, input.section_id, input.day_of_week, input.start_time, input.end_time];
       const { rows } = id
         ? await c.query<{ id: string }>(
             "UPDATE class_schedules SET lab_id=$1, instructor_id=$2, subject_id=$3, section_id=$4, day_of_week=$5, start_time=$6, end_time=$7 WHERE id=$8 RETURNING id",

@@ -59,10 +59,13 @@ export async function seed(db: Db, opts: { rfidSecret: string; labTz: string }) 
   const subjectId = (await db.query<{ id: string }>(
     "INSERT INTO subjects (code, title) VALUES ('DEMO101', 'Demo Class') ON CONFLICT (lower(code)) DO UPDATE SET title = subjects.title RETURNING id",
   )).rows[0].id;
+  const sectionId = (await db.query<{ id: string }>(
+    "INSERT INTO sections (name) VALUES ('DEMO-A') ON CONFLICT (lower(name)) DO UPDATE SET name = sections.name RETURNING id",
+  )).rows[0].id;
   const existing = await db.query<{ id: string }>("SELECT id FROM class_schedules WHERE subject_id = $1", [subjectId]);
   const scheduleId = existing.rows[0]
     ? (await db.query<{ id: string }>("UPDATE class_schedules SET day_of_week = $1, start_time = $2, end_time = $3, lab_id = $4, instructor_id = $5 WHERE id = $6 RETURNING id", [win.dow, win.start, win.end, lab.id, instructor.id, existing.rows[0].id])).rows[0].id
-    : (await db.query<{ id: string }>("INSERT INTO class_schedules (instructor_id, lab_id, subject_id, day_of_week, start_time, end_time) VALUES ($1, $2, $6, $3, $4, $5) RETURNING id", [instructor.id, lab.id, win.dow, win.start, win.end, subjectId])).rows[0].id;
+    : (await db.query<{ id: string }>("INSERT INTO class_schedules (instructor_id, lab_id, subject_id, section_id, day_of_week, start_time, end_time) VALUES ($1, $2, $6, $7, $3, $4, $5) RETURNING id", [instructor.id, lab.id, win.dow, win.start, win.end, subjectId, sectionId])).rows[0].id;
 
   await db.query(
     `INSERT INTO class_enrollments (schedule_id, user_id)

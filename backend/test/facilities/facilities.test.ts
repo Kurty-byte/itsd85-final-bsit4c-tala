@@ -127,10 +127,10 @@ describe("facilities: laboratories, workstations, schedules, rosters", { skip: d
   });
 
   describe("class schedules", () => {
-    const base = () => ({ lab_id: w.ids.lab, instructor_id: w.ids.instructor, subject_id: w.ids.cs101Subject, day_of_week: 1 });
+    const base = () => ({ lab_id: w.ids.lab, instructor_id: w.ids.instructor, subject_id: w.ids.cs101Subject, section_id: w.ids.sectionId, day_of_week: 1 });
     const create = (extra: Record<string, unknown>) => w.facilities.schedules.create({ ...base(), user_ids: [w.ids.ana], ...extra } as never);
 
-    test("create needs a roster of active students and stores the optional section", async () => {
+    test("create needs a roster of active students and requires an existing section", async () => {
       const times = { start_time: "07:00", end_time: "08:00" };
       assert.equal(code(await create({ ...times, user_ids: [] })), "INVALID_ROSTER");
       assert.equal(code(await create({ ...times, user_ids: undefined })), "INVALID_ROSTER");
@@ -143,8 +143,8 @@ describe("facilities: laboratories, workstations, schedules, rosters", { skip: d
       const r = await create({ ...times, section_id: sec.value.id, user_ids: [w.ids.ana, w.ids.ben] });
       assert.ok(r.ok);
       assert.deepEqual([r.value.section, r.value.roster_size], ["BSIT 3A", 2]);
-      const plain = await create({ start_time: "12:00", end_time: "13:00" });
-      assert.ok(plain.ok && plain.value.section === null);
+      assert.equal(code(await create({ start_time: "12:00", end_time: "13:00", section_id: undefined })), "VALIDATION_ERROR");
+      assert.equal((await db.query("SELECT 1 FROM class_schedules WHERE start_time = '12:00'")).rowCount, 0);
     });
 
     test("overlapping slots in the same lab and day are rejected; touching slots and other days are fine", async () => {

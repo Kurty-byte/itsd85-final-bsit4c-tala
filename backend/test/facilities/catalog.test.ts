@@ -75,7 +75,7 @@ describe("facilities: subjects and sections", { skip: dbSkip }, () => {
       await db.query("UPDATE class_schedules SET section_id = $1 WHERE id = $2", [r.value.id, w.ids.cs101]);
       assert.equal((await w.facilities.schedules.get(w.ids.cs101))?.section, "BSIT 3B");
       assert.equal(code(await w.facilities.sections.remove(r.value.id)), "IN_USE");
-      await db.query("UPDATE class_schedules SET section_id = NULL");
+      await db.query("UPDATE class_schedules SET section_id = $1", [w.ids.sectionId]);
       assert.equal(code(await w.facilities.sections.remove(r.value.id)), "OK");
       assert.equal(code(await w.facilities.sections.remove(r.value.id)), "NOT_FOUND");
     });
@@ -85,7 +85,7 @@ describe("facilities: subjects and sections", { skip: dbSkip }, () => {
       const bad = await w.facilities.sections.import("name\nC\nc\nA\n");
       assert.ok(!bad.ok);
       assert.deepEqual(bad.errors.map((e) => [e.row, e.message]), [[3, "duplicate of row 2 in this file"], [4, "already exists"]]);
-      assert.equal(await count("sections"), 2);
+      assert.equal(await count("sections"), 3); // A, B and the world fixture
       assert.equal((await w.facilities.sections.list({ ...page, q: "a" })).total, 1);
     });
   });
