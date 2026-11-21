@@ -1,4 +1,5 @@
 import type pg from "pg";
+import { bulk } from "../db/bulk.js";
 import { tx } from "../db/tx.js";
 import type { LiveEvent } from "../shared/events.js";
 import type { Principal } from "../shared/principal.js";
@@ -104,23 +105,43 @@ async function loadOwned(c: pg.PoolClient, who: Principal, sessionId: string, cu
   return allowed ? ok(s) : fail("FORBIDDEN", "not allowed to change this session");
 }
 
-/** Approve or reject an UNVERIFIED_EXIT. Rejecting also marks the student ABSENT (SPEC rule 12). */
-export function review(deps: AttendanceDeps, who: Principal, sessionId: string, decision: Extract<ReviewState, "APPROVED" | "REJECTED">): R {
-  return withEvents(deps, async (c, events) => {
-    const s = await loadOwned(c, who, sessionId, true);
-    if (!s.ok) return s;
-    if (s.value.status !== "UNVERIFIED_EXIT") return fail("INVALID_STATE", "only an UNVERIFIED_EXIT can be reviewed");
-    await c.query("UPDATE attendance_sessions SET review_status = $2::review_state, result = CASE WHEN $2::review_state = 'REJECTED' THEN 'ABSENT'::attendance_result ELSE result END WHERE id = $1", [sessionId, decision]);
-    return ok(await emitView(deps, c, sessionId, events));
-  });
+type Decision = Extract<ReviewState, "APPROVED" | "REJECTED">;
+type Result3 = "PRESENT" | "LATE" | "ABSENT";
+
+/** Approve or reject an UNVERIFIED_EXIT inside the caller's transaction. Rejecting also marks the student ABSENT (SPEC rule 12). */
+async function reviewIn(deps: AttendanceDeps, c: pg.PoolClient, events: LiveEvent[], who: Principal, sessionId: string, decision: Decision) {
+  const s = await loadOwned(c, who, sessionId, true);
+  if (!s.ok) return s;
+  if (s.value.status !== "UNVERIFIED_EXIT") return fail("INVALID_STATE", "only an UNVERIFIED_EXIT can be reviewed");
+  await c.query("UPDATE attendance_sessions SET review_status = $2::review_state, result = CASE WHEN $2::review_state = 'REJECTED' THEN 'ABSENT'::attendance_result ELSE result END WHERE id = $1", [sessionId, decision]);
+  return ok(await emitView(deps, c, sessionId, events));
 }
 
-/** Instructor override of PRESENT / LATE / ABSENT at any time; custodians cannot. */
-export function setResult(deps: AttendanceDeps, who: Principal, sessionId: string, result: "PRESENT" | "LATE" | "ABSENT"): R {
-  return withEvents(deps, async (c, events) => {
-    const s = await loadOwned(c, who, sessionId, false);
-    if (!s.ok) return s;
-    await c.query("UPDATE attendance_sessions SET result = $2 WHERE id = $1", [sessionId, result]);
-    return ok(await emitView(deps, c, sessionId, events));
-  });
+/** Instructor override of PRESENT / LATE / ABSENT inside the caller's transaction; custodians cannot. */
+async function setResultIn(deps: AttendanceDeps, c: pg.PoolClient, events: LiveEvent[], who: Principal, sessionId: string, result: Result3) {
+  const s = await loadOwned(c, who, sessionId, false);
+  if (!s.ok) return s;
+  await c.query("UPDATE attendance_sessions SET result = $2 WHERE id = $1", [sessionId, result]);
+  return ok(await emitView(deps, c, sessionId, events));
+}
+
+export const review = (deps: AttendanceDeps, who: Principal, sessionId: string, decision: Decision): R =>
+  withEvents(deps, (c, events) => reviewIn(deps, c, events, who, sessionId, decision));
+
+export const setResult = (deps: AttendanceDeps, who: Principal, sessionId: string, result: Result3): R =>
+  withEvents(deps, (c, events) => setResultIn(deps, c, events, who, sessionId, result));
+
+/** All-or-nothing review / result override for several sessions; events go out only after COMMIT. */
+export async function bulkAction(
+  deps: AttendanceDeps,
+  who: Principal,
+  input: { action: "instructor_review"; review_status: Decision; ids: string[] } | { action: "set_result"; result: Result3; ids: string[] },
+): Promise<Result<number, Failure>> {
+  const events: LiveEvent[] = [];
+  const r = await bulk(deps.db, input.ids, (c, id) =>
+    input.action === "instructor_review" ? reviewIn(deps, c, events, who, id, input.review_status) : setResultIn(deps, c, events, who, id, input.result),
+  );
+  if (!r.ok) return r;
+  events.forEach((e) => deps.events.emit(e));
+  return ok(r.value.length);
 }

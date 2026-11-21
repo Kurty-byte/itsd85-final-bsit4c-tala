@@ -67,7 +67,12 @@ export interface SessionFilters {
   schedule_id?: string;
   from?: string;
   to?: string;
-  review_status?: ReviewState;
+  status?: SessionStatus[];
+  result?: AttendanceResult[];
+  review_status?: ReviewState[];
+  has_workstation?: boolean;
+  sort?: string;
+  order?: "asc" | "desc";
   limit: number;
   offset: number;
 }

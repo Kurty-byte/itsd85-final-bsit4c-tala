@@ -2,7 +2,7 @@ import type { FastifyPluginAsync } from "fastify";
 import { Type, type Static } from "@sinclair/typebox";
 import type { Services } from "../deps.js";
 import { respond, sendFailure } from "../errors.js";
-import { IdParams, Page } from "../schemas.js";
+import { BulkIds, IdParams, Order, Page, sortKeys } from "../schemas.js";
 
 const Role = Type.Union([Type.Literal("STUDENT"), Type.Literal("INSTRUCTOR")]);
 const Fields = {
@@ -19,8 +19,12 @@ const ListQuery = Type.Object({
   ...Page,
   role: Type.Optional(Role),
   q: Type.Optional(Type.String({ maxLength: 100 })),
+  is_active: Type.Optional(Type.Boolean()),
+  sort: sortKeys("full_name", "email", "student_id", "is_active"),
+  order: Order,
   student_ids: Type.Optional(Type.String({ maxLength: 4000 })), // comma-separated student numbers, for pasting a class list
 });
+const BulkBody = Type.Object({ action: Type.Union([Type.Literal("activate"), Type.Literal("deactivate"), Type.Literal("delete")]), ids: BulkIds });
 const RfidBody = Type.Object({ rfid_uid: Type.String({ minLength: 1, maxLength: 20 }) });
 
 export const userRoutes: FastifyPluginAsync<{ services: Services }> = async (app, { services: { identity } }) => {
@@ -31,6 +35,11 @@ export const userRoutes: FastifyPluginAsync<{ services: Services }> = async (app
     const { student_ids, ...rest } = req.query;
     const ids = student_ids?.split(",").map((s) => s.trim()).filter(Boolean).slice(0, 200);
     return users.list({ ...rest, ...(ids ? { student_ids: ids } : {}) });
+  });
+
+  app.post<{ Body: Static<typeof BulkBody> }>("/api/v1/users/bulk", { ...custodian, schema: { body: BulkBody } }, async (req, reply) => {
+    const r = await users.bulk(req.body.action, req.body.ids);
+    return r.ok ? reply.send({ count: r.value.length }) : sendFailure(reply, r.error);
   });
 
   app.post<{ Body: Static<typeof CreateBody> }>("/api/v1/users", { ...custodian, schema: { body: CreateBody } }, async (req, reply) =>

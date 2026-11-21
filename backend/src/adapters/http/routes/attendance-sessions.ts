@@ -5,7 +5,7 @@ import type { Role } from "../../../shared/principal.js";
 import { toCsv } from "../csv.js";
 import type { Services } from "../deps.js";
 import { respond, sendFailure } from "../errors.js";
-import { IdParams, IsoDate, Lat, Lng, Page, Uuid } from "../schemas.js";
+import { BulkIds, IdParams, IsoDate, Lat, Lng, OneOf, Order, Page, sortKeys, Uuid } from "../schemas.js";
 
 const ListQuery = Type.Object({
   ...Page,
@@ -15,7 +15,12 @@ const ListQuery = Type.Object({
   schedule_id: Type.Optional(Uuid),
   from: Type.Optional(IsoDate),
   to: Type.Optional(IsoDate),
-  review_status: Type.Optional(Type.Union([Type.Literal("NONE"), Type.Literal("PENDING_REVIEW"), Type.Literal("APPROVED"), Type.Literal("REJECTED")])),
+  review_status: Type.Optional(Type.Array(OneOf("NONE", "PENDING_REVIEW", "APPROVED", "REJECTED"))),
+  status: Type.Optional(Type.Array(OneOf("PENDING_SEAT", "OCCUPIED", "AWAITING_TIMEOUT", "COMPLETED", "UNVERIFIED_EXIT", "EXPIRED"))),
+  result: Type.Optional(Type.Array(OneOf("PRESENT", "LATE", "ABSENT"))),
+  has_workstation: Type.Optional(Type.Boolean()),
+  sort: sortKeys("time_in", "time_out", "student", "pc_number", "subject", "status", "result", "review_status"),
+  order: Order,
   export: Type.Optional(Type.Literal("csv")),
 });
 
@@ -27,6 +32,13 @@ const ActionBody = Type.Object({
   lng: Type.Optional(Lng),
   review_status: Type.Optional(Type.Union([Type.Literal("APPROVED"), Type.Literal("REJECTED")])),
   result: Type.Optional(Type.Union([Type.Literal("PRESENT"), Type.Literal("LATE"), Type.Literal("ABSENT")])),
+});
+
+const BulkBody = Type.Object({
+  action: Type.Union([Type.Literal("instructor_review"), Type.Literal("set_result")]),
+  ids: BulkIds,
+  review_status: Type.Optional(OneOf("APPROVED", "REJECTED")),
+  result: Type.Optional(OneOf("PRESENT", "LATE", "ABSENT")),
 });
 
 const CSV_COLUMNS: (keyof ExportRow & string)[] = ["student_id", "full_name", "date", "time_in", "time_out", "pc_number", "status", "result", "review_status", "notes"];
@@ -54,6 +66,15 @@ export const attendanceSessionRoutes: FastifyPluginAsync<{ services: Services }>
       return attendance.listSessions(req.principal, { ...filters, limit, offset });
     },
   );
+
+  app.post<{ Body: Static<typeof BulkBody> }>("/api/v1/attendance-sessions/bulk", { preHandler: app.authenticate, schema: { body: BulkBody } }, async (req, reply) => {
+    const { action, ids, review_status, result } = req.body;
+    if (!ACTION_ROLES[action].includes(req.principal.role)) return sendFailure(reply, { code: "FORBIDDEN", message: "your role cannot do this action" });
+    if (action === "instructor_review" && !review_status) return sendFailure(reply, { code: "BAD_REQUEST", message: "instructor_review needs review_status" });
+    if (action === "set_result" && !result) return sendFailure(reply, { code: "BAD_REQUEST", message: "set_result needs result" });
+    const r = await attendance.bulkAction(req.principal, action === "instructor_review" ? { action, ids, review_status: review_status! } : { action, ids, result: result! });
+    return r.ok ? reply.send({ count: r.value }) : sendFailure(reply, r.error);
+  });
 
   app.patch<{ Params: Static<typeof IdParams>; Body: Static<typeof ActionBody> }>(
     "/api/v1/attendance-sessions/:id",

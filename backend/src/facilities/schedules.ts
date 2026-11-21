@@ -1,3 +1,5 @@
+import { bulk } from "../db/bulk.js";
+import { orderBy } from "../db/order.js";
 import type { Conn, Db } from "../db/pool.js";
 import { tx } from "../db/tx.js";
 import { fail, ok, type Failure, type Result } from "../shared/result.js";
@@ -13,6 +15,12 @@ export const SCHEDULE_SELECT = `
   JOIN laboratories l ON l.id = cs.lab_id
   JOIN subjects sj ON sj.id = cs.subject_id
   JOIN sections sc ON sc.id = cs.section_id`;
+
+const SCHEDULE_SORT: Record<string, string> = {
+  day: "cs.day_of_week, cs.start_time",
+  subject: "lower(sj.code)",
+  instructor: "lower(u.full_name)",
+};
 
 type R = Promise<Result<Schedule, Failure>>;
 
@@ -57,18 +65,28 @@ export function createSchedules(db: Db) {
     });
   }
 
+  async function remove(id: string, conn: Conn = db): Promise<Result<null, Failure>> {
+    try {
+      const r = await conn.query("DELETE FROM class_schedules WHERE id = $1", [id]);
+      return r.rowCount ? ok(null) : fail("NOT_FOUND", "schedule not found");
+    } catch (err) {
+      if ((err as { code?: string }).code === "23503") return fail("HAS_HISTORY", "schedule has attendance history");
+      throw err;
+    }
+  }
+
   return {
     get,
 
-    async list(f: { lab_id?: string; instructor_id?: string; day_of_week?: number; limit: number; offset: number }) {
+    async list(f: { lab_id?: string; instructor_id?: string; day_of_week?: number[]; sort?: string; order?: "asc" | "desc"; limit: number; offset: number }) {
       const where: string[] = [];
       const params: unknown[] = [];
       if (f.lab_id) where.push(`cs.lab_id = $${params.push(f.lab_id)}`);
       if (f.instructor_id) where.push(`cs.instructor_id = $${params.push(f.instructor_id)}`);
-      if (f.day_of_week !== undefined) where.push(`cs.day_of_week = $${params.push(f.day_of_week)}`);
+      if (f.day_of_week?.length) where.push(`cs.day_of_week = ANY($${params.push(f.day_of_week)}::int[])`);
       const w = where.length ? `WHERE ${where.join(" AND ")}` : "";
       const items = await db.query<Schedule>(
-        `${SCHEDULE_SELECT} ${w} ORDER BY cs.day_of_week, cs.start_time LIMIT $${params.length + 1} OFFSET $${params.length + 2}`,
+        `${SCHEDULE_SELECT} ${w} ${orderBy(SCHEDULE_SORT, f.sort, f.order, "cs.day_of_week, cs.start_time, cs.id", "cs.id")} LIMIT $${params.length + 1} OFFSET $${params.length + 2}`,
         [...params, f.limit, f.offset],
       );
       const total = await db.query<{ n: number }>(`SELECT count(*)::int AS n FROM class_schedules cs ${w}`, params);
@@ -78,14 +96,9 @@ export function createSchedules(db: Db) {
     create: ({ user_ids, ...input }: ScheduleCreateInput) => write(null, input, user_ids ?? []), // a missing roster is as invalid as an empty one
     update: (id: string, input: ScheduleInput) => write(id, input),
 
-    async remove(id: string): Promise<Result<null, Failure>> {
-      try {
-        const r = await db.query("DELETE FROM class_schedules WHERE id = $1", [id]);
-        return r.rowCount ? ok(null) : fail("NOT_FOUND", "schedule not found");
-      } catch (err) {
-        if ((err as { code?: string }).code === "23503") return fail("HAS_HISTORY", "schedule has attendance history");
-        throw err;
-      }
-    },
+    /** All-or-nothing delete: one schedule with attendance history rejects the whole batch. */
+    bulkRemove: (ids: string[]) => bulk(db, ids, (c, id) => remove(id, c)),
+
+    remove,
   };
 }

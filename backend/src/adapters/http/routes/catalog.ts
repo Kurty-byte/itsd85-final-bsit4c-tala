@@ -2,19 +2,20 @@ import type { FastifyPluginAsync } from "fastify";
 import { Type, type TSchema } from "@sinclair/typebox";
 import type { Services } from "../deps.js";
 import { respond, sendFailure } from "../errors.js";
-import { IdParams, Page } from "../schemas.js";
+import { BulkIds, IdParams, Order, Page, sortKeys } from "../schemas.js";
 
 import type { Failure, Result } from "../../../shared/result.js";
 
 interface Catalog {
-  list(f: { q?: string; limit: number; offset: number }): Promise<unknown>;
+  list(f: { q?: string; sort?: string; order?: "asc" | "desc"; limit: number; offset: number }): Promise<unknown>;
   create(input: Record<string, string>): Promise<Result<unknown, Failure>>;
   update(id: string, patch: Record<string, string | undefined>): Promise<Result<unknown, Failure>>;
   remove(id: string): Promise<Result<null, Failure>>;
+  bulkRemove(ids: string[]): Promise<Result<unknown[], Failure>>;
   import(csv: string): Promise<{ ok: true; created: unknown[] } | { ok: false; errors: unknown[] }>;
 }
 
-const ListQuery = Type.Object({ ...Page, q: Type.Optional(Type.String({ maxLength: 100 })) });
+const BulkBody = Type.Object({ action: Type.Literal("delete"), ids: BulkIds });
 
 export const catalogRoutes: FastifyPluginAsync<{ services: Services }> = async (app, { services: { facilities } }) => {
   const custodian = { preHandler: app.requireRole("CUSTODIAN") };
@@ -26,7 +27,12 @@ export const catalogRoutes: FastifyPluginAsync<{ services: Services }> = async (
   const mount = (path: string, svc: Catalog, fields: Record<string, TSchema>) => {
     const Body = Type.Object(fields);
     const Patch = Type.Partial(Body);
-    app.get(path, { ...custodian, schema: { querystring: ListQuery } }, (req) => svc.list(req.query as { q?: string; limit: number; offset: number }));
+    const ListQuery = Type.Object({ ...Page, q: Type.Optional(Type.String({ maxLength: 100 })), sort: sortKeys(...Object.keys(fields), "schedule_count"), order: Order });
+    app.get(path, { ...custodian, schema: { querystring: ListQuery } }, (req) => svc.list(req.query as Parameters<Catalog["list"]>[0]));
+    app.post(`${path}/bulk`, { ...custodian, schema: { body: BulkBody } }, async (req, reply) => {
+      const r = await svc.bulkRemove((req.body as { ids: string[] }).ids);
+      return r.ok ? reply.send({ count: r.value.length }) : sendFailure(reply, r.error);
+    });
     app.post(path, { ...custodian, schema: { body: Body } }, async (req, reply) => respond(reply, await svc.create(req.body as Record<string, string>), 201));
     app.patch(`${path}/:id`, { ...custodian, schema: { params: IdParams, body: Patch } }, async (req, reply) =>
       respond(reply, await svc.update((req.params as { id: string }).id, req.body as Record<string, string>)),

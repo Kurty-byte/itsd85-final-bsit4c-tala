@@ -1,5 +1,7 @@
 import { parse } from "csv-parse/sync";
-import type { Db } from "../db/pool.js";
+import { bulk } from "../db/bulk.js";
+import { orderBy } from "../db/order.js";
+import type { Conn, Db } from "../db/pool.js";
 import { isUniqueViolation, tx } from "../db/tx.js";
 import { MAX_IMPORT_ROWS } from "../identity/csv-import.js";
 import type { ImportError } from "../identity/types.js";
@@ -21,15 +23,33 @@ function createCatalog<T extends { id: string }>(db: Db, cfg: { table: string; t
     (SELECT count(*)::int FROM class_schedules cs WHERE cs.${table === "subjects" ? "subject_id" : "section_id"} = t.id) AS schedule_count FROM ${table} t`;
   const taken = () => fail(takenCode, `${label} ${key.name} already exists`);
   const get = async (id: string) => (await db.query<T>(`${SELECT} WHERE t.id = $1`, [id])).rows[0] ?? null;
+  const SORT: Record<string, string> = {
+    ...Object.fromEntries(fields.map((f) => [f.name, `lower(t.${f.column})`])),
+    schedule_count: "(SELECT count(*) FROM class_schedules cs WHERE cs." + (table === "subjects" ? "subject_id" : "section_id") + " = t.id)",
+  };
+  const order = (sort?: string, dir?: "asc" | "desc") => orderBy(SORT, sort, dir, `lower(t.${key.column}), t.id`, "t.id");
   const clean = (v: unknown) => (typeof v === "string" ? v.trim() : "");
 
+  async function remove(id: string, conn: Conn = db): Promise<Result<null, Failure>> {
+    const fk = table === "subjects" ? "subject_id" : "section_id";
+    try {
+      const used = await conn.query<{ n: number }>(`SELECT count(*)::int AS n FROM class_schedules WHERE ${fk} = $1`, [id]);
+      if (used.rows[0].n) return fail("IN_USE", `used by ${used.rows[0].n} schedule(s); edit or delete them first`);
+      const r = await conn.query(`DELETE FROM ${table} WHERE id = $1`, [id]);
+      return r.rowCount ? ok(null) : fail("NOT_FOUND", `${label} not found`);
+    } catch (err) {
+      if ((err as { code?: string }).code === "23503") return fail("IN_USE", "used by a schedule; edit or delete it first"); // a schedule appeared meanwhile
+      throw err;
+    }
+  }
+
   return {
-    async list(f: { q?: string; limit: number; offset: number }) {
+    async list(f: { q?: string; sort?: string; order?: "asc" | "desc"; limit: number; offset: number }) {
       const params: unknown[] = [];
       const q = f.q?.trim();
       const where = q ? `WHERE ${search.map((c) => `t.${c} ILIKE $1`).join(" OR ")}` : "";
       if (q) params.push(`%${q.replace(/[\\%_]/g, "\\$&")}%`);
-      const items = await db.query<T>(`${SELECT} ${where} ORDER BY lower(t.${key.column}) LIMIT $${params.length + 1} OFFSET $${params.length + 2}`, [...params, f.limit, f.offset]);
+      const items = await db.query<T>(`${SELECT} ${where} ${order(f.sort, f.order)} LIMIT $${params.length + 1} OFFSET $${params.length + 2}`, [...params, f.limit, f.offset]);
       const total = await db.query<{ n: number }>(`SELECT count(*)::int AS n FROM ${table} t ${where}`, params);
       return { items: items.rows, total: total.rows[0].n };
     },
@@ -69,18 +89,10 @@ function createCatalog<T extends { id: string }>(db: Db, cfg: { table: string; t
       return row ? ok(row) : fail("NOT_FOUND", `${label} not found`);
     },
 
-    async remove(id: string): Promise<Result<null, Failure>> {
-      const fk = table === "subjects" ? "subject_id" : "section_id";
-      try {
-        const used = await db.query<{ n: number }>(`SELECT count(*)::int AS n FROM class_schedules WHERE ${fk} = $1`, [id]);
-        if (used.rows[0].n) return fail("IN_USE", `used by ${used.rows[0].n} schedule(s); edit or delete them first`);
-        const r = await db.query(`DELETE FROM ${table} WHERE id = $1`, [id]);
-        return r.rowCount ? ok(null) : fail("NOT_FOUND", `${label} not found`);
-      } catch (err) {
-        if ((err as { code?: string }).code === "23503") return fail("IN_USE", "used by a schedule; edit or delete it first"); // a schedule appeared meanwhile
-        throw err;
-      }
-    },
+    remove,
+
+    /** All-or-nothing delete of several rows; one in-use row rejects the whole batch. */
+    bulkRemove: (ids: string[]) => bulk(db, ids, (c, id) => remove(id, c)),
 
     /** All-or-nothing CSV import; `row` in errors is the file line, header = row 1. */
     async import(csv: string): Promise<Import<T>> {

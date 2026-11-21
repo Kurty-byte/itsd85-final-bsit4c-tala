@@ -37,6 +37,7 @@ const STATUS: Record<string, number> = {
   INVALID_ROSTER: 422,
   IMPORT_INVALID: 422,
   VALIDATION_ERROR: 422,
+  BULK_FAILED: 422,
 };
 
 /** `{ error: { code, message, ...details } }` for every non-2xx response. */

@@ -18,6 +18,7 @@ export function createAttendance(deps: AttendanceDeps) {
     remoteTimeout: (who: Principal, sessionId: string, input: { lat: number; lng: number }) => actions.remoteTimeout(deps, who, sessionId, input),
     review: (who: Principal, sessionId: string, decision: "APPROVED" | "REJECTED") => actions.review(deps, who, sessionId, decision),
     setResult: (who: Principal, sessionId: string, result: "PRESENT" | "LATE" | "ABSENT") => actions.setResult(deps, who, sessionId, result),
+    bulkAction: (who: Principal, input: Parameters<typeof actions.bulkAction>[2]) => actions.bulkAction(deps, who, input),
     tick: (now: Date = deps.clock.now()) => tick(deps, now),
     listSessions: (who: Principal, f: SessionFilters) => queries.listSessions(deps, who, f),
     exportSessions: (who: Principal, f: Omit<SessionFilters, "limit" | "offset">) => queries.exportSessions(deps, who, f),

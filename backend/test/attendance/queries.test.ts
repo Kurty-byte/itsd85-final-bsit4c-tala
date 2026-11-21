@@ -48,12 +48,38 @@ describe("listSessions, exportSessions, absences", { skip: dbSkip }, () => {
     assert.equal((await f({ from: "2026-11-16", to: "2026-11-16" })).total, 2, "to is inclusive");
     assert.equal((await f({ from: "2026-11-17" })).total, 0);
     assert.equal((await f({ to: "2026-11-15" })).total, 0);
-    assert.equal((await f({ review_status: "PENDING_REVIEW" })).total, 0);
-    assert.equal((await f({ review_status: "NONE" })).total, 2);
-    assert.equal((await w.attendance.exportSessions(custodian(), { review_status: "APPROVED" })).length, 0);
+    assert.equal((await f({ review_status: ["PENDING_REVIEW"] })).total, 0);
+    assert.equal((await f({ review_status: ["NONE"] })).total, 2);
+    assert.equal((await w.attendance.exportSessions(custodian(), { review_status: ["APPROVED"] })).length, 0);
     const first = await f({ limit: 1, offset: 0 });
     assert.deepEqual([first.items.length, first.total], [1, 2]);
     assert.notEqual((await f({ limit: 1, offset: 1 })).items[0].id, first.items[0].id);
+  });
+
+  test("facets: status, result and has_workstation filters change the total", async () => {
+    await w.tapAt(UIDS.ana, "08:00"); // PRESENT
+    const [a] = await w.sessionsOf(w.ids.ana);
+    await w.attendance.claimSeat(w.principal(w.ids.ana, "STUDENT"), a.id, { qrToken: w.pcs[0].token, lat: 7.8596, lng: 125.0515 });
+    await w.tapAt(UIDS.ben, "08:20"); // LATE, no PC
+    const f = (extra: object) => w.attendance.listSessions(custodian(), { ...page, ...extra });
+    assert.equal((await f({ status: ["OCCUPIED"] })).total, 1);
+    assert.equal((await f({ status: ["OCCUPIED", "PENDING_SEAT"] })).total, 2);
+    assert.equal((await f({ result: ["LATE"] })).items[0].user_id, w.ids.ben);
+    assert.equal((await f({ has_workstation: true })).total, 1);
+    assert.equal((await f({ has_workstation: false })).items[0].user_id, w.ids.ben);
+  });
+
+  test("sort: whitelisted keys order the whole result, nulls last, unknown key falls back to newest first", async () => {
+    await w.tapAt(UIDS.ana, "08:00");
+    const [a] = await w.sessionsOf(w.ids.ana);
+    await w.attendance.claimSeat(w.principal(w.ids.ana, "STUDENT"), a.id, { qrToken: w.pcs[0].token, lat: 7.8596, lng: 125.0515 });
+    await w.tapAt(UIDS.ben, "08:05");
+    const names = async (extra: object) => (await w.attendance.listSessions(custodian(), { ...page, ...extra })).items.map((s) => s.user_id);
+    assert.deepEqual(await names({ sort: "student", order: "asc" }), [w.ids.ana, w.ids.ben]); // Reyes before Santos
+    assert.deepEqual(await names({ sort: "student", order: "desc" }), [w.ids.ben, w.ids.ana]);
+    assert.deepEqual(await names({ sort: "pc_number", order: "desc" }), [w.ids.ana, w.ids.ben], "null PC sorts last in both directions");
+    assert.deepEqual(await names({ sort: "pc_number", order: "asc" }), [w.ids.ana, w.ids.ben]);
+    assert.deepEqual(await names({ sort: "nope; DROP TABLE users" }), [w.ids.ben, w.ids.ana], "default is time_in DESC");
   });
 
   test("CSV export rows carry LAB_TZ dates and times, the PC number and joined notes", async () => {

@@ -1,4 +1,7 @@
-import type { Db } from "../db/pool.js";
+import type pg from "pg";
+import { bulk } from "../db/bulk.js";
+import { orderBy } from "../db/order.js";
+import type { Conn, Db } from "../db/pool.js";
 import { isUniqueViolation, tx } from "../db/tx.js";
 import { fail, ok, type Failure, type Result } from "../shared/result.js";
 import { hashUid, normalizeUid } from "./rfid.js";
@@ -30,25 +33,50 @@ export function mapUserConflict(err: unknown) {
   throw err;
 }
 
+const USER_SORT: Record<string, string> = {
+  full_name: "lower(full_name)",
+  email: "lower(email)",
+  student_id: "student_id",
+  is_active: "is_active",
+};
+
 export function createUsers({ db, rfidSecret }: UserDeps) {
-  const getUser = async (id: string): Promise<PublicUser | null> =>
-    (await db.query<PublicUser>(`SELECT ${USER_COLUMNS} FROM users WHERE id = $1`, [id])).rows[0] ?? null;
+  const getUser = async (id: string, conn: Conn = db): Promise<PublicUser | null> =>
+    (await conn.query<PublicUser>(`SELECT ${USER_COLUMNS} FROM users WHERE id = $1`, [id])).rows[0] ?? null;
 
   /** Custodian accounts are not managed through the users API (no self lock-out). */
-  const manageable = async (id: string): R<PublicUser> => {
-    const user = await getUser(id);
+  const manageable = async (id: string, conn: Conn = db): R<PublicUser> => {
+    const user = await getUser(id, conn);
     if (!user) return fail("NOT_FOUND", "user not found");
     if (user.role === "CUSTODIAN") return fail("FORBIDDEN", "custodian accounts are not managed through this API");
     return ok(user);
   };
 
+  /** Deletes inside the caller's transaction; a foreign-key failure inside a bulk is reported per id. */
+  async function removeIn(c: pg.PoolClient, id: string): R<null> {
+    const target = await manageable(id, c);
+    if (!target.ok) return target;
+    await c.query("SAVEPOINT user_delete");
+    try {
+      await c.query("DELETE FROM class_enrollments WHERE user_id = $1", [id]);
+      await c.query("DELETE FROM users WHERE id = $1", [id]);
+      await c.query("RELEASE SAVEPOINT user_delete");
+      return ok(null);
+    } catch (err) {
+      await c.query("ROLLBACK TO SAVEPOINT user_delete");
+      if ((err as { code?: string }).code === "23503") return fail("HAS_HISTORY", "user is referenced by attendance history or schedules; deactivate instead");
+      throw err;
+    }
+  }
+
   return {
     getUser,
 
-    async list(f: { role?: string; q?: string; student_ids?: string[]; limit: number; offset: number }) {
+    async list(f: { role?: string; q?: string; student_ids?: string[]; is_active?: boolean; sort?: string; order?: "asc" | "desc"; limit: number; offset: number }) {
       const where: string[] = [];
       const params: unknown[] = [];
       if (f.role) where.push(`role = $${params.push(f.role)}`);
+      if (f.is_active !== undefined) where.push(`is_active = $${params.push(f.is_active)}`);
       if (f.student_ids) where.push(`student_id = ANY($${params.push(f.student_ids)}::text[])`);
       if (f.q) {
         const p = params.push(`%${f.q}%`);
@@ -56,7 +84,7 @@ export function createUsers({ db, rfidSecret }: UserDeps) {
       }
       const w = where.length ? `WHERE ${where.join(" AND ")}` : "";
       const items = await db.query<PublicUser>(
-        `SELECT ${USER_COLUMNS} FROM users ${w} ORDER BY full_name, id LIMIT $${params.length + 1} OFFSET $${params.length + 2}`,
+        `SELECT ${USER_COLUMNS} FROM users ${w} ${orderBy(USER_SORT, f.sort, f.order, "full_name, id", "id")} LIMIT $${params.length + 1} OFFSET $${params.length + 2}`,
         [...params, f.limit, f.offset],
       );
       const total = await db.query<{ n: number }>(`SELECT count(*)::int AS n FROM users ${w}`, params);
@@ -118,20 +146,17 @@ export function createUsers({ db, rfidSecret }: UserDeps) {
       }
     },
 
-    async remove(id: string): R<null> {
-      const target = await manageable(id);
-      if (!target.ok) return target;
-      try {
-        await tx(db, async (c) => {
-          await c.query("DELETE FROM class_enrollments WHERE user_id = $1", [id]);
-          await c.query("DELETE FROM users WHERE id = $1", [id]);
-        });
+    remove: (id: string) => tx(db, (c) => removeIn(c, id)),
+
+    /** All-or-nothing: `activate` / `deactivate` / `delete` for several users (custodian accounts are rejected like in single calls). */
+    bulk: (action: "activate" | "deactivate" | "delete", ids: string[]) =>
+      bulk(db, ids, async (c, id) => {
+        if (action === "delete") return removeIn(c, id);
+        const target = await manageable(id, c);
+        if (!target.ok) return target;
+        await c.query("UPDATE users SET is_active = $2 WHERE id = $1", [id, action === "activate"]);
         return ok(null);
-      } catch (err) {
-        if ((err as { code?: string }).code === "23503") return fail("HAS_HISTORY", "user is referenced by attendance history or schedules; deactivate instead");
-        throw err;
-      }
-    },
+      }),
 
     /** Who owns this card, if anyone. Used by kiosk enrollment to tell the custodian a card is taken. */
     async findByRfid(rawUid: string): Promise<{ id: string; full_name: string } | null> {

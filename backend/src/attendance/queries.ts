@@ -1,5 +1,6 @@
 import type { Principal } from "../shared/principal.js";
 import { fail, ok, type Failure, type Result } from "../shared/result.js";
+import { orderBy } from "../db/order.js";
 import { SCHEDULE_SELECT } from "../facilities/schedules.js";
 import type { Schedule } from "../facilities/types.js";
 import { EARLY_WINDOW_MIN, GRACE_MINUTES, SESSION_VIEW } from "./sql.js";
@@ -16,16 +17,30 @@ function sessionWhere(who: Principal, f: SessionFilters, tz: string) {
   if (f.active) where.push("s.status IN ('PENDING_SEAT', 'OCCUPIED', 'AWAITING_TIMEOUT')");
   if (f.workstation_id) add("s.workstation_id = ?", f.workstation_id);
   if (f.schedule_id) add("s.schedule_id = ?", f.schedule_id);
-  if (f.review_status) add("s.review_status = ?", f.review_status);
+  if (f.review_status?.length) add("s.review_status = ANY(?::review_state[])", f.review_status);
+  if (f.status?.length) add("s.status = ANY(?::session_status[])", f.status);
+  if (f.result?.length) add("s.result = ANY(?::attendance_result[])", f.result);
+  if (f.has_workstation !== undefined) where.push(f.has_workstation ? "s.workstation_id IS NOT NULL" : "s.workstation_id IS NULL");
   // Inclusive ISO dates read in the lab time zone.
   if (f.from) add("s.time_in >= (?::date)::timestamp AT TIME ZONE $1", f.from);
   if (f.to) add("s.time_in < ((?::date + 1)::timestamp AT TIME ZONE $1)", f.to);
   return { params, where: where.length ? `WHERE ${where.join(" AND ")}` : "" };
 }
 
+const SESSION_SORT: Record<string, string> = {
+  time_in: "s.time_in",
+  time_out: "s.time_out",
+  student: "lower(u.full_name)",
+  pc_number: "w.pc_number",
+  subject: "sj.code",
+  status: "s.status",
+  result: "s.result",
+  review_status: "s.review_status",
+};
+
 export async function listSessions(deps: AttendanceDeps, who: Principal, f: SessionFilters) {
   const { params, where } = sessionWhere(who, f, deps.labTz);
-  const items = await deps.db.query<SessionView>(`${SESSION_VIEW} ${where} ORDER BY s.time_in DESC, s.id LIMIT $${params.length + 1} OFFSET $${params.length + 2}`, [...params, f.limit, f.offset]);
+  const items = await deps.db.query<SessionView>(`${SESSION_VIEW} ${where} ${orderBy(SESSION_SORT, f.sort, f.order, "s.time_in DESC, s.id", "s.id")} LIMIT $${params.length + 1} OFFSET $${params.length + 2}`, [...params, f.limit, f.offset]);
   const total = await deps.db.query<{ n: number }>(
     `SELECT count(*)::int AS n FROM (SELECT $1::text AS tz) t, attendance_sessions s JOIN class_schedules cs ON cs.id = s.schedule_id ${where}`,
     params,

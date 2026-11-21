@@ -1,10 +1,10 @@
 import type { FastifyPluginAsync } from "fastify";
 import { Type, type Static } from "@sinclair/typebox";
 import type { Services } from "../deps.js";
-import { respond } from "../errors.js";
-import { IdParams, IsoDate, Page, Time, Uuid } from "../schemas.js";
+import { respond, sendFailure } from "../errors.js";
+import { BulkIds, IdParams, IsoDate, Order, Page, sortKeys, Time, Uuid } from "../schemas.js";
 
-const ListQuery = Type.Object({ ...Page, lab_id: Type.Optional(Uuid), instructor_id: Type.Optional(Uuid), day_of_week: Type.Optional(Type.Integer({ minimum: 0, maximum: 6 })), current: Type.Optional(Type.Boolean()), upcoming: Type.Optional(Type.Boolean()) });
+const ListQuery = Type.Object({ ...Page, lab_id: Type.Optional(Uuid), instructor_id: Type.Optional(Uuid), day_of_week: Type.Optional(Type.Array(Type.Integer({ minimum: 0, maximum: 6 }))), sort: sortKeys("day", "subject", "instructor"), order: Order, current: Type.Optional(Type.Boolean()), upcoming: Type.Optional(Type.Boolean()) });
 const Body = Type.Object({
   lab_id: Uuid,
   instructor_id: Uuid,
@@ -17,6 +17,7 @@ const Body = Type.Object({
 const RosterBody = Type.Object({ user_ids: Type.Array(Uuid, { maxItems: 500 }) });
 // The roster is required, but emptiness is checked by the service so it answers 422 like every other roster error.
 const CreateBody = Type.Composite([Body, RosterBody]);
+const BulkBody = Type.Object({ action: Type.Literal("delete"), ids: BulkIds });
 const AbsenceQuery = Type.Object({ date: Type.Optional(IsoDate) });
 
 export const classScheduleRoutes: FastifyPluginAsync<{ services: Services }> = async (app, { services: { facilities, attendance } }) => {
@@ -31,6 +32,11 @@ export const classScheduleRoutes: FastifyPluginAsync<{ services: Services }> = a
     if (current && upcoming) return reply.code(400).send({ error: { code: "BAD_REQUEST", message: "current and upcoming are exclusive" } });
     if (current || upcoming) return attendance.classesForLiveMap(req.principal, current ? "current" : "upcoming");
     return schedules.list({ ...filters, ...(req.principal.role === "INSTRUCTOR" ? { instructor_id: req.principal.id } : {}) });
+  });
+
+  app.post<{ Body: Static<typeof BulkBody> }>("/api/v1/class-schedules/bulk", { ...custodian, schema: { body: BulkBody } }, async (req, reply) => {
+    const r = await schedules.bulkRemove(req.body.ids);
+    return r.ok ? reply.send({ count: r.value.length }) : sendFailure(reply, r.error);
   });
 
   app.post<{ Body: Static<typeof CreateBody> }>("/api/v1/class-schedules", { ...custodian, schema: { body: CreateBody } }, async (req, reply) =>
