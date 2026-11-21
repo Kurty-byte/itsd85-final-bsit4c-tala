@@ -1,15 +1,15 @@
 import { Label } from '@/components/ui/label';
 import { Skeleton } from '@/components/ui/skeleton';
-import { TableSkeleton } from '@/components/app/skeletons';
+import { ConfirmDialog } from '@/components/app/confirm-dialog';
+import { DataTable, useBulkFeedback, useServerTable } from '@/components/app/data-table';
+import type { ColumnDef } from '@tanstack/react-table';
 import { PageHeader } from '@/components/app/page-header';
 import React, { useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Calendar } from '@/components/ui/calendar';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { StatusBadge } from '@/components/app/status-badge';
-import { TablePagination } from '@/components/app/table-pagination';
 import { Card } from '@/components/ui/card';
-import { Table, TableHeader, TableBody, TableHead, TableRow, TableCell } from '@/components/ui/table';
 import { Select, SelectTrigger, SelectValue, SelectContent, SelectGroup, SelectItem } from '@/components/ui/select';
 import { Empty, EmptyHeader, EmptyMedia, EmptyTitle, EmptyDescription } from '@/components/ui/empty';
 import { format } from 'date-fns';
@@ -17,7 +17,8 @@ import type { DateRange } from 'react-day-picker';
 import { toast } from 'sonner';
 import { downloadBlob, errorMessage } from '@/lib/api';
 import { noteLabel } from '@/lib/utils';
-import { exportSessionsCsv, useAbsences, useSchedules, useSessions } from '@/lib/queries';
+import { exportSessionsCsv, useAbsences, useBulkSessions, useSchedules, useSessions } from '@/lib/queries';
+import type { AbsenceReport, AttendanceResult, ReviewState, SessionStatus, SessionView } from '@/types/api';
 import { CalendarDays, Download, Monitor, FileSpreadsheet, UserX } from 'lucide-react';
 
 const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
@@ -32,6 +33,22 @@ const toDate = (s: string): Date | undefined => {
 const toIso = (d?: Date): string => (d ? format(d, 'yyyy-MM-dd') : '');
 // Local calendar day as YYYY-MM-DD (toISOString would give the UTC day).
 const todayLocal = () => toIso(new Date());
+const STATUS_LABEL: Record<SessionStatus, string> = { PENDING_SEAT: 'Pending seat', OCCUPIED: 'Occupied', AWAITING_TIMEOUT: 'Awaiting time-out', COMPLETED: 'Completed', UNVERIFIED_EXIT: 'Unverified exit', EXPIRED: 'Expired' };
+const REVIEW_LABEL: Record<ReviewState, string> = { NONE: 'None', PENDING_REVIEW: 'Pending review', APPROVED: 'Approved', REJECTED: 'Rejected' };
+
+type Absent = AbsenceReport['absent'][number];
+const absenceColumns: ColumnDef<Absent>[] = [
+  { id: 'name', header: 'Student', accessorFn: (a) => a.full_name, meta: { className: 'font-medium text-ink' } },
+  { id: 'student_id', header: 'Student ID', accessorFn: (a) => a.student_id ?? '', meta: { className: 'font-mono text-ink-muted' } },
+  {
+    id: 'reason',
+    header: 'Reason',
+    accessorFn: (a) => a.reason,
+    filterFn: 'arrIncludesSome',
+    cell: ({ row: { original: a } }) => <StatusBadge status={a.reason === 'NO_TAP' ? 'IDLE' : 'ABSENT'} label={REASON[a.reason]} size="sm" />,
+  },
+];
+
 const time = (iso: string | null) => (iso ? new Date(iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '—');
 
 export const InstructorLogsPage: React.FC = () => {
@@ -40,33 +57,94 @@ export const InstructorLogsPage: React.FC = () => {
   const [to, setTo] = useState('');
   const [absDate, setAbsDate] = useState(todayLocal);
   const [absCalendarOpen, setAbsCalendarOpen] = useState(false);
-  const [page, setPage] = useState(1);
-  const [pageSize, setPageSize] = useState(10);
   const [exporting, setExporting] = useState(false);
+  const st = useServerTable({ pageSize: 10 });
+  const bulk = useBulkSessions();
+  const [bulkTarget, setBulkTarget] = useState<{ label: string; confirm?: boolean; request: Parameters<typeof bulk.mutateAsync>[0]; clear: () => void } | null>(null);
 
   const schedules = useSchedules({});
-  const filters = { schedule_id: scheduleId === 'ALL' ? undefined : scheduleId, from: from || undefined, to: to || undefined };
-  const sessions = useSessions({ ...filters, limit: pageSize, offset: (page - 1) * pageSize });
+  const filters = {
+    schedule_id: scheduleId === 'ALL' ? undefined : scheduleId,
+    from: from || undefined,
+    to: to || undefined,
+    status: st.facet('status') as SessionStatus[],
+    result: st.facet('result') as AttendanceResult[],
+    review_status: st.facet('review_status') as ReviewState[],
+  };
+  const sessions = useSessions({ ...filters, ...st.params });
   const absences = useAbsences(filters.schedule_id, absDate || undefined);
 
   const items = sessions.data?.items ?? [];
   const total = sessions.data?.total ?? 0;
-  const totalPages = Math.max(1, Math.ceil(total / pageSize));
+  const feedback = useBulkFeedback((id) => items.find((s) => s.id === id)?.full_name ?? id);
   const reset = <T,>(set: (v: T) => void) => (v: T) => {
     set(v);
-    setPage(1);
+    st.reset();
   };
   const dateRange: DateRange = { from: toDate(from), to: toDate(to) };
   const changeDateRange = (r?: DateRange) => {
     setFrom(toIso(r?.from));
     setTo(toIso(r?.to));
-    setPage(1);
+    st.reset();
   };
   const dateLabel = dateRange.from
     ? `${format(dateRange.from, 'MMM d, yyyy')} – ${dateRange.to ? format(dateRange.to, 'MMM d, yyyy') : '…'}`
     : 'Any date';
   const absDateObj = toDate(absDate);
   const absDateLabel = absDateObj ? format(absDateObj, 'MMM d, yyyy') : 'Pick a date';
+
+  const columns: ColumnDef<SessionView>[] = [
+    {
+      id: 'student',
+      header: 'Student',
+      cell: ({ row: { original: s } }) => (
+        <>
+          <div className="font-semibold text-ink">{s.full_name}</div>
+          <div className="text-xs font-mono text-ink-muted">{s.student_id || 'N/A'}</div>
+        </>
+      ),
+    },
+    {
+      id: 'pc_number',
+      header: 'Workstation',
+      meta: { className: 'font-mono font-medium' },
+      cell: ({ row: { original: s } }) =>
+        s.pc_number ? (
+          <span className="inline-flex items-center gap-1 text-ink">
+            <Monitor className="w-3.5 h-3.5 text-action" />
+            PC-{s.pc_number.toString().padStart(2, '0')}
+          </span>
+        ) : (
+          <span className="text-ink-muted italic">Unseated</span>
+        ),
+    },
+    { id: 'subject', header: 'Subject', accessorFn: (s) => s.subject_code, meta: { className: 'text-ink' } },
+    {
+      id: 'time_in',
+      header: 'Time In / Out',
+      meta: { className: 'font-mono text-xs text-ink-secondary' },
+      cell: ({ row: { original: s } }) => (
+        <>
+          <div>{new Date(s.time_in).toLocaleDateString()} In: {time(s.time_in)}</div>
+          <div className="text-ink-muted">Out: {time(s.time_out)}</div>
+        </>
+      ),
+    },
+    { id: 'status', header: 'Status', cell: ({ row }) => <StatusBadge status={row.original.status} size="sm" /> },
+    { id: 'result', header: 'Result', cell: ({ row }) => <StatusBadge status={row.original.result} size="sm" /> },
+    {
+      id: 'review_status',
+      header: 'Review',
+      cell: ({ row: { original: s } }) => (s.review_status === 'NONE' ? <span className="text-ink-muted text-xs">—</span> : <StatusBadge status={s.review_status} size="sm" />),
+    },
+    {
+      id: 'notes',
+      header: 'Notes',
+      enableSorting: false,
+      meta: { className: 'text-xs text-ink-secondary' },
+      cell: ({ row: { original: s } }) => (s.notes.length === 0 ? <span className="text-ink-muted">None</span> : s.notes.map(noteLabel).join(', ')),
+    },
+  ];
 
   const handleExport = async () => {
     setExporting(true);
@@ -144,12 +222,41 @@ export const InstructorLogsPage: React.FC = () => {
         </div>
       </div>
 
-      <Card className="border border-hairline shadow-sm overflow-hidden">
-        {sessions.isPending ? (
-          <TableSkeleton rows={8} cols={8} />
-        ) : sessions.isError ? (
-          <p className="py-12 text-center text-xs text-status-red-text">{errorMessage(sessions.error)}</p>
-        ) : items.length === 0 ? (
+      <DataTable
+        tableId="instructor-logs"
+        columns={columns}
+        data={items}
+        getRowId={(s) => s.id}
+        server={st}
+        total={total}
+        isLoading={sessions.isPending}
+        isFetching={sessions.isFetching}
+        error={sessions.isError ? errorMessage(sessions.error) : null}
+        rowLabel={(s) => s.full_name}
+        facets={[
+          { columnId: 'status', title: 'Status', options: (['PENDING_SEAT', 'OCCUPIED', 'AWAITING_TIMEOUT', 'COMPLETED', 'UNVERIFIED_EXIT', 'EXPIRED'] as const).map((v) => ({ value: v, label: STATUS_LABEL[v] })) },
+          { columnId: 'result', title: 'Result', options: (['PRESENT', 'LATE', 'ABSENT'] as const).map((v) => ({ value: v, label: v[0] + v.slice(1).toLowerCase() })) },
+          { columnId: 'review_status', title: 'Review', options: (['NONE', 'PENDING_REVIEW', 'APPROVED', 'REJECTED'] as const).map((v) => ({ value: v, label: REVIEW_LABEL[v] })) },
+        ]}
+        bulkActions={(rows, clear) => {
+          const ids = rows.map((r) => r.id);
+          return (
+            <>
+              {(['PRESENT', 'LATE', 'ABSENT'] as const).map((result) => (
+                <Button key={result} type="button" variant="subtle" size="xs" onClick={() => setBulkTarget({ label: `Mark ${result.toLowerCase()}`, request: { action: 'set_result', result, ids }, clear })}>
+                  Mark {result.toLowerCase()}
+                </Button>
+              ))}
+              <Button type="button" variant="subtle" size="xs" onClick={() => setBulkTarget({ label: 'Approve exits', request: { action: 'instructor_review', review_status: 'APPROVED', ids }, clear })}>
+                Approve exit
+              </Button>
+              <Button type="button" variant="danger" size="xs" onClick={() => setBulkTarget({ label: 'Reject exits', confirm: true, request: { action: 'instructor_review', review_status: 'REJECTED', ids }, clear })}>
+                Reject exit
+              </Button>
+            </>
+          );
+        }}
+        empty={
           <Empty className="py-12">
             <EmptyMedia>
               <FileSpreadsheet className="w-8 h-8 text-ink-muted/50" />
@@ -159,71 +266,30 @@ export const InstructorLogsPage: React.FC = () => {
               <EmptyDescription className="text-xs text-ink-muted">No records match the selected class or dates.</EmptyDescription>
             </EmptyHeader>
           </Empty>
-        ) : (
-          <Table>
-            <TableHeader sticky className="bg-surface-low border-b border-hairline text-ink-muted font-mono uppercase text-xs tracking-wider select-none">
-              <TableRow>
-                <TableHead className="py-3 px-4">Student</TableHead>
-                <TableHead className="py-3 px-4">Workstation</TableHead>
-                <TableHead className="py-3 px-4">Subject</TableHead>
-                <TableHead className="py-3 px-4">Time In / Out</TableHead>
-                <TableHead className="py-3 px-4">Status</TableHead>
-                <TableHead className="py-3 px-4">Result</TableHead>
-                <TableHead className="py-3 px-4">Review</TableHead>
-                <TableHead className="py-3 px-4">Notes</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody className="divide-y divide-hairline">
-              {items.map((s) => (
-                <TableRow key={s.id} className="hover:bg-surface-low/60 transition-colors duration-100">
-                  <TableCell className="py-3 px-4">
-                    <div className="font-semibold text-ink">{s.full_name}</div>
-                    <div className="text-xs font-mono text-ink-muted">{s.student_id || 'N/A'}</div>
-                  </TableCell>
-                  <TableCell className="py-3 px-4 font-mono font-medium">
-                    {s.pc_number ? (
-                      <span className="inline-flex items-center gap-1 text-ink">
-                        <Monitor className="w-3.5 h-3.5 text-action" />
-                        PC-{s.pc_number.toString().padStart(2, '0')}
-                      </span>
-                    ) : (
-                      <span className="text-ink-muted italic">Unseated</span>
-                    )}
-                  </TableCell>
-                  <TableCell className="py-3 px-4 text-ink">{s.subject_code}</TableCell>
-                  <TableCell className="py-3 px-4 font-mono text-xs text-ink-secondary">
-                    <div>{new Date(s.time_in).toLocaleDateString()} In: {time(s.time_in)}</div>
-                    <div className="text-ink-muted">Out: {time(s.time_out)}</div>
-                  </TableCell>
-                  <TableCell className="py-3 px-4"><StatusBadge status={s.status} size="sm" /></TableCell>
-                  <TableCell className="py-3 px-4"><StatusBadge status={s.result} size="sm" /></TableCell>
-                  <TableCell className="py-3 px-4">
-                    {s.review_status === 'NONE' ? <span className="text-ink-muted text-xs">—</span> : <StatusBadge status={s.review_status} size="sm" />}
-                  </TableCell>
-                  <TableCell className="py-3 px-4 text-xs text-ink-secondary">
-                    {s.notes.length === 0 ? <span className="text-ink-muted">None</span> : s.notes.map(noteLabel).join(', ')}
-                  </TableCell>
-                </TableRow>
-              ))}
-            </TableBody>
-          </Table>
-        )}
-        <div className="px-4 pb-3">
-          <TablePagination
-            page={Math.min(page, totalPages)}
-            totalPages={totalPages}
-            total={total}
-            from={total === 0 ? 0 : (page - 1) * pageSize + 1}
-            to={Math.min(page * pageSize, total)}
-            onPageChange={setPage}
-            pageSize={pageSize}
-            onPageSizeChange={(s) => {
-              setPageSize(s);
-              setPage(1);
-            }}
-          />
-        </div>
-      </Card>
+        }
+      />
+
+      <ConfirmDialog
+        open={bulkTarget !== null}
+        onOpenChange={(o) => !o && setBulkTarget(null)}
+        title={`${bulkTarget?.label ?? ''} for ${bulkTarget?.request.ids.length ?? 0} record${bulkTarget?.request.ids.length === 1 ? '' : 's'}?`}
+        description={
+          bulkTarget?.request.action === 'instructor_review'
+            ? 'Only unverified exits can be reviewed. Rejecting also marks the student absent. If any selected record cannot be reviewed, none are changed.'
+            : 'Overrides the late/absent result of every selected record.'
+        }
+        confirmLabel="Apply"
+        destructive={bulkTarget?.confirm}
+        pending={bulk.isPending}
+        onConfirm={async () => {
+          if (!bulkTarget) return;
+          const { request, clear } = bulkTarget;
+          const done = await feedback.run(bulk.mutateAsync(request), (n) => `Updated ${n} record${n === 1 ? '' : 's'}`);
+          if (done) clear();
+          setBulkTarget(null);
+        }}
+      />
+      {feedback.dialog}
 
       <Card className="border border-hairline shadow-sm p-4 space-y-3">
         <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
@@ -288,17 +354,7 @@ export const InstructorLogsPage: React.FC = () => {
         ) : absences.data.absent.length === 0 ? (
           <p className="text-xs text-status-teal-text">No absences on {absences.data.date}.</p>
         ) : (
-          <ul className="rounded-lg border border-hairline divide-y divide-hairline text-xs">
-            {absences.data.absent.map((a) => (
-              <li key={a.user_id} className="flex items-center justify-between gap-2 px-3 py-2">
-                <span className="truncate">
-                  <span className="font-medium text-ink">{a.full_name}</span>{' '}
-                  <span className="font-mono text-ink-muted">{a.student_id}</span>
-                </span>
-                <StatusBadge status={a.reason === 'NO_TAP' ? 'IDLE' : 'ABSENT'} label={REASON[a.reason]} size="sm" />
-              </li>
-            ))}
-          </ul>
+          <DataTable bare tableId="instructor-absences" columns={absenceColumns} data={absences.data.absent} getRowId={(a) => a.user_id} pageSize={10} facets={[{ columnId: 'reason', title: 'Reason', options: [{ value: 'NO_TAP', label: REASON.NO_TAP }, { value: 'ABSENT_RESULT', label: REASON.ABSENT_RESULT }] }]} />
         )}
       </Card>
     </div>

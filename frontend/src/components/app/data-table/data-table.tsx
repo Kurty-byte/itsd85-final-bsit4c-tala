@@ -66,6 +66,8 @@ export interface DataTableProps<T> {
   rowClassName?: (row: T) => string | undefined;
   /** Client-side page size. */
   pageSize?: number;
+  /** No Card around the table, for a table inside another card. */
+  bare?: boolean;
 }
 
 const visibilityKey = (id: string) => `smartlab_cols_${id}`;
@@ -96,6 +98,7 @@ export function DataTable<T>({
   empty,
   rowClassName,
   pageSize = 10,
+  bare,
 }: DataTableProps<T>) {
   const [sorting, setSorting] = useState<SortingState>(defaultSorting ?? []);
   const [pagination, setPagination] = useState<PaginationState>({ pageIndex: 0, pageSize });
@@ -208,7 +211,7 @@ export function DataTable<T>({
           <AlertDescription className="text-xs">{error}</AlertDescription>
         </Alert>
       ) : (
-        <Card className="overflow-hidden border border-hairline shadow-sm">
+        <Card className={cn('overflow-hidden', bare ? 'border-0 shadow-none ring-0 rounded-none bg-transparent' : 'border border-hairline shadow-sm')}>
           <Table aria-busy={isLoading || isFetching || undefined} className={cn(isFetching && !isLoading && 'opacity-70 transition-opacity')}>
             <TableHeader sticky className="select-none border-b border-hairline bg-surface-low text-xs uppercase tracking-wider text-ink-muted">
               {table.getHeaderGroups().map((group) => (

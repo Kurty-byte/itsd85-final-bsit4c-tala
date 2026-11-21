@@ -1,33 +1,7 @@
 import { Skeleton } from '@/components/ui/skeleton';
 import { Card } from '@/components/ui/card';
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 
 const range = (n: number) => Array.from({ length: n }, (_, i) => i);
-
-export function TableSkeleton({ rows = 6, cols = 5 }: { rows?: number; cols?: number }) {
-  return (
-    <div role="status" aria-label="Loading" aria-busy="true">
-      <Table>
-        <TableHeader>
-          <TableRow>
-            {range(cols).map((c) => (
-              <TableHead key={c}><Skeleton className="h-3 w-16" /></TableHead>
-            ))}
-          </TableRow>
-        </TableHeader>
-        <TableBody>
-          {range(rows).map((r) => (
-            <TableRow key={r}>
-              {range(cols).map((c) => (
-                <TableCell key={c}><Skeleton className="h-4 w-full max-w-32" /></TableCell>
-              ))}
-            </TableRow>
-          ))}
-        </TableBody>
-      </Table>
-    </div>
-  );
-}
 
 export function CardListSkeleton({ rows = 3 }: { rows?: number }) {
   return (

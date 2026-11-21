@@ -9,19 +9,11 @@ import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover
 import { StatusBadge } from '@/components/app/status-badge';
 import { format } from 'date-fns';
 import type { DateRange } from 'react-day-picker';
-import { Card } from '@/components/ui/card';
 import { Label } from '@/components/ui/label';
 import { Spinner } from '@/components/ui/spinner';
-import { TableSkeleton } from '@/components/app/skeletons';
-import { TablePagination } from '@/components/app/table-pagination';
-import {
-  Table,
-  TableHeader,
-  TableBody,
-  TableHead,
-  TableRow,
-  TableCell,
-} from '../../components/ui/table';
+import { DataTable, useServerTable } from '@/components/app/data-table';
+import type { ColumnDef } from '@tanstack/react-table';
+import type { ReviewState, SessionStatus, SessionView } from '@/types/api';
 import {
   Select,
   SelectTrigger,
@@ -39,7 +31,6 @@ import {
 } from '../../components/ui/empty';
 import { toast } from 'sonner';
 import { noteLabel } from '../../lib/utils';
-import { Alert, AlertDescription } from '../../components/ui/alert';
 import {
   Monitor,
   Download,
@@ -64,8 +55,7 @@ export const CustodianAuditLogsPage: React.FC = () => {
   const [dateFrom, setDateFrom] = useState('');
   const [dateTo, setDateTo] = useState('');
   const [now] = useState(() => Date.now());
-  const [page, setPage] = useState(1);
-  const [pageSize, setPageSizeState] = useState(10);
+  const st = useServerTable({ pageSize: 10 });
 
   const wsQuery = useWorkstations({ lab_id: currentLab?.id, limit: 200 }, Boolean(currentLab));
   const labWorkstations = wsQuery.data?.items ?? [];
@@ -74,27 +64,85 @@ export const CustodianAuditLogsPage: React.FC = () => {
     workstation_id: selectedWorkstationId === 'ALL' ? undefined : selectedWorkstationId,
     from: dateFrom,
     to: dateTo,
-    limit: pageSize,
-    offset: (page - 1) * pageSize,
+    has_workstation: true, // sessions that never claimed a PC are not equipment evidence
+    status: st.facet('status') as SessionStatus[],
+    review_status: st.facet('review_status') as ReviewState[],
+    ...st.params,
   });
-  // Sessions that never claimed a PC are not equipment evidence. Filtered per page (the API has no such filter).
-  const pageItems = (sessionsQuery.data?.items ?? []).filter((s) => s.pc_number !== null);
+  const pageItems = sessionsQuery.data?.items ?? [];
   const total = sessionsQuery.data?.total ?? 0;
-  const totalPages = Math.max(1, Math.ceil(total / pageSize));
-  const from = total === 0 ? 0 : (page - 1) * pageSize + 1;
-  const to = Math.min(total, page * pageSize);
 
-  const changeWorkstation = (id: string) => { setSelectedWorkstationId(id); setPage(1); };
-  const setPageSize = (n: number) => { setPageSizeState(n); setPage(1); };
+  const changeWorkstation = (id: string) => { setSelectedWorkstationId(id); st.reset(); };
   const dateRange: DateRange = { from: toDate(dateFrom), to: toDate(dateTo) };
   const changeDateRange = (r?: DateRange) => {
     setDateFrom(toIso(r?.from));
     setDateTo(toIso(r?.to));
-    setPage(1);
+    st.reset();
   };
   const dateLabel = dateRange.from
     ? `${format(dateRange.from, 'MMM d, yyyy')} – ${dateRange.to ? format(dateRange.to, 'MMM d, yyyy') : '…'}`
     : 'Any date';
+
+  const columns: ColumnDef<SessionView>[] = [
+    {
+      id: 'pc_number',
+      header: 'Terminal',
+      meta: { className: 'font-mono font-bold text-ink' },
+      cell: ({ row }) => (
+        <span className="inline-flex items-center gap-1.5">
+          <Monitor className="w-3.5 h-3.5 text-action" />
+          PC-{row.original.pc_number?.toString().padStart(2, '0')}
+        </span>
+      ),
+    },
+    {
+      id: 'student',
+      header: 'Accountable Student',
+      cell: ({ row: { original: s } }) => (
+        <>
+          <div className="font-semibold text-ink">{s.full_name}</div>
+          <div className="text-xs font-mono text-ink-muted">{s.student_id || 'ID Pending'}</div>
+        </>
+      ),
+    },
+    {
+      id: 'time_in',
+      header: 'Time In / Out',
+      meta: { className: 'font-mono text-xs text-ink-secondary' },
+      cell: ({ row: { original: s } }) => (
+        <>
+          <div>In: {new Date(s.time_in).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}</div>
+          <div className="text-ink-muted">
+            Out: {s.time_out ? new Date(s.time_out).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : 'In Session'}
+          </div>
+        </>
+      ),
+    },
+    {
+      id: 'duration',
+      header: 'Duration',
+      enableSorting: false,
+      meta: { className: 'font-mono text-ink' },
+      cell: ({ row: { original: s } }) => `${Math.round(((s.time_out ? new Date(s.time_out).getTime() : now) - new Date(s.time_in).getTime()) / 60000)} mins`,
+    },
+    { id: 'status', header: 'Session State', cell: ({ row }) => <StatusBadge status={row.original.status} size="sm" /> },
+    {
+      id: 'notes',
+      header: 'Notes',
+      enableSorting: false,
+      meta: { className: 'text-xs' },
+      cell: ({ row: { original: s } }) =>
+        s.notes.length > 0 ? (
+          <span className="text-status-red-text font-semibold">{s.notes.map(noteLabel).join(', ')}</span>
+        ) : (
+          <span className="text-status-teal-text font-medium flex items-center gap-1">
+            <ShieldCheck className="w-3 h-3 text-status-teal-dot" />
+            Verified
+          </span>
+        ),
+    },
+    { id: 'review_status', header: 'Review Decision', cell: ({ row }) => <StatusBadge status={row.original.review_status} size="sm" /> },
+  ];
 
   const [exporting, setExporting] = useState(false);
   const handleExportAuditCsv = async () => {
@@ -104,6 +152,9 @@ export const CustodianAuditLogsPage: React.FC = () => {
         workstation_id: selectedWorkstationId === 'ALL' ? undefined : selectedWorkstationId,
         from: dateFrom || undefined,
         to: dateTo || undefined,
+        has_workstation: true,
+        status: st.facet('status') as SessionStatus[],
+        review_status: st.facet('review_status') as ReviewState[],
       });
       downloadBlob(blob, `smartlab_hardware_audit${dateFrom ? `_from-${dateFrom}` : ''}${dateTo ? `_to-${dateTo}` : ''}.csv`);
       toast.success('Equipment audit logs exported to CSV!');
@@ -200,14 +251,21 @@ export const CustodianAuditLogsPage: React.FC = () => {
       </div>
 
       {/* Audit Data Table */}
-      <Card className="border border-hairline shadow-sm overflow-hidden">
-        {sessionsQuery.isError ? (
-          <Alert variant="destructive" className="m-4 py-2 px-3">
-            <AlertDescription className="text-xs">{errorMessage(sessionsQuery.error)}</AlertDescription>
-          </Alert>
-        ) : sessionsQuery.isPending ? (
-          <TableSkeleton rows={8} cols={6} />
-        ) : pageItems.length === 0 ? (
+      <DataTable
+        tableId="custodian-audit"
+        columns={columns}
+        data={pageItems}
+        getRowId={(s) => s.id}
+        server={st}
+        total={total}
+        isLoading={sessionsQuery.isPending}
+        isFetching={sessionsQuery.isFetching}
+        error={sessionsQuery.isError ? errorMessage(sessionsQuery.error) : null}
+        facets={[
+          { columnId: 'status', title: 'State', options: (['PENDING_SEAT', 'OCCUPIED', 'AWAITING_TIMEOUT', 'COMPLETED', 'UNVERIFIED_EXIT', 'EXPIRED'] as const).map((v) => ({ value: v, label: v.replace('_', ' ').toLowerCase().replace(/^./, (c) => c.toUpperCase()) })) },
+          { columnId: 'review_status', title: 'Review', options: (['NONE', 'PENDING_REVIEW', 'APPROVED', 'REJECTED'] as const).map((v) => ({ value: v, label: v.replace('_', ' ').toLowerCase().replace(/^./, (c) => c.toUpperCase()) })) },
+        ]}
+        empty={
           <Empty className="py-12">
             <EmptyMedia>
               <FileSpreadsheet className="w-8 h-8 text-ink-muted/50" />
@@ -219,104 +277,8 @@ export const CustodianAuditLogsPage: React.FC = () => {
               </EmptyDescription>
             </EmptyHeader>
           </Empty>
-        ) : (
-        <Table>
-          <TableHeader sticky className="bg-surface-low border-b border-hairline text-ink-muted uppercase text-xs tracking-wider select-none">
-            <TableRow>
-              <TableHead className="py-3 px-4">Terminal</TableHead>
-              <TableHead className="py-3 px-4">Accountable Student</TableHead>
-              <TableHead className="py-3 px-4">Time In / Out</TableHead>
-              <TableHead className="py-3 px-4">Duration</TableHead>
-              <TableHead className="py-3 px-4">Session State</TableHead>
-              <TableHead className="py-3 px-4">Notes</TableHead>
-              <TableHead className="py-3 px-4">Review Decision</TableHead>
-            </TableRow>
-          </TableHeader>
-          <TableBody className="divide-y divide-hairline">
-            {pageItems.map((session) => {
-                const inMs = new Date(session.time_in).getTime();
-                const outMs = session.time_out ? new Date(session.time_out).getTime() : now;
-                const durationMins = Math.round((outMs - inMs) / 60000);
-
-                return (
-                  <TableRow
-                    key={session.id}
-                    className="hover:bg-surface-low/60 transition-colors duration-100"
-                  >
-                    {/* Workstation */}
-                    <TableCell className="py-3 px-4 font-mono font-bold text-ink">
-                      <span className="inline-flex items-center gap-1.5">
-                        <Monitor className="w-3.5 h-3.5 text-action" />
-                        PC-{session.pc_number?.toString().padStart(2, '0')}
-                      </span>
-                    </TableCell>
-
-                    {/* Student */}
-                    <TableCell className="py-3 px-4">
-                      <div className="font-semibold text-ink">{session.full_name}</div>
-                      <div className="text-xs font-mono text-ink-muted">
-                        {session.student_id || 'ID Pending'}
-                      </div>
-                    </TableCell>
-
-                    {/* Time In / Out */}
-                    <TableCell className="py-3 px-4 font-mono text-xs text-ink-secondary">
-                      <div>In: {new Date(session.time_in).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}</div>
-                      <div className="text-ink-muted">
-                        Out:{' '}
-                        {session.time_out
-                          ? new Date(session.time_out).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
-                          : 'In Session'}
-                      </div>
-                    </TableCell>
-
-                    {/* Duration */}
-                    <TableCell className="py-3 px-4 font-mono text-ink">
-                      {durationMins} mins
-                    </TableCell>
-
-                    {/* Status */}
-                    <TableCell className="py-3 px-4">
-                      <StatusBadge status={session.status} size="sm" />
-                    </TableCell>
-
-                    {/* Integrity Flag */}
-                    <TableCell className="py-3 px-4 text-xs">
-                      {session.notes.length > 0 ? (
-                        <span className="text-status-red-text font-semibold">
-                          {session.notes.map(noteLabel).join(', ')}
-                        </span>
-                      ) : (
-                        <span className="text-status-teal-text font-medium flex items-center gap-1">
-                          <ShieldCheck className="w-3 h-3 text-status-teal-dot" />
-                          Verified
-                        </span>
-                      )}
-                    </TableCell>
-
-                    {/* Review State */}
-                    <TableCell className="py-3 px-4">
-                      <StatusBadge status={session.review_status} size="sm" />
-                    </TableCell>
-                  </TableRow>
-                );
-              })}
-          </TableBody>
-        </Table>
-        )}
-        <div className="px-4 pb-3">
-          <TablePagination
-            page={page}
-            totalPages={totalPages}
-            total={total}
-            from={from}
-            to={to}
-            onPageChange={setPage}
-            pageSize={pageSize}
-            onPageSizeChange={setPageSize}
-          />
-        </div>
-      </Card>
+        }
+      />
     </div>
   );
 };

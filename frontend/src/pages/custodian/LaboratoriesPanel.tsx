@@ -4,14 +4,14 @@ import { useLab } from '@/lib/lab';
 import { useCreateLab, useDeleteLab, useUpdateLab } from '@/lib/queries';
 import { useNow } from '@/lib/useNow';
 import { Button } from '@/components/ui/button';
-import { Card } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Field, FieldLabel } from '@/components/ui/field';
 import { Switch } from '@/components/ui/switch';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from '@/components/ui/empty';
 import { Modal } from '@/components/app/modal';
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
+import { DataTable, RowActions } from '@/components/app/data-table';
+import type { ColumnDef } from '@tanstack/react-table';
 import type { Laboratory } from '../../types/api';
 import { Badge } from '@/components/ui/badge';
 import { ConfirmDialog } from '@/components/app/confirm-dialog';
@@ -74,6 +74,54 @@ export const LaboratoriesPanel: React.FC<{
   const [moveFrom, setMoveFrom] = useState<Laboratory | null>(null); // lab that currently holds the kiosk being assigned
   const [deactivateTarget, setDeactivateTarget] = useState<Laboratory | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<Laboratory | null>(null);
+
+  const columns: ColumnDef<Laboratory>[] = [
+    {
+      id: 'room',
+      header: 'Room',
+      accessorFn: (l) => l.room_name,
+      meta: { className: 'font-semibold text-ink' },
+      cell: ({ row: { original: lab } }) => (
+        <>
+          {lab.room_name}
+          {lab.id === selectedLabId && <Badge variant="secondary" className="ml-2 bg-status-blue-bg text-status-blue-text">Selected</Badge>}
+        </>
+      ),
+    },
+    { id: 'kiosk', header: 'Kiosk', accessorFn: (l) => l.kiosk_id ?? '', cell: ({ row }) => <KioskStatus lab={row.original} now={now} /> },
+    {
+      id: 'is_active',
+      header: 'Active',
+      accessorFn: (l) => (l.is_active ? 'ACTIVE' : 'INACTIVE'),
+      filterFn: 'arrIncludesSome',
+      cell: ({ row: { original: lab } }) => (
+        <Switch
+          checked={lab.is_active}
+          disabled={updateLab.isPending}
+          onCheckedChange={(v) => (v ? handleToggleActive(lab, true) : setDeactivateTarget(lab))}
+          aria-label={`${lab.room_name} active`}
+        />
+      ),
+    },
+    {
+      id: 'actions',
+      header: 'Actions',
+      enableSorting: false,
+      enableHiding: false,
+      meta: { align: 'right' },
+      cell: ({ row: { original: lab } }) => (
+        <RowActions
+          label={lab.room_name}
+          items={[
+            { label: 'Select this lab', icon: <Building2 />, hidden: lab.id === selectedLabId || !lab.is_active, onSelect: () => setSelectedLabId(lab.id) },
+            { label: 'Geofence', icon: <MapPin />, hidden: !onCalibrateGeofence, onSelect: () => onCalibrateGeofence?.(lab) },
+            { label: 'Edit', icon: <Pencil />, separator: true, onSelect: () => openEdit(lab) },
+            { label: 'Delete', icon: <Trash2 />, destructive: true, onSelect: () => setDeleteTarget(lab) },
+          ]}
+        />
+      ),
+    },
+  ];
 
   const adding = form?.id === null;
   const saving = createLab.isPending || updateLab.isPending;
@@ -164,8 +212,14 @@ export const LaboratoriesPanel: React.FC<{
 
       {selectedLab && <SetupChecklist lab={selectedLab} onAssignKiosk={() => openEdit(selectedLab)} />}
 
-      {labs.length === 0 ? (
-        <Card className="border border-hairline shadow-sm">
+      <DataTable
+        tableId="laboratories"
+        columns={columns}
+        data={labs}
+        getRowId={(l) => l.id}
+        rowClassName={(l) => (l.id === selectedLabId ? 'bg-action/5' : undefined)}
+        facets={[{ columnId: 'is_active', title: 'Status', options: [{ value: 'ACTIVE', label: 'Active' }, { value: 'INACTIVE', label: 'Inactive' }] }]}
+        empty={
           <Empty className="py-12">
             <EmptyMedia>
               <Building2 className="w-8 h-8 text-ink-muted/50" />
@@ -179,69 +233,8 @@ export const LaboratoriesPanel: React.FC<{
               Add laboratory
             </Button>
           </Empty>
-        </Card>
-      ) : (
-        <Card className="border border-hairline shadow-sm overflow-hidden">
-          <Table>
-            <TableHeader sticky className="bg-surface-low border-b border-hairline text-ink-muted uppercase text-xs tracking-wider select-none">
-              <TableRow>
-                <TableHead className="py-3 px-4">Room</TableHead>
-                <TableHead className="py-3 px-4">Kiosk</TableHead>
-                <TableHead className="py-3 px-4">Active</TableHead>
-                <TableHead className="py-3 px-4 text-right">Actions</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody className="divide-y divide-hairline">
-              {labs.map((lab) => {
-                const selected = lab.id === selectedLabId;
-                return (
-                  <TableRow key={lab.id} className={selected ? 'bg-action/5' : 'hover:bg-surface-low/60'}>
-                    <TableCell className="py-3 px-4 font-semibold text-ink">
-                      {lab.room_name}
-                      {selected && <Badge variant="secondary" className="ml-2 bg-status-blue-bg text-status-blue-text">Selected</Badge>}
-                    </TableCell>
-                    <TableCell className="py-3 px-4"><KioskStatus lab={lab} now={now} /></TableCell>
-                    <TableCell className="py-3 px-4">
-                      <Switch
-                        checked={lab.is_active}
-                        disabled={updateLab.isPending}
-                        onCheckedChange={(v) => (v ? handleToggleActive(lab, true) : setDeactivateTarget(lab))}
-                        aria-label={`${lab.room_name} active`}
-                      />
-                    </TableCell>
-                    <TableCell className="py-3 px-4">
-                      <div className="flex justify-end gap-1">
-                        {!selected && lab.is_active && (
-                          <Button variant="subtle" size="sm" className="text-xs" onClick={() => setSelectedLabId(lab.id)}>
-                            Select
-                          </Button>
-                        )}
-                        {onCalibrateGeofence && (
-                          <Button
-                            variant="subtle"
-                            size="sm"
-                            className="text-xs gap-1"
-                            onClick={() => onCalibrateGeofence(lab)}
-                          >
-                            <MapPin className="size-3 text-action" />
-                            Geofence
-                          </Button>
-                        )}
-                        <Button variant="ghost" size="icon-sm" aria-label={`Edit ${lab.room_name}`} onClick={() => openEdit(lab)}>
-                          <Pencil className="size-3.5" />
-                        </Button>
-                        <Button variant="ghost" size="icon-sm" aria-label={`Delete ${lab.room_name}`} onClick={() => setDeleteTarget(lab)}>
-                          <Trash2 className="size-3.5 text-status-red-text" />
-                        </Button>
-                      </div>
-                    </TableCell>
-                  </TableRow>
-                );
-              })}
-            </TableBody>
-          </Table>
-        </Card>
-      )}
+        }
+      />
 
       <ConfirmDialog
         open={deactivateTarget !== null}
