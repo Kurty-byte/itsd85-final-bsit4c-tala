@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import { MapContainer, TileLayer, Marker, Circle, useMap } from 'react-leaflet';
 import L from 'leaflet';
 import { errorMessage } from '@/lib/api';
@@ -13,7 +13,7 @@ import { Slider } from '../../components/ui/slider';
 import { Alert, AlertDescription } from '../../components/ui/alert';
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs';
 import { PageHeader } from '@/components/app/page-header';
-import { LaboratoriesPanel } from './LaboratoriesPanel';
+import { LaboratoriesPanel, type LaboratoriesPanelHandle } from './LaboratoriesPanel';
 import { PageSkeleton } from '@/components/app/skeletons';
 import { toast } from 'sonner';
 import type { Laboratory } from '../../types/api';
@@ -23,6 +23,7 @@ import {
   Sliders,
   Shield,
   Building2,
+  Plus,
 } from 'lucide-react';
 
 // Custom Self-Contained Leaflet Marker Icon to avoid asset bundle path bugs
@@ -264,6 +265,7 @@ export const CustodianLabSettingsPage: React.FC = () => {
   const labs = useLabs();
   const updateLab = useUpdateLab();
   const [tab, setTab] = useState<'labs' | 'geofence'>('labs');
+  const labsPanel = useRef<LaboratoriesPanelHandle>(null);
   const lab = labs.data?.find((l) => l.id === currentLab?.id) ?? labs.data?.[0];
 
   const handleSave = (id: string, lat: number, lng: number, radiusM: number) =>
@@ -293,6 +295,14 @@ export const CustodianLabSettingsPage: React.FC = () => {
       <PageHeader
         title="Laboratories & Geofence"
         description="Add laboratories, assign door kiosks, and calibrate each room's GPS geofence perimeter."
+        actions={
+          tab === 'labs' && (
+            <Button variant="primary" onClick={() => labsPanel.current?.openAdd()} className="text-xs gap-2">
+              <Plus className="w-3.5 h-3.5" />
+              Add laboratory
+            </Button>
+          )
+        }
       />
 
       <Tabs value={tab} onValueChange={(v) => setTab(v as 'labs' | 'geofence')}>
@@ -308,7 +318,7 @@ export const CustodianLabSettingsPage: React.FC = () => {
         </TabsList>
 
         <TabsContent value="labs" className="mt-4">
-          <LaboratoriesPanel labs={labs.data} onCalibrateGeofence={handleCalibrateGeofence} />
+          <LaboratoriesPanel ref={labsPanel} labs={labs.data} onCalibrateGeofence={handleCalibrateGeofence} />
         </TabsContent>
 
         <TabsContent value="geofence" className="mt-4">

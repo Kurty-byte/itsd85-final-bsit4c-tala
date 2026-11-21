@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useImperativeHandle, useState } from 'react';
 import { errorMessage } from '@/lib/api';
 import { useLab } from '@/lib/lab';
 import { useCreateLab, useDeleteLab, useUpdateLab } from '@/lib/queries';
@@ -59,10 +59,16 @@ const KioskStatus: React.FC<{ lab: Laboratory; now: number }> = ({ lab, now }) =
   );
 };
 
+export interface LaboratoriesPanelHandle {
+  /** Opens the Add laboratory form (the page header's button calls this). */
+  openAdd: () => void;
+}
+
 export const LaboratoriesPanel: React.FC<{
   labs: Laboratory[];
   onCalibrateGeofence?: (lab: Laboratory) => void;
-}> = ({ labs, onCalibrateGeofence }) => {
+  ref?: React.Ref<LaboratoriesPanelHandle>;
+}> = ({ labs, onCalibrateGeofence, ref }) => {
   const { selectedLabId, setSelectedLabId } = useLab();
   const now = useNow();
   const createLab = useCreateLab();
@@ -128,6 +134,7 @@ export const LaboratoriesPanel: React.FC<{
   const selectedLab = labs.find((l) => l.id === selectedLabId);
 
   const openAdd = () => { setFormError(null); setForm(EMPTY_FORM); };
+  useImperativeHandle(ref, () => ({ openAdd }));
   const openEdit = (lab: Laboratory) => {
     setFormError(null);
     setForm({ id: lab.id, room_name: lab.room_name, kiosk_id: lab.kiosk_id ?? '', lat: '', lng: '' });
@@ -204,10 +211,6 @@ export const LaboratoriesPanel: React.FC<{
             Assign each laboratory its ESP32 door kiosk and toggle active availability.
           </p>
         </div>
-        <Button variant="primary" className="text-xs gap-2 shadow-xs cursor-pointer self-start sm:self-auto" onClick={openAdd}>
-          <Plus className="w-3.5 h-3.5" />
-          Add laboratory
-        </Button>
       </div>
 
       {selectedLab && <SetupChecklist lab={selectedLab} onAssignKiosk={() => openEdit(selectedLab)} />}
