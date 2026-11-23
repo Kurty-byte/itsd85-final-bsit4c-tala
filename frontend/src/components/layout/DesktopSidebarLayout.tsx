@@ -21,6 +21,7 @@ import {
   PanelLeftOpen,
 } from 'lucide-react';
 import { cn } from '../../lib/utils';
+import { AccountSecurityModal } from '@/components/app/account-security-modal';
 import { Badge } from '@/components/ui/badge';
 import { Avatar, AvatarFallback } from '@/components/ui/avatar';
 import { Button } from '@/components/ui/button';
@@ -83,6 +84,7 @@ interface SidebarContentProps {
   sidebarSlot?: React.ReactNode;
   footerSlot?: React.ReactNode;
   currentUser: { full_name?: string; email?: string } | null;
+  onOpenAccount: () => void;
   onLogout: () => void;
   onNavigate?: () => void;
 }
@@ -94,6 +96,7 @@ const SidebarBody: React.FC<SidebarContentProps> = ({
   sidebarSlot,
   footerSlot,
   currentUser,
+  onOpenAccount,
   onLogout,
   onNavigate,
 }) => (
@@ -118,7 +121,7 @@ const SidebarBody: React.FC<SidebarContentProps> = ({
 
     {/* Role Section */}
     {!collapsed && (
-      <div className="px-5 py-2.5 border-b border-hairline flex items-center justify-between bg-surface shrink-0">
+      <div className="px-5 py-2.5 border-b border-hairline flex items-center justify-center bg-surface shrink-0">
         <span
           className={cn(
             'font-display text-xs font-bold uppercase tracking-widest',
@@ -127,7 +130,6 @@ const SidebarBody: React.FC<SidebarContentProps> = ({
         >
           {role} PORTAL
         </span>
-        <span className="text-[10px] font-mono text-ink-muted">v1.0</span>
       </div>
     )}
 
@@ -251,23 +253,38 @@ const SidebarBody: React.FC<SidebarContentProps> = ({
         collapsed ? 'flex flex-col items-center gap-2' : 'flex items-center justify-between gap-2',
       )}
     >
-      <div className={cn('flex items-center min-w-0', collapsed ? 'justify-center' : 'gap-2.5')}>
-        <Avatar className="size-8 shrink-0">
-          <AvatarFallback className="bg-navy text-white font-bold text-xs uppercase shadow-xs">
-            {currentUser?.full_name ? currentUser.full_name.charAt(0) : 'U'}
-          </AvatarFallback>
-        </Avatar>
-        {!collapsed && (
-          <div className="truncate text-left leading-tight">
-            <div className="text-xs font-semibold text-ink truncate">
-              {currentUser?.full_name}
+      <Tooltip>
+        <TooltipTrigger
+          render={
+            <button
+              type="button"
+              onClick={onOpenAccount}
+              aria-label="Account and security settings"
+              className={cn(
+                'flex items-center min-w-0 rounded-lg p-1 -m-1 transition-colors hover:bg-surface-low focus-visible:outline-2 focus-visible:outline-action cursor-pointer text-left',
+                collapsed ? 'justify-center' : 'gap-2.5 flex-1',
+              )}
+            />
+          }
+        >
+          <Avatar className="size-8 shrink-0">
+            <AvatarFallback className="bg-navy text-white font-bold text-xs uppercase shadow-xs">
+              {currentUser?.full_name ? currentUser.full_name.charAt(0) : 'U'}
+            </AvatarFallback>
+          </Avatar>
+          {!collapsed && (
+            <div className="truncate text-left leading-tight min-w-0">
+              <div className="text-xs font-semibold text-ink truncate">
+                {currentUser?.full_name}
+              </div>
+              <div className="text-xs text-ink-muted font-mono truncate">
+                {currentUser?.email}
+              </div>
             </div>
-            <div className="text-xs text-ink-muted font-mono truncate">
-              {currentUser?.email}
-            </div>
-          </div>
-        )}
-      </div>
+          )}
+        </TooltipTrigger>
+        <TooltipContent side={collapsed ? 'right' : 'top'}>Account &amp; Security</TooltipContent>
+      </Tooltip>
       <Tooltip>
         <TooltipTrigger
           render={
@@ -302,6 +319,7 @@ const SidebarShell: React.FC<DesktopSidebarLayoutProps> = ({
   const navigate = useNavigate();
   const location = useLocation();
   const [collapsed, setCollapsed] = useState<boolean>(readCollapsedPreference);
+  const [accountOpen, setAccountOpen] = useState(false);
   const [mobileOpenPath, setMobileOpenPath] = useState<string | null>(null);
   const mobileOpen = mobileOpenPath === location.pathname;
   const setMobileOpen = (open: boolean) => setMobileOpenPath(open ? location.pathname : null);
@@ -354,6 +372,7 @@ const SidebarShell: React.FC<DesktopSidebarLayoutProps> = ({
           sidebarSlot={sidebarSlot}
           footerSlot={footerSlot}
           currentUser={currentUser}
+          onOpenAccount={() => setAccountOpen(true)}
           onLogout={handleLogout}
         />
       </aside>
@@ -376,6 +395,10 @@ const SidebarShell: React.FC<DesktopSidebarLayoutProps> = ({
             sidebarSlot={sidebarSlot}
             footerSlot={footerSlot}
             currentUser={currentUser}
+            onOpenAccount={() => {
+              setMobileOpen(false);
+              setAccountOpen(true);
+            }}
             onLogout={handleLogout}
             onNavigate={() => setMobileOpen(false)}
           />
@@ -502,6 +525,8 @@ const SidebarShell: React.FC<DesktopSidebarLayoutProps> = ({
           <Outlet />
         </main>
       </div>
+
+      <AccountSecurityModal open={accountOpen} onClose={() => setAccountOpen(false)} />
     </div>
   );
 };
@@ -598,44 +623,58 @@ export const InstructorLayout: React.FC = () => {
 
 // Convenience Layout wrapper for Custodian
 export const CustodianLayout: React.FC = () => {
-  const navItems: NavItem[] = [
-    // Setup order: lab -> its PCs -> people -> schedules, then the audit trail.
+  const navGroups: NavGroup[] = [
     {
-      to: '/custodian',
-      label: 'Laboratories',
-      icon: Building2,
+      label: 'Live Operations',
+      items: [
+        {
+          to: '/custodian/live-map',
+          label: 'Live Map',
+          icon: MapIcon,
+        },
+        {
+          to: '/custodian/audit',
+          label: 'PC Usage History',
+          icon: History,
+        },
+      ],
     },
     {
-      to: '/custodian/live-map',
-      label: 'Live Map',
-      icon: MapIcon,
+      label: 'Facilities & Hardware',
+      items: [
+        {
+          to: '/custodian',
+          label: 'Laboratories',
+          icon: Building2,
+        },
+        {
+          to: '/custodian/workstations',
+          label: 'Workstations',
+          icon: Monitor,
+        },
+      ],
     },
     {
-      to: '/custodian/workstations',
-      label: 'Workstations',
-      icon: Monitor,
-    },
-    {
-      to: '/custodian/people',
-      label: 'People',
-      icon: Users,
-    },
-    {
-      to: '/custodian/enrollment',
-      label: 'Bulk Enrollment',
-      icon: CreditCard,
-    },
-    {
-      to: '/custodian/schedules',
-      label: 'Schedules',
-      icon: CalendarDays,
-    },
-    {
-      to: '/custodian/audit',
-      label: 'PC Usage History',
-      icon: History,
+      label: 'People & Academics',
+      items: [
+        {
+          to: '/custodian/people',
+          label: 'People',
+          icon: Users,
+        },
+        {
+          to: '/custodian/enrollment',
+          label: 'Bulk Enrollment',
+          icon: CreditCard,
+        },
+        {
+          to: '/custodian/schedules',
+          label: 'Schedules',
+          icon: CalendarDays,
+        },
+      ],
     },
   ];
 
-  return <DesktopSidebarLayout role="CUSTODIAN" navItems={navItems} />;
+  return <DesktopSidebarLayout role="CUSTODIAN" navGroups={navGroups} />;
 };

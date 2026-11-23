@@ -1,13 +1,16 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Button } from '@/components/ui/button';
 import { Textarea } from '@/components/ui/textarea';
 import { InputGroup, InputGroupAddon, InputGroupInput } from '@/components/ui/input-group';
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { api, errorMessage } from '@/lib/api';
-import { useSchedules } from '@/lib/queries';
+import { downloadCsvTemplate } from '@/lib/csv-templates';
+import { useResolveStudents, useSchedules } from '@/lib/queries';
+import { EnrollmentSummary, formatEnrollmentSummary, type EnrollmentOutcome } from './enrollment-summary';
+import { toast } from 'sonner';
 import type { Page, RosterStudent, Schedule } from '@/types/api';
-import { ClipboardPaste, Copy, Plus, Search, X } from 'lucide-react';
+import { ClipboardPaste, Copy, Download, Plus, Search, Upload, X } from 'lucide-react';
 
 const DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 const labelOf = (s: Schedule) => `${s.subject_code}${s.section ? ` ${s.section}` : ''} · ${DAYS[s.day_of_week]} ${s.start_time.slice(0, 5)} (${s.roster_size})`;
@@ -25,7 +28,6 @@ const toStudent = (u: RosterStudent): RosterStudent => ({
 interface Props {
   value: RosterStudent[];
   onChange: (next: RosterStudent[]) => void;
-  /** GET /users is custodian-only; instructors can only remove students. */
   canSearch?: boolean;
   disabled?: boolean;
   /** A class always keeps at least one student, so the last one cannot be removed. */
@@ -33,7 +35,7 @@ interface Props {
   excludeScheduleId?: string;
 }
 
-/** Builds a class list: search by name or ID, paste a column of student IDs, or copy another class. */
+/** Builds a class list: search by name or ID, upload a CSV, paste student IDs, or copy another class. */
 export const StudentPicker: React.FC<Props> = ({ value, onChange, canSearch = true, disabled, keepOne, excludeScheduleId }) => {
   const [query, setQuery] = useState('');
   const [debounced, setDebounced] = useState('');
@@ -42,7 +44,10 @@ export const StudentPicker: React.FC<Props> = ({ value, onChange, canSearch = tr
   const [copyFrom, setCopyFrom] = useState('');
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
+  const [outcome, setOutcome] = useState<EnrollmentOutcome | null>(null);
+  const fileRef = useRef<HTMLInputElement>(null);
   const schedules = useSchedules({});
+  const resolveStudents = useResolveStudents();
 
   useEffect(() => {
     const t = setTimeout(() => setDebounced(query.trim()), 300);
@@ -61,23 +66,61 @@ export const StudentPicker: React.FC<Props> = ({ value, onChange, canSearch = tr
   const others = (schedules.data?.items ?? []).filter((s) => s.id !== excludeScheduleId && s.roster_size > 0);
   const merge = (add: RosterStudent[]) => onChange([...value, ...add.filter((s, i) => !has(s.id) && add.findIndex((x) => x.id === s.id) === i)]);
 
+  const applyResolved = (res: Awaited<ReturnType<typeof resolveStudents.mutateAsync>>) => {
+    const newlyAdded = res.matched.filter((s) => !has(s.id));
+    const already = res.matched.filter((s) => has(s.id));
+    if (newlyAdded.length) merge(newlyAdded.map(toStudent));
+
+    const summary: EnrollmentOutcome = {
+      enrolled: newlyAdded.length,
+      skippedAlready: already.map((s) => ({ label: s.student_id ? `${s.full_name} (${s.student_id})` : s.full_name })),
+      skippedInactive: res.skipped_inactive.map((s) => ({ label: s.student_id ? `${s.full_name} (${s.student_id})` : s.full_name })),
+      failedNotFound: res.failed_not_found,
+    };
+    setOutcome(summary);
+    setNotice(null);
+    const msg = formatEnrollmentSummary(summary);
+    if (summary.enrolled === 0 && summary.failedNotFound.length > 0) {
+      toast.error(msg);
+    } else if (summary.failedNotFound.length > 0 || summary.skippedInactive.length > 0) {
+      toast.warning(msg);
+    } else {
+      toast.success(msg);
+    }
+    return summary;
+  };
+
   const addPasted = async () => {
-    const ids = [...new Set(pasted.split(/[\s,;]+/).filter(Boolean))].slice(0, 200);
+    const ids = [...new Set(pasted.split(/[\s,;]+/).filter(Boolean))].slice(0, 500);
     if (!ids.length) return;
     setBusy(true);
     setNotice(null);
     try {
-      const found = (await api<Page<RosterStudent>>('GET', `/api/v1/students?limit=200&student_ids=${encodeURIComponent(ids.join(','))}`)).items;
-      const foundIds = new Set(found.map((u) => u.student_id));
-      const missing = ids.filter((id) => !foundIds.has(id));
-      merge(found.map(toStudent));
-      setPasted(missing.join('\n')); // leave only what did not match, so it can be fixed and retried
-      setNotice(missing.length ? `Added ${found.length}. Not found or inactive: ${missing.join(', ')}` : `Added ${found.length} student${found.length === 1 ? '' : 's'}.`);
-      if (!missing.length) setPasteOpen(false);
+      const res = await resolveStudents.mutateAsync({ identifiers: ids });
+      const summary = applyResolved(res);
+      setPasted(summary.failedNotFound.join('\n'));
+      if (!summary.failedNotFound.length) setPasteOpen(false);
     } catch (e) {
       setNotice(errorMessage(e));
     } finally {
       setBusy(false);
+    }
+  };
+
+  const handleCsvUpload = async (file: File | undefined) => {
+    if (!file) return;
+    setBusy(true);
+    setNotice(null);
+    try {
+      const csv = await file.text();
+      const res = await resolveStudents.mutateAsync({ csv });
+      applyResolved(res);
+    } catch (e) {
+      setNotice(errorMessage(e));
+      toast.error(errorMessage(e));
+    } finally {
+      setBusy(false);
+      if (fileRef.current) fileRef.current.value = '';
     }
   };
 
@@ -86,9 +129,11 @@ export const StudentPicker: React.FC<Props> = ({ value, onChange, canSearch = tr
     setNotice(null);
     try {
       const source = await api<RosterStudent[]>('GET', `/api/v1/class-schedules/${copyFrom}/roster`);
+      const addedCount = source.filter((s) => !has(s.id)).length;
       merge(source);
       setCopyFrom('');
-      setNotice(`Added ${source.filter((s) => !has(s.id)).length} student(s) from that class.`);
+      setOutcome(null);
+      setNotice(`Added ${addedCount} student(s) from that class.`);
     } catch (e) {
       setNotice(errorMessage(e));
     } finally {
@@ -96,12 +141,12 @@ export const StudentPicker: React.FC<Props> = ({ value, onChange, canSearch = tr
     }
   };
 
-  const blocked = disabled || busy;
+  const blocked = disabled || busy || resolveStudents.isPending;
 
   return (
     <div className="space-y-4 text-xs">
       {canSearch ? (
-        <div className="space-y-2">
+        <div className="space-y-2.5">
           <label htmlFor="picker-search" className="block font-semibold text-ink-secondary">Add students</label>
           <InputGroup className="bg-surface border-outline h-8">
             <InputGroupAddon align="inline-start">
@@ -127,20 +172,30 @@ export const StudentPicker: React.FC<Props> = ({ value, onChange, canSearch = tr
             </ul>
           )}
 
-          <div className="space-y-2">
-            <Button type="button" variant="ghost" size="sm" className="text-xs gap-1.5 -ml-2" aria-expanded={pasteOpen} onClick={() => setPasteOpen((o) => !o)}>
+          <div className="flex flex-wrap items-center gap-1.5">
+            <input ref={fileRef} type="file" accept=".csv,text/csv" className="hidden" onChange={(e) => handleCsvUpload(e.target.files?.[0])} />
+            <Button type="button" variant="subtle" size="sm" className="text-xs gap-1.5" disabled={blocked} onClick={() => fileRef.current?.click()}>
+              <Upload className="w-3 h-3" />
+              Upload CSV
+            </Button>
+            <Button type="button" variant="ghost" size="sm" className="text-xs gap-1" onClick={() => downloadCsvTemplate('schedule_roster')}>
+              <Download className="w-3 h-3" />
+              Template
+            </Button>
+            <Button type="button" variant="ghost" size="sm" className="text-xs gap-1.5" aria-expanded={pasteOpen} onClick={() => setPasteOpen((o) => !o)}>
               <ClipboardPaste className="w-3 h-3" />
               Paste student IDs
             </Button>
-            {pasteOpen && (
-              <div className="space-y-2">
-                <Textarea value={pasted} onChange={(e) => setPasted(e.target.value)} rows={4} placeholder={'One ID per line, or separated by commas\n2021-0001\n2021-0002'} aria-label="Student IDs" className="text-xs font-mono bg-surface border-outline" />
-                <Button type="button" variant="subtle" size="sm" className="text-xs" disabled={blocked || !pasted.trim()} onClick={addPasted}>
-                  Add pasted students
-                </Button>
-              </div>
-            )}
           </div>
+
+          {pasteOpen && (
+            <div className="space-y-2">
+              <Textarea value={pasted} onChange={(e) => setPasted(e.target.value)} rows={4} placeholder={'One ID or email per line, or separated by commas\n202600101\n202600102'} aria-label="Student IDs" className="text-xs font-mono bg-surface border-outline" />
+              <Button type="button" variant="subtle" size="sm" className="text-xs" disabled={blocked || !pasted.trim()} onClick={addPasted}>
+                Add pasted students
+              </Button>
+            </div>
+          )}
 
           {others.length > 0 && (
             <div className="space-y-2">
@@ -169,9 +224,10 @@ export const StudentPicker: React.FC<Props> = ({ value, onChange, canSearch = tr
           )}
         </div>
       ) : (
-        <p className="text-ink-muted">Ask the lab custodian to add students to this class. You can remove students here.</p>
+        <p className="text-ink-muted">This schedule belongs to an archived semester and is read-only.</p>
       )}
 
+      {outcome && <EnrollmentSummary outcome={outcome} onDismiss={() => setOutcome(null)} />}
       {notice && <p role="status" className="text-ink-secondary">{notice}</p>}
 
       <div className="space-y-2">
@@ -185,17 +241,19 @@ export const StudentPicker: React.FC<Props> = ({ value, onChange, canSearch = tr
                 <span className="truncate">
                   <span className="font-medium text-ink">{u.full_name}</span> <span className="font-mono text-ink-muted">{u.student_id}</span>
                 </span>
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="icon-sm"
-                  aria-label={`Remove ${u.full_name}`}
-                  title={keepOne && members.length === 1 ? 'A class needs at least one student' : undefined}
-                  disabled={blocked || (keepOne && members.length === 1)}
-                  onClick={() => onChange(value.filter((m) => m.id !== u.id))}
-                >
-                  <X className="size-3.5" />
-                </Button>
+                {canSearch && (
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon-sm"
+                    aria-label={`Remove ${u.full_name}`}
+                    title={keepOne && members.length === 1 ? 'A class needs at least one student' : undefined}
+                    disabled={blocked || (keepOne && members.length === 1)}
+                    onClick={() => onChange(value.filter((m) => m.id !== u.id))}
+                  >
+                    <X className="size-3.5" />
+                  </Button>
+                )}
               </li>
             ))}
           </ul>
