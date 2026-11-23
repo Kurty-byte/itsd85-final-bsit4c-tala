@@ -26,7 +26,7 @@ export const InstructorClassesPage: React.FC = () => {
       id: 'enrolled',
       header: 'Enrolled',
       accessorFn: (s) => s.roster_size,
-      cell: ({ row }) => (row.original.roster_size === 0 ? <span className="text-ink-muted italic">Open class</span> : <span className="font-mono">{row.original.roster_size}</span>),
+      cell: ({ row }) => <span className="font-mono">{row.original.roster_size}</span>,
     },
     {
       id: 'actions',
@@ -42,7 +42,7 @@ export const InstructorClassesPage: React.FC = () => {
     <div className="space-y-6 max-w-7xl mx-auto font-sans">
       <PageHeader
         title="My Classes"
-        description="Manage who is enrolled in each of your classes. Students who tap in but are not on a class roster are flagged for your review."
+        description="Manage the students enrolled in each of your classes. Only students on the roster can tap in at the door kiosk."
       />
 
       <DataTable

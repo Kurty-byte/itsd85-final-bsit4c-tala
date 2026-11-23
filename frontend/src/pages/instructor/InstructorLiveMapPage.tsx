@@ -5,6 +5,7 @@ import { PageHeader } from '@/components/app/page-header';
 import { StatusBadge } from '@/components/app/status-badge';
 import { SlideOverDrawer } from '@/components/app/slide-over-drawer';
 import { ConfirmDialog } from '@/components/app/confirm-dialog';
+import { ManualCheckInModal, SessionFallbackControls } from '@/components/app/seat-map-actions';
 import { GridSkeleton } from '@/components/app/skeletons';
 import { Skeleton } from '@/components/ui/skeleton';
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
@@ -16,7 +17,7 @@ import { useNow } from '@/lib/useNow';
 import { cn, noteLabel } from '@/lib/utils';
 import { useLiveClasses, useReviewSession, useSessions, useSetResult, useWorkstations } from '@/lib/queries';
 import type { AttendanceResult, Schedule, SessionView, Workstation } from '@/types/api';
-import { Monitor, Users, Clock, ShieldAlert, CheckCircle2, XCircle } from 'lucide-react';
+import { Monitor, Users, Clock, ShieldAlert, CheckCircle2, XCircle, UserPlus } from 'lucide-react';
 
 const RESULTS: AttendanceResult[] = ['PRESENT', 'LATE', 'ABSENT'];
 const PENDING_SEAT_MS = 10 * 60_000;
@@ -36,6 +37,7 @@ const ClassSeatMap: React.FC<{ cls: Schedule }> = ({ cls }) => {
   const [sessionId, setSessionId] = useState<string | null>(null);
   const [open, setOpen] = useState(false);
   const [confirmReject, setConfirmReject] = useState(false);
+  const [manualCheckInOpen, setManualCheckInOpen] = useState(false);
   const [density, setDensity] = useState<'comfortable' | 'compact'>('comfortable');
 
   const stations = useWorkstations({ lab_id: cls.lab_id, limit: 200 });
@@ -112,29 +114,37 @@ const ClassSeatMap: React.FC<{ cls: Schedule }> = ({ cls }) => {
         description={`${cls.subject_code}${cls.section ? ` · ${cls.section}` : ''} · ${cls.room_name} · ${cls.start_time.slice(0, 5)}–${cls.end_time.slice(0, 5)}`}
         badge={<Badge variant="secondary" className="font-mono text-xs">{cls.phase === 'GRACE' ? 'Class ended · grace window' : cls.phase === 'OPEN' ? 'Opens soon' : 'In session'}</Badge>}
         actions={
-          <ToggleGroup
-            aria-label="Seat grid density"
-            value={[density]}
-            onValueChange={(v) => {
-              const next = v[0] as 'comfortable' | 'compact' | undefined;
-              if (next) setDensity(next);
-            }}
-            spacing={1}
-            className="hidden xl:inline-flex p-0.5 rounded-lg bg-surface border border-hairline shadow-2xs"
-          >
-            <ToggleGroupItem
-              value="comfortable"
-              className="h-7 px-2.5 text-xs font-medium text-ink-muted data-pressed:bg-navy data-pressed:text-white"
+          <div className="flex items-center gap-2">
+            {cls.phase !== 'GRACE' && (
+              <Button variant="primary" size="sm" onClick={() => setManualCheckInOpen(true)} className="text-xs gap-1.5">
+                <UserPlus className="w-3.5 h-3.5" />
+                Manual Check-In
+              </Button>
+            )}
+            <ToggleGroup
+              aria-label="Seat grid density"
+              value={[density]}
+              onValueChange={(v) => {
+                const next = v[0] as 'comfortable' | 'compact' | undefined;
+                if (next) setDensity(next);
+              }}
+              spacing={1}
+              className="hidden xl:inline-flex p-0.5 rounded-lg bg-surface border border-hairline shadow-2xs"
             >
-              Comfortable
-            </ToggleGroupItem>
-            <ToggleGroupItem
-              value="compact"
-              className="h-7 px-2.5 text-xs font-medium text-ink-muted data-pressed:bg-navy data-pressed:text-white"
-            >
-              Compact
-            </ToggleGroupItem>
-          </ToggleGroup>
+              <ToggleGroupItem
+                value="comfortable"
+                className="h-7 px-2.5 text-xs font-medium text-ink-muted data-pressed:bg-navy data-pressed:text-white"
+              >
+                Comfortable
+              </ToggleGroupItem>
+              <ToggleGroupItem
+                value="compact"
+                className="h-7 px-2.5 text-xs font-medium text-ink-muted data-pressed:bg-navy data-pressed:text-white"
+              >
+                Compact
+              </ToggleGroupItem>
+            </ToggleGroup>
+          </div>
         }
       />
 
@@ -419,6 +429,15 @@ const ClassSeatMap: React.FC<{ cls: Schedule }> = ({ cls }) => {
             </div>
           )}
 
+          {selectedSession && (
+            <SessionFallbackControls
+              session={selectedSession}
+              workstations={labWorkstations}
+              role="INSTRUCTOR"
+              onDone={() => setOpen(false)}
+            />
+          )}
+
           {selectedSession?.status === 'UNVERIFIED_EXIT' && selectedSession.review_status === 'PENDING_REVIEW' && (
             <div className="p-4 bg-status-amber-bg/50 border border-status-amber-dot/30 rounded-xl space-y-3">
               <div className="flex items-center gap-2 text-status-amber-text">
@@ -455,6 +474,14 @@ const ClassSeatMap: React.FC<{ cls: Schedule }> = ({ cls }) => {
         destructive
         pending={review.isPending}
         onConfirm={() => handleReview('REJECTED')}
+      />
+
+      <ManualCheckInModal
+        open={manualCheckInOpen}
+        onClose={() => setManualCheckInOpen(false)}
+        schedule={cls}
+        workstations={labWorkstations}
+        activeSessions={activeSessions}
       />
     </div>
   );
