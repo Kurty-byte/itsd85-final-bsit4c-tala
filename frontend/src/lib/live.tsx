@@ -1,18 +1,26 @@
 /* eslint-disable react-refresh/only-export-components */
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
-import type { LiveEvent, Page, Workstation } from '@/types/api';
+import type { Laboratory, LiveEvent, Page, Workstation } from '@/types/api';
 import { getToken } from './api';
 import { useAuth } from './auth';
 import { keys } from './queries';
 
 type CardTapped = Extract<LiveEvent, { event: 'CARD_TAPPED' }>['payload'];
+type EnrollmentBound = Extract<LiveEvent, { event: 'ENROLLMENT_BOUND' }>['payload'];
+
+export interface ArmEnrollOpts {
+  mode?: 'SINGLE' | 'BULK';
+  target_user_id?: string;
+  replace?: boolean;
+}
 
 interface LiveValue {
   connected: boolean;
-  /** Custodian only. Server stops listening after 60 s, so re-arm periodically while open. */
-  armEnrollListen: (kioskId: string, enabled: boolean) => void;
+  /** Custodian only. SINGLE ends after 60 s or bind; BULK slides for 180 s per scan. */
+  armEnrollListen: (kioskId: string, enabled: boolean, opts?: ArmEnrollOpts) => void;
   subscribeCardTapped: (cb: (p: CardTapped) => void) => () => void;
+  subscribeEnrollmentBound: (cb: (p: EnrollmentBound) => void) => () => void;
 }
 
 const LiveContext = createContext<LiveValue | null>(null);
@@ -24,7 +32,8 @@ export function LiveProvider({ children }: { children: ReactNode }) {
   const qc = useQueryClient();
   const [connected, setConnected] = useState(false);
   const socketRef = useRef<WebSocket | null>(null);
-  const listeners = useRef(new Set<(p: CardTapped) => void>());
+  const cardListeners = useRef(new Set<(p: CardTapped) => void>());
+  const boundListeners = useRef(new Set<(p: EnrollmentBound) => void>());
   const userId = user?.id;
 
   useEffect(() => {
@@ -46,8 +55,27 @@ export function LiveProvider({ children }: { children: ReactNode }) {
         });
         // A new PC (or one outside the cached pages) is not in any list yet.
         if (!patched) void qc.invalidateQueries({ queryKey: keys.workstations });
+      } else if (e.event === 'KIOSK_STATUS_UPDATED') {
+        let patched = false;
+        qc.setQueryData<Laboratory[]>(keys.labs, (old) => {
+          if (!old?.some((l) => l.kiosk_id === e.payload.kiosk_id)) return old;
+          patched = true;
+          return old.map((l) =>
+            l.kiosk_id === e.payload.kiosk_id
+              ? {
+                  ...l,
+                  kiosk_online: e.payload.online,
+                  kiosk_offline_queue_count: e.payload.offline_queue_count,
+                  kiosk_last_seen_at: e.payload.last_seen_at ?? l.kiosk_last_seen_at,
+                }
+              : l,
+          );
+        });
+        if (!patched) void qc.invalidateQueries({ queryKey: keys.labs });
       } else if (e.event === 'CARD_TAPPED') {
-        listeners.current.forEach((cb) => cb(e.payload));
+        cardListeners.current.forEach((cb) => cb(e.payload));
+      } else if (e.event === 'ENROLLMENT_BOUND') {
+        boundListeners.current.forEach((cb) => cb(e.payload));
       }
     };
 
@@ -81,17 +109,27 @@ export function LiveProvider({ children }: { children: ReactNode }) {
     };
   }, [userId, qc]);
 
-  const armEnrollListen = useCallback((kioskId: string, enabled: boolean) => {
+  const armEnrollListen = useCallback((kioskId: string, enabled: boolean, opts?: ArmEnrollOpts) => {
     const ws = socketRef.current;
-    if (ws?.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ event: 'ENROLL_LISTEN', payload: { kiosk_id: kioskId, enabled } }));
+    if (ws?.readyState === WebSocket.OPEN) {
+      ws.send(JSON.stringify({ event: 'ENROLL_LISTEN', payload: { kiosk_id: kioskId, enabled, ...opts } }));
+    }
   }, []);
 
   const subscribeCardTapped = useCallback((cb: (p: CardTapped) => void) => {
-    listeners.current.add(cb);
-    return () => void listeners.current.delete(cb);
+    cardListeners.current.add(cb);
+    return () => void cardListeners.current.delete(cb);
   }, []);
 
-  const value = useMemo(() => ({ connected, armEnrollListen, subscribeCardTapped }), [connected, armEnrollListen, subscribeCardTapped]);
+  const subscribeEnrollmentBound = useCallback((cb: (p: EnrollmentBound) => void) => {
+    boundListeners.current.add(cb);
+    return () => void boundListeners.current.delete(cb);
+  }, []);
+
+  const value = useMemo(
+    () => ({ connected, armEnrollListen, subscribeCardTapped, subscribeEnrollmentBound }),
+    [connected, armEnrollListen, subscribeCardTapped, subscribeEnrollmentBound],
+  );
   return <LiveContext.Provider value={value}>{children}</LiveContext.Provider>;
 }
 
@@ -107,4 +145,12 @@ export function useCardTapped(cb: (p: CardTapped) => void) {
   const ref = useRef(cb);
   useEffect(() => { ref.current = cb; });
   useEffect(() => subscribeCardTapped((p) => ref.current(p)), [subscribeCardTapped]);
+}
+
+/** Subscribes `cb` to ENROLLMENT_BOUND events for the lifetime of the component. */
+export function useEnrollmentBound(cb: (p: EnrollmentBound) => void) {
+  const { subscribeEnrollmentBound } = useLiveSocket();
+  const ref = useRef(cb);
+  useEffect(() => { ref.current = cb; });
+  useEffect(() => subscribeEnrollmentBound((p) => ref.current(p)), [subscribeEnrollmentBound]);
 }

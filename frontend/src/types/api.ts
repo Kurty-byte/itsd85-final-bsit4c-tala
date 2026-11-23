@@ -7,6 +7,10 @@ export type ReviewState = 'NONE' | 'PENDING_REVIEW' | 'APPROVED' | 'REJECTED';
 
 export interface PublicUser {
   id: string;
+  f_name: string;
+  m_name: string | null;
+  l_name: string;
+  suffix: string | null;
   full_name: string;
   email: string;
   role: Role;
@@ -20,13 +24,15 @@ export interface PublicUser {
 
 export interface Laboratory {
   id: string;
-  kiosk_id: string | null; // the one ESP32 can be assigned to any lab, or to none
+  kiosk_id: string | null;
   room_name: string;
   location_lat: number;
   location_lng: number;
   geofence_radius_m: number;
   is_active: boolean;
-  kiosk_last_seen_at: string | null; // last RFID tap from the assigned kiosk
+  kiosk_online: boolean;
+  kiosk_offline_queue_count: number | null;
+  kiosk_last_seen_at: string | null;
 }
 
 export type LabGeofence = Pick<Laboratory, 'id' | 'room_name' | 'location_lat' | 'location_lng' | 'geofence_radius_m'>;
@@ -63,6 +69,10 @@ export interface Section { id: string; name: string; schedule_count: number }
 
 export interface RosterStudent {
   id: string;
+  f_name: string;
+  m_name: string | null;
+  l_name: string;
+  suffix: string | null;
   full_name: string;
   student_id: string | null;
   email: string;
@@ -88,6 +98,10 @@ export interface SessionView {
 
 export interface Absence {
   user_id: string;
+  f_name: string;
+  m_name: string | null;
+  l_name: string;
+  suffix: string | null;
   full_name: string;
   student_id: string | null;
   reason: 'NO_TAP' | 'ABSENT_RESULT';
@@ -95,6 +109,58 @@ export interface Absence {
 export interface AbsenceReport {
   date: string;
   absent: Absence[];
+}
+
+export type EnrollmentBatchStatus = 'ACTIVE' | 'ARCHIVED';
+
+export interface EnrollmentBatchSummary {
+  id: string;
+  name: string;
+  status: EnrollmentBatchStatus;
+  total_count: number;
+  enrolled_count: number;
+  created_by: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface EnrollmentBatchItem {
+  position: number;
+  user_id: string;
+  f_name: string;
+  m_name: string | null;
+  l_name: string;
+  suffix: string | null;
+  full_name: string;
+  student_id: string | null;
+  email: string;
+  has_rfid: boolean;
+  rfid_blocked_at: string | null;
+  is_active: boolean;
+  was_created: boolean;
+}
+
+export interface EnrollmentBatchDetail {
+  batch: EnrollmentBatchSummary;
+  items: EnrollmentBatchItem[];
+}
+
+export interface EnrollmentBatchCreateResponse {
+  batch: EnrollmentBatchSummary;
+  items: EnrollmentBatchItem[];
+  summary: {
+    total: number;
+    created_count: number;
+    matched_count: number;
+    already_has_rfid_count: number;
+  };
+  created: {
+    id: string;
+    full_name: string;
+    student_id: string | null;
+    email: string;
+    temporary_password: string;
+  }[];
 }
 
 export interface KioskAck {
@@ -114,8 +180,22 @@ export type LiveEvent =
   | { event: 'SESSION_UPDATED'; payload: SessionView }
   | { event: 'WORKSTATION_UPDATED'; payload: Pick<Workstation, 'id' | 'lab_id' | 'pc_number' | 'status'> }
   | {
+      event: 'KIOSK_STATUS_UPDATED';
+      payload: {
+        kiosk_id: string;
+        lab_id: string | null;
+        online: boolean;
+        offline_queue_count: number | null;
+        last_seen_at: string | null;
+      };
+    }
+  | {
       event: 'CARD_TAPPED';
       payload: { kiosk_id: string; rfid_uid: string; recorded_at_ms: number; bound_to: { id: string; full_name: string } | null };
+    }
+  | {
+      event: 'ENROLLMENT_BOUND';
+      payload: { kiosk_id: string; user_id: string; full_name: string; student_name: string };
     };
 
 export interface ApiErrorBody {

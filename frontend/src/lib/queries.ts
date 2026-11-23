@@ -1,6 +1,7 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type {
-  AbsenceReport, AttendanceResult, Laboratory, LabGeofence, Page, PcStatus, PublicUser, RosterStudent, Schedule, Section, SessionView, Subject, Workstation,
+  AbsenceReport, AttendanceResult, EnrollmentBatchCreateResponse, EnrollmentBatchDetail, EnrollmentBatchStatus, EnrollmentBatchSummary,
+  Laboratory, LabGeofence, Page, PcStatus, PublicUser, RosterStudent, Schedule, Section, SessionView, Subject, Workstation,
   ReviewState, SessionStatus,
 } from '@/types/api';
 import { api, apiBlob } from './api';
@@ -38,7 +39,7 @@ export interface SessionFilters {
 }
 export interface WorkstationFilters { lab_id?: string; status?: PcStatus; limit?: number; offset?: number }
 export interface ScheduleFilters extends Sorted { lab_id?: string; instructor_id?: string; day_of_week?: number | number[]; limit?: number; offset?: number }
-export interface UserFilters extends Sorted { role?: 'STUDENT' | 'INSTRUCTOR'; q?: string; student_ids?: string[]; is_active?: boolean; limit?: number; offset?: number }
+export interface UserFilters extends Sorted { role?: 'STUDENT' | 'INSTRUCTOR'; q?: string; student_ids?: string[]; is_active?: boolean; has_rfid?: boolean; limit?: number; offset?: number }
 export interface CatalogFilters extends Sorted { q?: string; limit?: number; offset?: number }
 export interface ScheduleInput {
   lab_id: string;
@@ -52,7 +53,10 @@ export interface ScheduleInput {
 /** A new class must come with its roster (at least one student). */
 export interface ScheduleCreateInput extends ScheduleInput { user_ids: string[] }
 export interface UserInput {
-  full_name: string;
+  f_name: string;
+  m_name?: string | null;
+  l_name: string;
+  suffix?: string | null;
   email: string;
   role: 'STUDENT' | 'INSTRUCTOR';
   student_id?: string | null;
@@ -85,6 +89,8 @@ export const keys = {
   roster: ['roster'] as const,
   absences: ['absences'] as const,
   users: ['users'] as const,
+  students: ['students'] as const,
+  enrollmentBatches: ['enrollment-batches'] as const,
   labs: ['labs'] as const,
   geofences: ['geofences'] as const,
 };
@@ -152,6 +158,31 @@ export function useUsers(filters: UserFilters = {}) {
   });
 }
 
+export function useStudentsDirectory(filters: { q?: string; student_ids?: string[]; limit?: number; offset?: number } = {}, enabled = true) {
+  return useQuery({
+    queryKey: [...keys.students, filters],
+    queryFn: () => api<Page<RosterStudent>>('GET', `/api/v1/students${qs({ ...filters, student_ids: filters.student_ids?.join(',') })}`),
+    placeholderData: keepPreviousData,
+    enabled,
+  });
+}
+
+export function useEnrollmentBatches(filters: { status?: EnrollmentBatchStatus; limit?: number; offset?: number } = {}) {
+  return useQuery({
+    queryKey: [...keys.enrollmentBatches, filters],
+    queryFn: () => api<Page<EnrollmentBatchSummary>>('GET', `/api/v1/enrollment-batches${qs({ ...filters })}`),
+    placeholderData: keepPreviousData,
+  });
+}
+
+export function useEnrollmentBatch(id: string | undefined) {
+  return useQuery({
+    queryKey: [...keys.enrollmentBatches, id],
+    queryFn: () => api<EnrollmentBatchDetail>('GET', `/api/v1/enrollment-batches/${id}`),
+    enabled: Boolean(id),
+  });
+}
+
 export function useSubjects(filters: CatalogFilters = {}) {
   return useQuery({
     queryKey: [...keys.subjects, filters],
@@ -204,6 +235,28 @@ export const useReviewSession = () =>
 
 export const useSetResult = () =>
   useInvalidating((v: { id: string; result: AttendanceResult }) => patchSession(v.id, { action: 'set_result', result: v.result }), keys.sessions, keys.absences);
+
+export const useManualCheckIn = () =>
+  useInvalidating(
+    (v: { schedule_id: string; user_id: string; workstation_id?: string | null }) => api<SessionView>('POST', '/api/v1/attendance-sessions/manual', v),
+    keys.sessions,
+    keys.workstations,
+    keys.absences,
+  );
+
+export const useManualSeat = () =>
+  useInvalidating((v: { id: string; workstation_id: string }) => patchSession(v.id, { action: 'manual_seat', workstation_id: v.workstation_id }), keys.sessions, keys.workstations);
+
+export const useManualCheckout = () =>
+  useInvalidating((id: string) => patchSession(id, { action: 'manual_checkout' }), keys.sessions, keys.workstations, keys.absences);
+
+export const useReassignPc = () =>
+  useInvalidating(
+    (v: { id: string; workstation_id: string; mark_previous_maintenance?: boolean }) =>
+      patchSession(v.id, { action: 'reassign_pc', workstation_id: v.workstation_id, mark_previous_maintenance: v.mark_previous_maintenance }),
+    keys.sessions,
+    keys.workstations,
+  );
 
 // ---- bulk (all-or-nothing: one failing id rejects the batch with ApiError BULK_FAILED, `err.details.errors` = BulkError[]) ----
 
@@ -286,11 +339,40 @@ export const useUpdateSection = () =>
 export const useDeleteSection = () => useInvalidating((id: string) => api<void>('DELETE', `/api/v1/sections/${id}`), keys.sections, keys.schedules);
 export const useImportSections = () => useInvalidating((csv: string) => api<{ created: Section[] }>('POST', '/api/v1/sections/import', { csv }), keys.sections, keys.schedules);
 
-export const useBindRfid = () => useInvalidating((v: { id: string; rfid_uid: string }) => api<PublicUser>('POST', `/api/v1/users/${v.id}/rfid`, { rfid_uid: v.rfid_uid }), keys.users);
-export const useUnbindRfid = () => useInvalidating((id: string) => api<PublicUser>('DELETE', `/api/v1/users/${id}/rfid`), keys.users);
-export const useBlockRfid = () => useInvalidating((id: string) => api<PublicUser>('POST', `/api/v1/users/${id}/rfid/block`), keys.users);
-export const useUnblockRfid = () => useInvalidating((id: string) => api<PublicUser>('DELETE', `/api/v1/users/${id}/rfid/block`), keys.users);
+export const useBindRfid = () => useInvalidating((v: { id: string; rfid_uid: string }) => api<PublicUser>('POST', `/api/v1/users/${v.id}/rfid`, { rfid_uid: v.rfid_uid }), keys.users, keys.enrollmentBatches);
+export const useUnbindRfid = () => useInvalidating((id: string) => api<PublicUser>('DELETE', `/api/v1/users/${id}/rfid`), keys.users, keys.enrollmentBatches);
+export const useBlockRfid = () => useInvalidating((id: string) => api<PublicUser>('POST', `/api/v1/users/${id}/rfid/block`), keys.users, keys.enrollmentBatches);
+export const useUnblockRfid = () => useInvalidating((id: string) => api<PublicUser>('DELETE', `/api/v1/users/${id}/rfid/block`), keys.users, keys.enrollmentBatches);
 export const useResetPassword = () => useInvalidating((id: string) => api<{ temporary_password: string }>('POST', `/api/v1/users/${id}/reset-password`), keys.users);
+
+export const useCreateEnrollmentBatch = () =>
+  useInvalidating(
+    (v: { csv: string; name?: string; schedule_ids?: string[] }) => api<EnrollmentBatchCreateResponse>('POST', '/api/v1/enrollment-batches', v),
+    keys.enrollmentBatches,
+    keys.users,
+    keys.roster,
+    keys.schedules,
+  );
+
+export const useUpdateEnrollmentBatch = () =>
+  useInvalidating(
+    (v: { id: string; name?: string; status?: EnrollmentBatchStatus }) => {
+      const { id, ...body } = v;
+      return api<EnrollmentBatchSummary>('PATCH', `/api/v1/enrollment-batches/${id}`, body);
+    },
+    keys.enrollmentBatches,
+  );
+
+export const useDeleteEnrollmentBatch = () =>
+  useInvalidating((id: string) => api<void>('DELETE', `/api/v1/enrollment-batches/${id}`), keys.enrollmentBatches);
+
+export const useEnrollBatchSchedules = () =>
+  useInvalidating(
+    (v: { id: string; schedule_ids: string[] }) => api<{ added_count: number }>('POST', `/api/v1/enrollment-batches/${v.id}/enroll-schedules`, { schedule_ids: v.schedule_ids }),
+    keys.enrollmentBatches,
+    keys.roster,
+    keys.schedules,
+  );
 
 export const useCreateLab = () => useInvalidating((v: LabCreateInput) => api<Laboratory>('POST', '/api/v1/laboratories', v), keys.labs, keys.geofences);
 
