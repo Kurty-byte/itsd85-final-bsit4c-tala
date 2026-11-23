@@ -29,6 +29,20 @@ export const acks = {
     lcd_line_2: line2,
     beep_pattern: "SHORT_SINGLE",
   }),
+  roomUseIn: (name: string): Ack => ({
+    status: "CHECKED_IN",
+    student_name: name,
+    lcd_line_1: "ROOM USE IN",
+    lcd_line_2: "NO PC CLAIM",
+    beep_pattern: "SHORT_DOUBLE",
+  }),
+  roomUseOut: (name: string): Ack => ({
+    status: "CHECKED_OUT",
+    student_name: name,
+    lcd_line_1: "ROOM USE OUT",
+    lcd_line_2: "ROOM USE OUT",
+    beep_pattern: "SHORT_SINGLE",
+  }),
   invalidCard: (line2: string, name = ""): Ack => ({
     status: "INVALID_CARD",
     student_name: name,

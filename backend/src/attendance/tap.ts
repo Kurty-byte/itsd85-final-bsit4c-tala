@@ -1,5 +1,5 @@
 import type pg from "pg";
-import { savepoint, tx } from "../db/tx.js";
+import { tx } from "../db/tx.js";
 import { hashUid, maskUid, normalizeUid } from "../identity/rfid.js";
 import type { LiveEvent } from "../shared/events.js";
 import { acks, shortName } from "./acks.js";
@@ -29,25 +29,20 @@ export async function tap(deps: AttendanceDeps, input: TapInput): Promise<Ack> {
   }
 }
 
-/** Offline batch: one transaction, scans in recorded order, one savepoint each so a bad scan cannot sink the rest. */
+/** Offline batch: scans processed in recorded order, one short transaction each so a bad scan cannot sink the rest. */
 export async function ingestBatch(deps: AttendanceDeps, kioskId: string, scans: { rfidUid: unknown; recordedAtMs: number }[]): Promise<Ack[]> {
   const sorted = [...scans].sort((a, b) => a.recordedAtMs - b.recordedAtMs);
-  const { acksOut, events } = await tx(deps.db, async (c) => {
-    const acksOut: Ack[] = [];
-    const events: LiveEvent[] = [];
-    for (const s of sorted) {
-      try {
-        const out = await savepoint(c, () => tapInTx(deps, c, { kioskId, rawUid: s.rfidUid, recordedAtMs: s.recordedAtMs, mode: "BATCH" }));
-        acksOut.push(out.ack);
-        events.push(...out.events);
-      } catch (err) {
-        deps.log.warn({ kiosk: kioskId, reason: errMessage(err) }, "batch scan failed");
-        acksOut.push(acks.failure());
-      }
+  const acksOut: Ack[] = [];
+  for (const s of sorted) {
+    try {
+      const out = await tx(deps.db, (c) => tapInTx(deps, c, { kioskId, rawUid: s.rfidUid, recordedAtMs: s.recordedAtMs, mode: "BATCH" }));
+      acksOut.push(out.ack);
+      out.events.forEach((e) => deps.events.emit(e));
+    } catch (err) {
+      deps.log.warn({ kiosk: kioskId, reason: errMessage(err) }, "batch scan failed");
+      acksOut.push(acks.failure());
     }
-    return { acksOut, events };
-  });
-  events.forEach((e) => deps.events.emit(e));
+  }
   return acksOut;
 }
 
@@ -105,8 +100,13 @@ async function tapInTx(deps: AttendanceDeps, c: pg.PoolClient, input: TapInput):
   if (!user) return done(acks.invalidCard("UNKNOWN CARD"));
   const name = shortName(user);
   if (!user.is_active) return done(acks.invalidCard("ACCOUNT INACTIVE", name));
-  if (user.role !== "STUDENT") return done(acks.invalidCard("NOT A STUDENT", name));
+  if (user.role === "CUSTODIAN") return done(acks.invalidCard("NOT PERMITTED", name));
   if (user.rfid_blocked_at) return done(acks.invalidCard("CARD BLOCKED", name));
+
+  if (user.role === "INSTRUCTOR") {
+    const rurAck = await tryRoomUseTap(c, lab.id, user.id, name, t, labTz);
+    return done(rurAck ?? acks.noSchedule("NO ROOM REQUEST", name));
+  }
 
   const sessions = (
     await c.query<SessionRow>(
@@ -181,7 +181,11 @@ async function tapInTx(deps: AttendanceDeps, c: pg.PoolClient, input: TapInput):
           [lab.id, labTz, t, user.id],
         )
       ).rows[0];
-      if (!cls) return done(acks.noSchedule("NO CLASS NOW", name));
+      if (!cls) {
+        const rurAck = await tryRoomUseTap(c, lab.id, user.id, name, t, labTz);
+        if (rurAck) return done(rurAck);
+        return done(acks.noSchedule("NO CLASS NOW", name));
+      }
       // Rosters are required: a class is only open to the students listed on it.
       if (!cls.on_roster) return done(acks.noSchedule("NOT ON ROSTER", name));
 
@@ -231,4 +235,44 @@ async function releasePc(c: pg.PoolClient, workstationId: string, events: LiveEv
 
 async function pushViews(deps: AttendanceDeps, c: pg.PoolClient, ids: string[], events: LiveEvent[]) {
   for (const view of await loadViews(c, deps.labTz, ids)) events.push({ event: "SESSION_UPDATED", payload: { ...view } });
+}
+
+async function tryRoomUseTap(
+  c: pg.PoolClient,
+  labId: string,
+  userId: string,
+  name: string,
+  t: Date,
+  labTz: string,
+): Promise<Ack | null> {
+  const req = (
+    await c.query<{ id: string }>(
+      `WITH x AS (SELECT $3::timestamptz AT TIME ZONE $4 AS lt)
+       SELECT r.id
+       FROM room_use_requests r, x
+       WHERE r.lab_id = $1
+         AND r.requester_id = $2
+         AND r.status = 'APPROVED'
+         AND r.request_date = x.lt::date
+         AND x.lt >= (r.request_date + r.start_time) - interval '${EARLY_WINDOW_MIN} minutes'
+         AND x.lt < (r.request_date + r.end_time)
+       ORDER BY r.start_time DESC
+       LIMIT 1`,
+      [labId, userId, t, labTz],
+    )
+  ).rows[0];
+  if (!req) return null;
+
+  const open = (
+    await c.query<{ id: string }>(
+      "SELECT id FROM room_use_logs WHERE request_id = $1 AND user_id = $2 AND time_out IS NULL FOR UPDATE",
+      [req.id, userId],
+    )
+  ).rows[0];
+  if (open) {
+    await c.query("UPDATE room_use_logs SET time_out = $2 WHERE id = $1", [open.id, t]);
+    return acks.roomUseOut(name);
+  }
+  await c.query("INSERT INTO room_use_logs (request_id, user_id, time_in) VALUES ($1, $2, $3)", [req.id, userId, t]);
+  return acks.roomUseIn(name);
 }
