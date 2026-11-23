@@ -17,7 +17,7 @@ import type { DateRange } from 'react-day-picker';
 import { toast } from 'sonner';
 import { downloadBlob, errorMessage } from '@/lib/api';
 import { noteLabel } from '@/lib/utils';
-import { exportSessionsCsv, useAbsences, useBulkSessions, useSchedules, useSessions } from '@/lib/queries';
+import { exportSessionsCsv, useAbsences, useBulkSessions, useSchedules, useSemesters, useSessions } from '@/lib/queries';
 import type { AbsenceReport, AttendanceResult, ReviewState, SessionStatus, SessionView } from '@/types/api';
 import { CalendarDays, Download, Monitor, FileSpreadsheet, UserX } from 'lucide-react';
 
@@ -62,8 +62,18 @@ export const InstructorLogsPage: React.FC = () => {
   const bulk = useBulkSessions();
   const [bulkTarget, setBulkTarget] = useState<{ label: string; confirm?: boolean; request: Parameters<typeof bulk.mutateAsync>[0]; clear: () => void } | null>(null);
 
-  const schedules = useSchedules({});
+  const semestersQuery = useSemesters();
+  const [selectedSemesterId, setSelectedSemesterId] = useState<string>('');
+  const effectiveSemesterId =
+    selectedSemesterId === 'all'
+      ? 'all'
+      : selectedSemesterId || semestersQuery.data?.active_semester_id || undefined;
+  const semesterSelectValue =
+    selectedSemesterId || semestersQuery.data?.active_semester_id || 'all';
+
+  const schedules = useSchedules(effectiveSemesterId ? { semester_id: effectiveSemesterId } : {});
   const filters = {
+    semester_id: effectiveSemesterId,
     schedule_id: scheduleId === 'ALL' ? undefined : scheduleId,
     from: from || undefined,
     to: to || undefined,
@@ -172,7 +182,39 @@ export const InstructorLogsPage: React.FC = () => {
       />
 
       <div className="p-4 bg-surface rounded-xl border border-hairline shadow-xs grid grid-cols-1 sm:grid-cols-12 gap-3 items-end">
-        <div className="sm:col-span-6">
+        <div className="sm:col-span-4">
+          <Label htmlFor="logs-semester" className="block text-xs font-mono uppercase text-ink-muted mb-1 font-semibold">Semester</Label>
+          <Select
+            value={semesterSelectValue}
+            items={[
+              ...(semestersQuery.data?.items ?? []).map((sem) => ({
+                value: sem.id,
+                label: `${sem.name} ${sem.is_active ? '(Active)' : '(Archived)'}`,
+              })),
+              { value: 'all', label: 'All Semesters' },
+            ]}
+            onValueChange={(v) => {
+              setSelectedSemesterId(v || 'all');
+              setScheduleId('ALL');
+              st.reset();
+            }}
+          >
+            <SelectTrigger id="logs-semester" className="w-full text-xs font-mono h-8 bg-surface border-outline text-ink">
+              <SelectValue placeholder="Semester" />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectGroup>
+                {(semestersQuery.data?.items ?? []).map((sem) => (
+                  <SelectItem key={sem.id} value={sem.id}>
+                    {sem.name} {sem.is_active ? '(Active)' : '(Archived)'}
+                  </SelectItem>
+                ))}
+                <SelectItem value="all">All Semesters</SelectItem>
+              </SelectGroup>
+            </SelectContent>
+          </Select>
+        </div>
+        <div className="sm:col-span-4">
           <Label htmlFor="logs-class" className="block text-xs font-mono uppercase text-ink-muted mb-1 font-semibold">Class</Label>
           <Select value={scheduleId} onValueChange={(v) => reset(setScheduleId)(v || 'ALL')}>
             <SelectTrigger id="logs-class" className="w-full text-xs font-mono h-8 bg-surface border-outline text-ink">
@@ -190,7 +232,7 @@ export const InstructorLogsPage: React.FC = () => {
             </SelectContent>
           </Select>
         </div>
-        <div className="sm:col-span-6">
+        <div className="sm:col-span-4">
           <Label htmlFor="logs-date-range" className="block text-xs font-mono uppercase text-ink-muted mb-1 font-semibold">Date Range</Label>
           <Popover>
             <PopoverTrigger
@@ -220,6 +262,25 @@ export const InstructorLogsPage: React.FC = () => {
             </PopoverContent>
           </Popover>
         </div>
+        {(selectedSemesterId !== '' || scheduleId !== 'ALL' || from !== '' || to !== '') && (
+          <div className="sm:col-span-12 flex justify-end">
+            <Button
+              type="button"
+              variant="ghost"
+              size="xs"
+              className="text-xs text-ink-muted hover:text-ink"
+              onClick={() => {
+                setSelectedSemesterId('');
+                setScheduleId('ALL');
+                setFrom('');
+                setTo('');
+                st.reset();
+              }}
+            >
+              Reset filters
+            </Button>
+          </div>
+        )}
       </div>
 
       <DataTable

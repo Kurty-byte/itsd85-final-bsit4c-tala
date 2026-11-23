@@ -1,5 +1,6 @@
 import React, { useEffect, useImperativeHandle, useRef, useState } from 'react';
 import { ApiError, errorMessage } from '@/lib/api';
+import { downloadCsvTemplate, type CsvTemplateKind } from '@/lib/csv-templates';
 import type { CatalogFilters, ImportRowError } from '@/lib/queries';
 import type { Page } from '@/types/api';
 import { Button } from '@/components/ui/button';
@@ -10,11 +11,12 @@ import { InputGroup, InputGroupAddon, InputGroupInput } from '@/components/ui/in
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from '@/components/ui/empty';
 import { Spinner } from '@/components/ui/spinner';
 import { Modal } from '@/components/app/modal';
+import { CsvPreview } from '@/components/app/csv-preview';
 import { ConfirmDialog } from '@/components/app/confirm-dialog';
 import { DataTable, ImportErrorsTable, RowActions, useBulkFeedback, useServerTable } from '@/components/app/data-table';
 import type { ColumnDef } from '@tanstack/react-table';
 import { toast } from 'sonner';
-import { Pencil, Plus, Search, Trash2, Upload } from 'lucide-react';
+import { Download, Pencil, Plus, Search, Trash2, Upload } from 'lucide-react';
 
 type Mutation<V, R = unknown> = { mutate: (v: V, o: { onSuccess?: (r: R) => void; onError?: (e: unknown) => void }) => void; isPending: boolean };
 type Row = { id: string; schedule_count: number } & Record<string, string | number>;
@@ -24,6 +26,9 @@ export interface CatalogConfig {
   /** Editable text columns; the first one names the row in dialogs. */
   fields: { key: string; label: string; placeholder: string; maxLength: number }[];
   csvHelp: string;
+  templateKind?: CsvTemplateKind;
+  extraColumns?: ColumnDef<Row>[];
+  extraRowActions?: (row: Row) => { label: string; icon: React.ReactNode; onSelect: () => void }[];
   useList: (f: CatalogFilters) => { data?: Page<Row>; isPending: boolean; isError: boolean; error: unknown };
   useCreate: () => Mutation<Record<string, string>>;
   useUpdate: () => Mutation<{ id: string } & Record<string, string>>;
@@ -113,6 +118,7 @@ export const CatalogPanel: React.FC<{ config: CatalogConfig; ref?: React.Ref<Cat
 
   const columns: ColumnDef<Row>[] = [
     ...fields.map((f, i): ColumnDef<Row> => ({ id: f.key, accessorFn: (r) => r[f.key], header: f.label, meta: { className: i === 0 ? 'font-semibold text-ink' : 'text-ink-secondary' } })),
+    ...(config.extraColumns ?? []),
     {
       id: 'schedule_count',
       header: 'Used by',
@@ -130,6 +136,7 @@ export const CatalogPanel: React.FC<{ config: CatalogConfig; ref?: React.Ref<Cat
         <RowActions
           label={nameOf(row.original)}
           items={[
+            ...(config.extraRowActions?.(row.original) ?? []),
             { label: 'Edit', icon: <Pencil />, onSelect: () => openEdit(row.original) },
             { label: 'Delete', icon: <Trash2 />, destructive: true, separator: true, onSelect: () => setDeleteTarget(row.original) },
           ]}
@@ -243,7 +250,16 @@ export const CatalogPanel: React.FC<{ config: CatalogConfig; ref?: React.Ref<Cat
               Choose CSV file
             </Button>
             <span className="text-xs text-ink-muted truncate">{importFileName || 'No file chosen'}</span>
+            {config.templateKind && (
+              <Button type="button" variant="ghost" size="sm" className="ml-auto gap-1.5 text-xs" onClick={() => downloadCsvTemplate(config.templateKind!)}>
+                <Download className="w-3.5 h-3.5" />
+                Template
+              </Button>
+            )}
           </div>
+          {importText && (
+            <CsvPreview csv={importText} requiredColumns={noun === 'subject' ? ['code', 'title'] : ['name']} />
+          )}
           {importErrors.length > 0 && (
             <div className="space-y-2">
               <div className="text-xs font-semibold text-status-red-text">

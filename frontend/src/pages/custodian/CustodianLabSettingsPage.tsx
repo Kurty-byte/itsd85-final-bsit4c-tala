@@ -14,6 +14,7 @@ import { Alert, AlertDescription } from '../../components/ui/alert';
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs';
 import { PageHeader } from '@/components/app/page-header';
 import { LaboratoriesPanel, type LaboratoriesPanelHandle } from './LaboratoriesPanel';
+import { KiosksPanel } from './KiosksPanel';
 import { PageSkeleton } from '@/components/app/skeletons';
 import { toast } from 'sonner';
 import type { Laboratory } from '../../types/api';
@@ -24,6 +25,8 @@ import {
   Shield,
   Building2,
   Plus,
+  Radio,
+  Upload,
 } from 'lucide-react';
 
 // Custom Self-Contained Leaflet Marker Icon to avoid asset bundle path bugs
@@ -264,7 +267,7 @@ export const CustodianLabSettingsPage: React.FC = () => {
   const { currentLab, setSelectedLabId } = useLab();
   const labs = useLabs();
   const updateLab = useUpdateLab();
-  const [tab, setTab] = useState<'labs' | 'geofence'>('labs');
+  const [tab, setTab] = useState<'labs' | 'kiosks' | 'geofence'>('labs');
   const labsPanel = useRef<LaboratoriesPanelHandle>(null);
   const lab = labs.data?.find((l) => l.id === currentLab?.id) ?? labs.data?.[0];
 
@@ -297,19 +300,29 @@ export const CustodianLabSettingsPage: React.FC = () => {
         description="Add laboratories, assign door kiosks, and calibrate each room's GPS geofence perimeter."
         actions={
           tab === 'labs' && (
-            <Button variant="primary" onClick={() => labsPanel.current?.openAdd()} className="text-xs gap-2">
-              <Plus className="w-3.5 h-3.5" />
-              Add laboratory
-            </Button>
+            <>
+              <Button variant="subtle" onClick={() => labsPanel.current?.openImport()} className="text-xs gap-2">
+                <Upload className="w-3.5 h-3.5" />
+                Import CSV
+              </Button>
+              <Button variant="primary" onClick={() => labsPanel.current?.openAdd()} className="text-xs gap-2">
+                <Plus className="w-3.5 h-3.5" />
+                Add laboratory
+              </Button>
+            </>
           )
         }
       />
 
-      <Tabs value={tab} onValueChange={(v) => setTab(v as 'labs' | 'geofence')}>
+      <Tabs value={tab} onValueChange={(v) => setTab(v as 'labs' | 'kiosks' | 'geofence')}>
         <TabsList className="bg-surface-low border border-hairline p-1">
           <TabsTrigger value="labs" className="gap-1.5 text-xs">
             <Building2 className="size-3.5" />
             Laboratories
+          </TabsTrigger>
+          <TabsTrigger value="kiosks" className="gap-1.5 text-xs">
+            <Radio className="size-3.5" />
+            Kiosks
           </TabsTrigger>
           <TabsTrigger value="geofence" disabled={!lab} className="gap-1.5 text-xs">
             <MapPin className="size-3.5" />
@@ -319,6 +332,10 @@ export const CustodianLabSettingsPage: React.FC = () => {
 
         <TabsContent value="labs" className="mt-4">
           <LaboratoriesPanel ref={labsPanel} labs={labs.data} onCalibrateGeofence={handleCalibrateGeofence} />
+        </TabsContent>
+
+        <TabsContent value="kiosks" className="mt-4">
+          <KiosksPanel />
         </TabsContent>
 
         <TabsContent value="geofence" className="mt-4">

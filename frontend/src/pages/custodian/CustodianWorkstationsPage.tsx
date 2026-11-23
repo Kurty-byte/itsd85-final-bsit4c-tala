@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { QRCodeSVG } from 'qrcode.react';
 import { useLab } from '@/lib/lab';
 import { errorMessage } from '@/lib/api';
-import { useCreateWorkstation, useDeleteWorkstation, useSessions, useUpdateWorkstation, useWorkstations } from '@/lib/queries';
+import { useBulkRotateWorkstations, useCreateWorkstation, useDeleteWorkstation, useSessions, useUpdateWorkstation, useWorkstations } from '@/lib/queries';
 import { Button } from '@/components/ui/button';
 import { PageHeader } from '@/components/app/page-header';
 import { StatusBadge } from '@/components/app/status-badge';
@@ -19,6 +19,9 @@ import {
 } from '@/components/ui/dropdown-menu';
 import { SlideOverDrawer } from '@/components/app/slide-over-drawer';
 import { Modal } from '@/components/app/modal';
+import { ShowQrModal } from '@/components/app/show-qr-modal';
+import { WorkstationSelector } from '@/components/app/workstation-selector';
+import { generateWorkstationStickerPdf, type PaperSize } from '@/lib/sticker-pdf';
 import { Alert, AlertDescription } from '../../components/ui/alert';
 import { Tooltip, TooltipTrigger, TooltipContent } from '../../components/ui/tooltip';
 import {
@@ -35,7 +38,7 @@ import { copyText } from '@/lib/copy';
 import { toast } from 'sonner';
 import type { Workstation, PcStatus } from '@/types/api';
 import {
-  Printer,
+  Download,
   RotateCw,
   Wrench,
   History,
@@ -48,6 +51,8 @@ import {
   Trash2,
   MoreHorizontal,
   Building2,
+  AlertTriangle,
+  CheckCircle2,
 } from 'lucide-react';
 import { useNavigate } from 'react-router';
 import { cn } from '../../lib/utils';
@@ -73,12 +78,22 @@ const WorkstationsView: React.FC<{ lab: { id: string; room_name: string } }> = (
   const wsQuery = useWorkstations({ lab_id: currentLab.id, limit: 200 });
   const createWs = useCreateWorkstation();
   const updateWs = useUpdateWorkstation();
+  const bulkRotateWs = useBulkRotateWorkstations();
   const deleteWs = useDeleteWorkstation();
 
   const [statusFilter, setStatusFilter] = useState<'ALL' | PcStatus>('ALL');
   const [selectedWorkstation, setSelectedWorkstation] = useState<Workstation | null>(null);
   const [isHistoryDrawerOpen, setIsHistoryDrawerOpen] = useState(false);
-  const [isPrintModalOpen, setIsPrintModalOpen] = useState(false);
+  const [isPdfModalOpen, setIsPdfModalOpen] = useState(false);
+  const [pdfPaper, setPdfPaper] = useState<PaperSize>('a4');
+  const [pdfMode, setPdfMode] = useState<'all' | 'selected'>('all');
+  const [selectedPcIds, setSelectedPcIds] = useState<string[]>([]);
+  const [isBulkRotateOpen, setIsBulkRotateOpen] = useState(false);
+  const [rotateMode, setRotateMode] = useState<'all' | 'selected'>('all');
+  const [rotateSelectedIds, setRotateSelectedIds] = useState<string[]>([]);
+  const [rotateAck, setRotateAck] = useState(false);
+  const [rotatedIds, setRotatedIds] = useState<string[] | null>(null);
+  const [qrTarget, setQrTarget] = useState<Workstation | null>(null);
   const [copiedToken, setCopiedToken] = useState<string | null>(null);
   const [rotateTarget, setRotateTarget] = useState<Workstation | null>(null);
 
@@ -201,16 +216,35 @@ const WorkstationsView: React.FC<{ lab: { id: string; room_name: string } }> = (
         title="Workstations & Static QR Fleet"
         description="Manage terminal maintenance states, rotate security QR tokens, and print laboratory sticker sheets."
         actions={
-          <>
+          <div className="flex flex-wrap items-center gap-2">
+            <Button
+              variant="subtle"
+              disabled={labWorkstations.length === 0}
+              onClick={() => {
+                setRotateMode('all');
+                setRotateSelectedIds(labWorkstations.map((ws) => ws.id));
+                setRotateAck(false);
+                setRotatedIds(null);
+                setIsBulkRotateOpen(true);
+              }}
+              className="text-xs gap-2 cursor-pointer"
+            >
+              <RotateCw className="w-3.5 h-3.5" />
+              Rotate QR
+            </Button>
             <Button
               variant="primary"
-              onClick={() => setIsPrintModalOpen(true)}
+              onClick={() => {
+                setPdfMode('all');
+                setSelectedPcIds(labWorkstations.filter((ws) => ws.qr_token).map((ws) => ws.id));
+                setIsPdfModalOpen(true);
+              }}
               className="text-xs gap-2 shadow-xs cursor-pointer"
             >
-              <Printer className="w-3.5 h-3.5" />
-              Print Static QR Sheet
+              <Download className="w-3.5 h-3.5" />
+              Download Sticker PDF
             </Button>
-          </>
+          </div>
         }
       />
 
@@ -380,7 +414,29 @@ const WorkstationsView: React.FC<{ lab: { id: string; room_name: string } }> = (
               </div>
 
               {/* Action Buttons */}
-              <div className="grid grid-cols-3 gap-1.5 pt-2 border-t border-hairline text-xs font-mono">
+              <div className="grid grid-cols-2 gap-1.5 pt-2 border-t border-hairline text-xs font-mono">
+                {/* Show QR */}
+                <Tooltip>
+                  <TooltipTrigger
+                    render={
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        disabled={!ws.qr_token}
+                        onClick={() => setQrTarget(ws)}
+                        className="p-1.5 rounded-lg border border-outline bg-surface text-ink-secondary hover:bg-surface-low hover:text-ink flex items-center justify-center gap-1 text-xs transition-colors cursor-pointer select-none"
+                      />
+                    }
+                  >
+                    <QrCode className="w-3 h-3" />
+                    <span>Show QR</span>
+                  </TooltipTrigger>
+                  <TooltipContent className="text-xs">
+                    Show Scannable QR Code
+                  </TooltipContent>
+                </Tooltip>
+
                 {/* Toggle Maintenance */}
                 <Tooltip>
                   <TooltipTrigger
@@ -668,55 +724,295 @@ const WorkstationsView: React.FC<{ lab: { id: string; room_name: string } }> = (
       />
 
       <Modal
-        isOpen={isPrintModalOpen}
-        onClose={() => setIsPrintModalOpen(false)}
-        title="Print-Ready Static QR Sticker Sheet"
-        subtitle={`${currentLab.room_name} (${labWorkstations.length} Workstations)`}
-        maxWidth="max-w-4xl"
+        isOpen={isPdfModalOpen}
+        onClose={() => setIsPdfModalOpen(false)}
+        title="Download Workstation QR Sticker PDF"
+        subtitle={`${currentLab.room_name} (${labWorkstations.filter((ws) => ws.qr_token).length} Workstations)`}
+        maxWidth="sm:max-w-4xl"
       >
-        <div className="space-y-4">
-          <div className="p-3 bg-surface-low rounded-lg text-xs text-ink-secondary flex items-center justify-between no-print">
-            <span>
-              Formatted for 2.5&quot; x 2.5&quot; physical terminal stickers. Click Print to open the browser print dialog.
-            </span>
-            <Button
-              variant="primary"
-              size="sm"
-              onClick={() => window.print()}
-              className="gap-1.5 text-xs"
-            >
-              <Printer className="w-3.5 h-3.5" />
-              Print Sticker Sheet
-            </Button>
-          </div>
+        {(() => {
+          const printable = labWorkstations.filter((ws) => ws.qr_token);
+          const targetWorkstations =
+            pdfMode === 'all'
+              ? printable
+              : printable.filter((ws) => selectedPcIds.includes(ws.id));
 
-          {/* Sticker Grid (Styled for Clean Print Layout) */}
-          <div className="grid grid-cols-2 gap-4 p-4 bg-white border border-hairline rounded-xl printable-sticker-sheet max-h-[60vh] overflow-y-auto">
-            {labWorkstations.filter((ws) => ws.qr_token).map((ws) => (
-              <div
-                key={ws.id}
-                className="p-3.5 border-2 border-dashed border-ink/40 rounded-xl flex flex-col items-center text-center space-y-2 bg-white break-inside-avoid"
-              >
-                <div className="font-display font-bold text-xs uppercase tracking-tight text-ink">
-                  {currentLab.room_name.split(' ')[0]}
+          return (
+            <div className="space-y-4">
+              <div className="p-3 bg-surface-low rounded-lg border border-hairline flex flex-wrap items-center justify-between gap-3 text-xs">
+                <div className="flex flex-wrap items-center gap-3">
+                  <label className="flex items-center gap-1.5 text-ink-secondary font-medium">
+                    <span>Paper:</span>
+                    <select
+                      value={pdfPaper}
+                      onChange={(e) => setPdfPaper(e.target.value as PaperSize)}
+                      className="px-2 py-1 rounded-md border border-outline bg-surface text-ink text-xs"
+                    >
+                      <option value="a4">A4 (3 × 4 per page)</option>
+                      <option value="letter">US Letter (3 × 4 per page)</option>
+                    </select>
+                  </label>
+                  <div className="flex items-center gap-1 rounded-md border border-outline bg-surface p-0.5">
+                    <button
+                      type="button"
+                      onClick={() => setPdfMode('all')}
+                      className={cn(
+                        'px-2.5 py-1 rounded text-xs font-medium cursor-pointer transition-colors',
+                        pdfMode === 'all' ? 'bg-action text-white' : 'text-ink-secondary hover:text-ink',
+                      )}
+                    >
+                      All PCs ({printable.length})
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setPdfMode('selected')}
+                      className={cn(
+                        'px-2.5 py-1 rounded text-xs font-medium cursor-pointer transition-colors',
+                        pdfMode === 'selected' ? 'bg-action text-white' : 'text-ink-secondary hover:text-ink',
+                      )}
+                    >
+                      Selected ({selectedPcIds.length})
+                    </button>
+                  </div>
                 </div>
 
-                <div className="p-1 bg-white border border-hairline rounded-lg">
-                  <QRCodeSVG
-                    value={ws.qr_token ?? ''}
-                    size={100}
-                    level="H"
-                    includeMargin={false}
-                  />
-                </div>
+                <Button
+                  variant="primary"
+                  size="sm"
+                  disabled={targetWorkstations.length === 0}
+                  onClick={() => {
+                    generateWorkstationStickerPdf({
+                      roomName: currentLab.room_name,
+                      workstations: targetWorkstations,
+                      paper: pdfPaper,
+                    });
+                    toast.success(`Downloaded sticker PDF for ${targetWorkstations.length} workstation(s).`);
+                  }}
+                  className="gap-1.5 text-xs"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  Download PDF ({targetWorkstations.length})
+                </Button>
+              </div>
 
-                <div className="font-mono font-bold text-sm text-ink">
-                  PC-{ws.pc_number.toString().padStart(2, '0')}
+              {pdfMode === 'selected' && (
+                <WorkstationSelector
+                  workstations={printable}
+                  selectedIds={selectedPcIds}
+                  onChange={setSelectedPcIds}
+                />
+              )}
+
+              <p className="text-xs text-ink-muted">
+                Exact 2.5&quot; × 2.5&quot; vector stickers with cut guides, lab name, and PC label (3 × 4 grid per page).{' '}
+                <strong className="text-ink-secondary font-medium">
+                  Print at 100% / Actual Size (disable &apos;Fit to page&apos;) so stickers stay exactly 2.5&quot; × 2.5&quot;.
+                </strong>
+              </p>
+
+              {/* Sticker Preview Grid */}
+              <div className="grid grid-cols-2 sm:grid-cols-3 gap-4 p-4 bg-white border border-hairline rounded-xl max-h-[52vh] overflow-y-auto">
+                {targetWorkstations.map((ws) => (
+                  <div
+                    key={ws.id}
+                    className="p-3.5 border border-dashed border-ink/40 rounded-lg flex flex-col items-center text-center space-y-2 bg-white"
+                  >
+                    <div className="font-display font-bold text-xs uppercase tracking-tight text-ink truncate max-w-full">
+                      {currentLab.room_name}
+                    </div>
+
+                    <div className="p-1 bg-white border border-hairline rounded-lg">
+                      <QRCodeSVG
+                        value={ws.qr_token ?? ''}
+                        size={96}
+                        level="M"
+                        includeMargin={false}
+                      />
+                    </div>
+
+                    <div className="font-mono font-bold text-sm text-ink">
+                      PC-{ws.pc_number.toString().padStart(2, '0')}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          );
+        })()}
+      </Modal>
+
+      <ShowQrModal
+        workstation={qrTarget}
+        roomName={currentLab.room_name}
+        canCopyToken
+        onClose={() => setQrTarget(null)}
+      />
+
+      <Modal
+        isOpen={isBulkRotateOpen}
+        onClose={() => !bulkRotateWs.isPending && setIsBulkRotateOpen(false)}
+        title="Bulk Rotate QR Tokens"
+        subtitle={`${currentLab.room_name} (${labWorkstations.length} Workstations)`}
+        maxWidth="sm:max-w-xl"
+      >
+        {rotatedIds ? (
+          (() => {
+            const rotatedPcs = labWorkstations.filter((w) => rotatedIds.includes(w.id));
+            return (
+              <div className="space-y-4 text-xs">
+                <Alert role="status" className="py-3 px-3.5 bg-status-teal-bg/40 border-status-teal-dot/30">
+                  <CheckCircle2 className="size-4 text-status-teal-dot shrink-0" />
+                  <AlertDescription className="text-xs text-ink space-y-1">
+                    <div>
+                      Rotated QR tokens for <strong>{rotatedIds.length}</strong> workstation{rotatedIds.length === 1 ? '' : 's'}. Old printed stickers have been invalidated.
+                    </div>
+                    {rotatedPcs.length > 0 && (
+                      <div className="font-mono text-[11px] text-ink-secondary">
+                        Updated: {rotatedPcs.slice(0, 8).map((w) => `PC-${String(w.pc_number).padStart(2, '0')}`).join(', ')}
+                        {rotatedPcs.length > 8 ? ` +${rotatedPcs.length - 8} more` : ''}
+                      </div>
+                    )}
+                  </AlertDescription>
+                </Alert>
+                <div className="flex flex-wrap justify-end gap-2">
+                  <Button type="button" variant="subtle" size="sm" onClick={() => setIsBulkRotateOpen(false)}>
+                    Done
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="primary"
+                    size="sm"
+                    className="gap-1.5"
+                    onClick={() => {
+                      setSelectedPcIds(rotatedIds);
+                      setPdfMode('selected');
+                      setIsBulkRotateOpen(false);
+                      setIsPdfModalOpen(true);
+                    }}
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    Download New Sticker PDF ({rotatedIds.length})
+                  </Button>
                 </div>
               </div>
-            ))}
-          </div>
-        </div>
+            );
+          })()
+        ) : (
+          (() => {
+            const targetList = rotateMode === 'all'
+              ? labWorkstations
+              : labWorkstations.filter((ws) => rotateSelectedIds.includes(ws.id));
+            const targetCount = targetList.length;
+            const occupiedTargetCount = targetList.filter((ws) => ws.status === 'OCCUPIED').length;
+
+            return (
+              <div className="space-y-4 text-xs">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-1 rounded-md border border-outline bg-surface p-0.5 w-fit">
+                    <button
+                      type="button"
+                      aria-pressed={rotateMode === 'all'}
+                      onClick={() => setRotateMode('all')}
+                      className={cn(
+                        'px-2.5 py-1 rounded text-xs font-medium cursor-pointer transition-colors focus-visible:outline-2 focus-visible:outline-action',
+                        rotateMode === 'all' ? 'bg-action text-white' : 'text-ink-secondary hover:text-ink',
+                      )}
+                    >
+                      All PCs in Lab ({labWorkstations.length})
+                    </button>
+                    <button
+                      type="button"
+                      aria-pressed={rotateMode === 'selected'}
+                      onClick={() => setRotateMode('selected')}
+                      className={cn(
+                        'px-2.5 py-1 rounded text-xs font-medium cursor-pointer transition-colors focus-visible:outline-2 focus-visible:outline-action',
+                        rotateMode === 'selected' ? 'bg-action text-white' : 'text-ink-secondary hover:text-ink',
+                      )}
+                    >
+                      Selected ({rotateSelectedIds.length})
+                    </button>
+                  </div>
+
+                  <span className="font-mono text-[11px] text-ink-muted">
+                    {targetCount === 0
+                      ? 'No workstations selected'
+                      : targetCount === labWorkstations.length
+                      ? `Target: All ${targetCount} PCs`
+                      : `Target: ${targetList.slice(0, 4).map((w) => `PC-${String(w.pc_number).padStart(2, '0')}`).join(', ')}${targetCount > 4 ? ` +${targetCount - 4} more` : ''}`}
+                  </span>
+                </div>
+
+                {rotateMode === 'selected' && (
+                  <WorkstationSelector
+                    workstations={labWorkstations}
+                    selectedIds={rotateSelectedIds}
+                    onChange={setRotateSelectedIds}
+                  />
+                )}
+
+                <Alert variant="destructive" className="py-2.5 px-3">
+                  <AlertTriangle className="size-4 shrink-0" />
+                  <AlertDescription className="text-xs space-y-1">
+                    <div>
+                      Printed QR stickers for the selected workstation(s) will stop working immediately.
+                    </div>
+                    {occupiedTargetCount > 0 && (
+                      <div>
+                        {occupiedTargetCount} target PC{occupiedTargetCount === 1 ? ' is' : 's are'} currently occupied — seated students stay connected, and only new scans require updated stickers.
+                      </div>
+                    )}
+                  </AlertDescription>
+                </Alert>
+
+                <label className="flex items-start gap-2.5 p-2.5 rounded-lg border border-outline bg-surface-low/60 cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={rotateAck}
+                    onChange={(e) => setRotateAck(e.target.checked)}
+                    className="mt-0.5 accent-status-red-dot size-4 shrink-0"
+                  />
+                  <span className="text-xs text-ink-secondary leading-snug">
+                    I understand the old printed stickers for {targetCount === 1 ? 'this PC' : `these ${targetCount} PCs`} will stop working immediately and must be replaced.
+                  </span>
+                </label>
+
+                <div className="flex justify-end gap-2 pt-1">
+                  <Button
+                    type="button"
+                    variant="subtle"
+                    size="sm"
+                    disabled={bulkRotateWs.isPending}
+                    onClick={() => setIsBulkRotateOpen(false)}
+                  >
+                    Cancel
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="danger"
+                    size="sm"
+                    disabled={targetCount === 0 || !rotateAck || bulkRotateWs.isPending}
+                    onClick={async () => {
+                      try {
+                        const res = await bulkRotateWs.mutateAsync({
+                          lab_id: currentLab.id,
+                          ...(rotateMode === 'selected' ? { workstation_ids: rotateSelectedIds } : {}),
+                        });
+                        const ids = res.items.map((w) => w.id);
+                        setRotatedIds(ids);
+                        toast.success(`Rotated QR tokens for ${res.rotated} workstation(s).`);
+                      } catch (err) {
+                        toast.error(errorMessage(err));
+                      }
+                    }}
+                  >
+                    {bulkRotateWs.isPending && <Spinner className="w-3.5 h-3.5 mr-1" />}
+                    Rotate {targetCount} QR Token{targetCount === 1 ? '' : 's'}
+                  </Button>
+                </div>
+              </div>
+            );
+          })()
+        )}
       </Modal>
     </div>
   );

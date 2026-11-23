@@ -1,7 +1,8 @@
-import React, { useImperativeHandle, useState } from 'react';
-import { errorMessage } from '@/lib/api';
+import React, { useImperativeHandle, useRef, useState } from 'react';
+import { ApiError, errorMessage } from '@/lib/api';
+import { downloadCsvTemplate } from '@/lib/csv-templates';
 import { useLab } from '@/lib/lab';
-import { useCreateLab, useDeleteLab, useUpdateLab } from '@/lib/queries';
+import { useCreateLab, useDeleteLab, useImportLabs, useUpdateLab, type ImportRowError } from '@/lib/queries';
 import { useNow } from '@/lib/useNow';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -10,7 +11,8 @@ import { Switch } from '@/components/ui/switch';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from '@/components/ui/empty';
 import { Modal } from '@/components/app/modal';
-import { DataTable, RowActions } from '@/components/app/data-table';
+import { CsvPreview } from '@/components/app/csv-preview';
+import { DataTable, ImportErrorsTable, RowActions } from '@/components/app/data-table';
 import type { ColumnDef } from '@tanstack/react-table';
 import type { Laboratory } from '../../types/api';
 import { Badge } from '@/components/ui/badge';
@@ -19,7 +21,7 @@ import { SetupChecklist } from './SetupChecklist';
 import { LocationPicker } from './LocationPicker';
 import { Spinner } from '@/components/ui/spinner';
 import { toast } from 'sonner';
-import { Building2, LocateFixed, MapPin, Pencil, Plus, Trash2 } from 'lucide-react';
+import { Building2, Download, LocateFixed, MapPin, Pencil, Plus, Trash2, Upload } from 'lucide-react';
 
 const INPUT_CLS = 'w-full h-8 px-2.5 text-xs bg-surface border-outline rounded-lg text-ink';
 
@@ -48,7 +50,12 @@ const KioskStatus: React.FC<{ lab: Laboratory; now: number }> = ({ lab, now }) =
   if (!lab.kiosk_id) return <Badge variant="secondary" className="bg-status-amber-bg text-status-amber-text">No kiosk</Badge>;
   return (
     <div className="flex flex-wrap items-center gap-2">
-      <span className="font-mono text-ink-secondary">{lab.kiosk_id}</span>
+      <div>
+        <span className="font-medium text-ink">{lab.kiosk_name ?? lab.kiosk_id}</span>
+        {lab.kiosk_name && lab.kiosk_name !== lab.kiosk_id && (
+          <span className="ml-1.5 text-[11px] font-mono text-ink-muted">({lab.kiosk_id})</span>
+        )}
+      </div>
       {lab.kiosk_online ? (
         <Badge variant="secondary" className="bg-status-teal-bg text-status-teal-text gap-1.5">
           <span className="size-1.5 rounded-full bg-status-teal-dot animate-pulse" />
@@ -72,6 +79,7 @@ const KioskStatus: React.FC<{ lab: Laboratory; now: number }> = ({ lab, now }) =
 export interface LaboratoriesPanelHandle {
   /** Opens the Add laboratory form (the page header's button calls this). */
   openAdd: () => void;
+  openImport: () => void;
 }
 
 export const LaboratoriesPanel: React.FC<{
@@ -84,12 +92,18 @@ export const LaboratoriesPanel: React.FC<{
   const createLab = useCreateLab();
   const updateLab = useUpdateLab();
   const deleteLab = useDeleteLab();
+  const importLabs = useImportLabs();
   const [form, setForm] = useState<FormState | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
   const [locating, setLocating] = useState(false);
   const [moveFrom, setMoveFrom] = useState<Laboratory | null>(null); // lab that currently holds the kiosk being assigned
   const [deactivateTarget, setDeactivateTarget] = useState<Laboratory | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<Laboratory | null>(null);
+  const [importOpen, setImportOpen] = useState(false);
+  const [importText, setImportText] = useState('');
+  const [importFileName, setImportFileName] = useState('');
+  const [importErrors, setImportErrors] = useState<ImportRowError[]>([]);
+  const fileRef = useRef<HTMLInputElement>(null);
 
   const columns: ColumnDef<Laboratory>[] = [
     {
@@ -144,7 +158,25 @@ export const LaboratoriesPanel: React.FC<{
   const selectedLab = labs.find((l) => l.id === selectedLabId);
 
   const openAdd = () => { setFormError(null); setForm(EMPTY_FORM); };
-  useImperativeHandle(ref, () => ({ openAdd }));
+  const closeImport = () => { setImportOpen(false); setImportText(''); setImportFileName(''); setImportErrors([]); };
+  useImperativeHandle(ref, () => ({ openAdd, openImport: () => setImportOpen(true) }));
+  const handleImportFile = async (f: File | undefined) => {
+    if (!f) return;
+    setImportFileName(f.name);
+    setImportErrors([]);
+    setImportText(await f.text());
+  };
+  const handleImport = () =>
+    importLabs.mutate(importText, {
+      onSuccess: (r) => {
+        toast.success(`Imported ${r.created.length} laborator${r.created.length === 1 ? 'y' : 'ies'}`);
+        closeImport();
+      },
+      onError: (err) => {
+        if (err instanceof ApiError && err.code === 'IMPORT_INVALID') setImportErrors((err.details.errors as ImportRowError[]) ?? []);
+        else toast.error(errorMessage(err));
+      },
+    });
   const openEdit = (lab: Laboratory) => {
     setFormError(null);
     setForm({ id: lab.id, room_name: lab.room_name, kiosk_id: lab.kiosk_id ?? '', lat: '', lng: '' });
@@ -375,6 +407,53 @@ export const LaboratoriesPanel: React.FC<{
             </div>
           </form>
         )}
+      </Modal>
+
+      <Modal
+        isOpen={importOpen}
+        onClose={closeImport}
+        title="Import laboratories from CSV"
+        subtitle="Columns: Room Name, Latitude, Longitude, and optional Geofence Radius (m), Kiosk ID, Kiosk Name, Active. Nothing is imported unless every row is valid."
+        maxWidth="sm:max-w-2xl"
+      >
+        <div className="space-y-4">
+          <div className="flex items-center gap-2">
+            <input ref={fileRef} type="file" accept=".csv,text/csv" className="hidden" onChange={(e) => handleImportFile(e.target.files?.[0])} />
+            <Button type="button" variant="subtle" size="sm" className="gap-1.5 text-xs" onClick={() => fileRef.current?.click()}>
+              <Upload className="w-3.5 h-3.5" />
+              Choose CSV file
+            </Button>
+            <span className="text-xs text-ink-muted truncate">{importFileName || 'No file chosen'}</span>
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              className="ml-auto gap-1.5 text-xs"
+              onClick={() => downloadCsvTemplate('laboratories')}
+            >
+              <Download className="w-3.5 h-3.5" />
+              Template
+            </Button>
+          </div>
+          {importText && (
+            <CsvPreview csv={importText} requiredColumns={['room_name', 'location_lat', 'location_lng']} />
+          )}
+          {importErrors.length > 0 && (
+            <div className="space-y-2">
+              <div className="text-xs font-semibold text-status-red-text">
+                {importErrors.length} problem{importErrors.length === 1 ? '' : 's'} found. Nothing was imported.
+              </div>
+              <ImportErrorsTable errors={importErrors} />
+            </div>
+          )}
+          <div className="flex justify-end gap-2 pt-1">
+            <Button type="button" variant="subtle" size="sm" onClick={closeImport}>Cancel</Button>
+            <Button type="button" variant="primary" size="sm" onClick={handleImport} disabled={!importText || importLabs.isPending}>
+              {importLabs.isPending && <Spinner />}
+              Import laboratories
+            </Button>
+          </div>
+        </div>
       </Modal>
     </div>
   );

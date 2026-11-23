@@ -1,18 +1,21 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router';
 import { ApiError, downloadBlob, errorMessage } from '@/lib/api';
+import { downloadCsvTemplate } from '@/lib/csv-templates';
 import {
-  useBlockRfid, useBulkUsers, useCreateUser, useDeleteUser, useImportUsers, useResetPassword, useUnblockRfid, useUpdateUser, useUsers,
+  useBlockRfid, useBulkUsers, useCreateUser, useDeleteUser, useImportUsers, useResetPassword, useSections, useUnblockRfid, useUpdateUser, useUsers,
   type ImportRowError,
 } from '@/lib/queries';
 import { Button } from '@/components/ui/button';
 import { PageHeader } from '@/components/app/page-header';
 import { Input } from '@/components/ui/input';
+import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Field, FieldLabel } from '@/components/ui/field';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Switch } from '@/components/ui/switch';
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Modal } from '@/components/app/modal';
+import { CsvPreview } from '@/components/app/csv-preview';
 import { DataTable, ImportErrorsTable, RowActions, useBulkFeedback, useServerTable } from '@/components/app/data-table';
 import type { ColumnDef } from '@tanstack/react-table';
 import { InputGroup, InputGroupAddon, InputGroupInput } from '@/components/ui/input-group';
@@ -33,7 +36,6 @@ interface Credential {
   temporary_password: string;
 }
 
-const IMPORT_TEMPLATE = 'f_name,m_name,l_name,suffix,email,student_id,rfid_uid\nJuan,Santos,Dela Cruz,,dela.cruz.juan@university.edu,202600101,04A1B2D1\n';
 const downloadText = (filename: string, text: string) => downloadBlob(new Blob([text], { type: 'text/csv;charset=utf-8;' }), filename);
 
 interface FormState {
@@ -46,11 +48,13 @@ interface FormState {
   email: string;
   student_id: string;
   rfid_uid: string;
+  section_ids: string[];
 }
 
 export const CustodianPeoplePage: React.FC = () => {
   const navigate = useNavigate();
   const [role, setRole] = useState<Role>('STUDENT');
+  const [sectionFilter, setSectionFilter] = useState<string>('ALL');
   const [search, setSearch] = useState('');
   const [debounced, setDebounced] = useState('');
   const st = useServerTable({ pageSize: 10 });
@@ -67,10 +71,13 @@ export const CustodianPeoplePage: React.FC = () => {
   const usersQuery = useUsers({
     role,
     q: debounced || undefined,
+    section_id: role === 'STUDENT' && sectionFilter !== 'ALL' ? sectionFilter : undefined,
     is_active: activeFacet.length === 1 ? activeFacet[0] === 'ACTIVE' : undefined,
     has_rfid: role === 'STUDENT' && rfidFacet.length === 1 ? rfidFacet[0] === 'BOUND' : undefined,
     ...st.params,
   });
+  const sectionsQ = useSections({ limit: 200 });
+  const allSections = sectionsQ.data?.items ?? [];
   const bulkUsers = useBulkUsers();
   const createUser = useCreateUser();
   const updateUser = useUpdateUser();
@@ -109,7 +116,7 @@ export const CustodianPeoplePage: React.FC = () => {
   // ---- add / edit ----
   const openAdd = () => {
     setFormError(null);
-    setForm({ id: null, role, f_name: '', m_name: '', l_name: '', suffix: '', email: '', student_id: '', rfid_uid: '' });
+    setForm({ id: null, role, f_name: '', m_name: '', l_name: '', suffix: '', email: '', student_id: '', rfid_uid: '', section_ids: [] });
   };
   const openEdit = (u: PublicUser) => {
     setFormError(null);
@@ -123,6 +130,7 @@ export const CustodianPeoplePage: React.FC = () => {
       email: u.email,
       student_id: u.student_id ?? '',
       rfid_uid: '',
+      section_ids: u.sections.map((s) => s.id),
     });
   };
   const handleSubmit = (e: React.FormEvent) => {
@@ -132,14 +140,15 @@ export const CustodianPeoplePage: React.FC = () => {
     const student_id = form.role === 'STUDENT' ? form.student_id.trim() : null;
     const m_name = form.m_name.trim() || null;
     const suffix = form.suffix.trim() || null;
+    const section_ids = form.role === 'STUDENT' ? form.section_ids : undefined;
     if (form.id) {
       updateUser.mutate(
-        { id: form.id, f_name: form.f_name.trim(), m_name, l_name: form.l_name.trim(), suffix, email: form.email.trim(), student_id },
+        { id: form.id, f_name: form.f_name.trim(), m_name, l_name: form.l_name.trim(), suffix, email: form.email.trim(), student_id, section_ids },
         { onSuccess: () => { toast.success('Account updated'); setForm(null); }, onError },
       );
     } else {
       createUser.mutate(
-        { f_name: form.f_name.trim(), m_name, l_name: form.l_name.trim(), suffix, email: form.email.trim(), role: form.role, student_id, rfid_uid: form.rfid_uid.trim() || null },
+        { f_name: form.f_name.trim(), m_name, l_name: form.l_name.trim(), suffix, email: form.email.trim(), role: form.role, student_id, rfid_uid: form.rfid_uid.trim() || null, section_ids },
         {
           onSuccess: (r) => {
             showCredentials([{ email: r.user.email, temporary_password: r.temporary_password }]);
@@ -198,19 +207,21 @@ export const CustodianPeoplePage: React.FC = () => {
     setImportText(await file.text());
   };
   const handleImport = () =>
-    importUsers.mutate(importText, {
-      onSuccess: (r) => {
-        toast.success(`Imported ${r.created.length} students`);
-        showCredentials(r.created);
-        closeImport();
-        setRole('STUDENT');
-        st.reset();
+    importUsers.mutate(
+      { csv: importText, role },
+      {
+        onSuccess: (r) => {
+          toast.success(`Imported ${r.created.length} ${role === 'STUDENT' ? 'student' : 'instructor'}${r.created.length === 1 ? '' : 's'}`);
+          showCredentials(r.created);
+          closeImport();
+          st.reset();
+        },
+        onError: (err) => {
+          if (err instanceof ApiError && err.code === 'IMPORT_INVALID') setImportErrors((err.details.errors as ImportRowError[]) ?? []);
+          else toast.error(errorMessage(err));
+        },
       },
-      onError: (err) => {
-        if (err instanceof ApiError && err.code === 'IMPORT_INVALID') setImportErrors((err.details.errors as ImportRowError[]) ?? []);
-        else toast.error(errorMessage(err));
-      },
-    });
+    );
 
   const changeTab = (r: Role) => {
     setRole(r);
@@ -230,7 +241,26 @@ export const CustodianPeoplePage: React.FC = () => {
         </>
       ),
     },
-    ...(role === 'STUDENT' ? [{ id: 'student_id', header: 'Student ID', accessorFn: (u: PublicUser) => u.student_id, meta: { className: 'font-mono text-ink-secondary' } } as ColumnDef<PublicUser>] : []),
+    ...(role === 'STUDENT' ? [
+      { id: 'student_id', header: 'Student ID', accessorFn: (u: PublicUser) => u.student_id, meta: { className: 'font-mono text-ink-secondary' } } as ColumnDef<PublicUser>,
+      {
+        id: 'sections',
+        header: 'Sections',
+        enableSorting: false,
+        cell: ({ row: { original: u } }: { row: { original: PublicUser } }) =>
+          u.sections.length === 0 ? (
+            <span className="text-ink-muted italic text-xs">Unbound</span>
+          ) : (
+            <div className="flex flex-wrap gap-1">
+              {u.sections.map((s) => (
+                <Badge key={s.id} variant="secondary" className="text-[11px] bg-surface-low text-ink-secondary">
+                  {s.name}
+                </Badge>
+              ))}
+            </div>
+          ),
+      } as ColumnDef<PublicUser>,
+    ] : []),
     { id: 'email', header: 'Email', accessorFn: (u) => u.email, meta: { className: 'font-mono text-ink-muted' } },
     ...(role === 'STUDENT'
       ? [{
@@ -292,17 +322,15 @@ export const CustodianPeoplePage: React.FC = () => {
         actions={
           <>
             {role === 'STUDENT' && (
-              <>
-                <Button variant="subtle" onClick={() => navigate('/custodian/enrollment')} className="text-xs gap-2">
-                  <CreditCard className="w-3.5 h-3.5" />
-                  Bulk Enrollment
-                </Button>
-                <Button variant="subtle" onClick={() => setImportOpen(true)} className="text-xs gap-2">
-                  <Upload className="w-3.5 h-3.5" />
-                  Import CSV
-                </Button>
-              </>
+              <Button variant="subtle" onClick={() => navigate('/custodian/enrollment')} className="text-xs gap-2">
+                <CreditCard className="w-3.5 h-3.5" />
+                Bulk Enrollment
+              </Button>
             )}
+            <Button variant="subtle" onClick={() => setImportOpen(true)} className="text-xs gap-2">
+              <Upload className="w-3.5 h-3.5" />
+              Import CSV
+            </Button>
             <Button variant="primary" onClick={openAdd} className="text-xs gap-2">
               <Plus className="w-3.5 h-3.5" />
               Add {role === 'STUDENT' ? 'Student' : 'Instructor'}
@@ -340,18 +368,42 @@ export const CustodianPeoplePage: React.FC = () => {
             : []),
         ]}
         search={
-          <InputGroup className="bg-surface border-outline h-8 w-56">
-            <InputGroupAddon align="inline-start">
-              <Search className="w-3.5 h-3.5 text-ink-muted" />
-            </InputGroupAddon>
-            <InputGroupInput
-              type="text"
-              placeholder="Search name, email, ID..."
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              className="text-xs text-ink placeholder:text-ink-muted"
-            />
-          </InputGroup>
+          <div className="flex flex-wrap items-center gap-2">
+            <InputGroup className="bg-surface border-outline h-8 w-56">
+              <InputGroupAddon align="inline-start">
+                <Search className="w-3.5 h-3.5 text-ink-muted" />
+              </InputGroupAddon>
+              <InputGroupInput
+                type="text"
+                placeholder="Search name, email, ID..."
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                className="text-xs text-ink placeholder:text-ink-muted"
+              />
+            </InputGroup>
+            {role === 'STUDENT' && allSections.length > 0 && (
+              <Select
+                value={sectionFilter}
+                items={[
+                  { value: 'ALL', label: 'All sections' },
+                  ...allSections.map((sec) => ({ value: sec.id, label: sec.name })),
+                ]}
+                onValueChange={(v) => { setSectionFilter(v ?? 'ALL'); st.reset(); }}
+              >
+                <SelectTrigger aria-label="Filter by section" className="h-8 min-w-36 text-xs bg-surface border-outline text-ink">
+                  <SelectValue placeholder="All sections" />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectGroup>
+                    <SelectItem value="ALL">All sections</SelectItem>
+                    {allSections.map((sec) => (
+                      <SelectItem key={sec.id} value={sec.id}>{sec.name}</SelectItem>
+                    ))}
+                  </SelectGroup>
+                </SelectContent>
+              </Select>
+            )}
+          </div>
         }
         bulkActions={(rows, clear) => (
           <>
@@ -444,6 +496,38 @@ export const CustodianPeoplePage: React.FC = () => {
                   <Field className="gap-1">
                     <FieldLabel htmlFor="user-card" className="text-xs font-medium text-ink-secondary">RFID card UID (optional)</FieldLabel>
                     <Input id="user-card" value={form.rfid_uid} onChange={(e) => setForm({ ...form, rfid_uid: e.target.value.toUpperCase() })} placeholder="e.g. 04A1B2C3" className={`${INPUT_CLS} font-mono`} />
+                  </Field>
+                )}
+                {allSections.length > 0 && (
+                  <Field className="gap-1.5">
+                    <FieldLabel className="text-xs font-medium text-ink-secondary">Sections (optional)</FieldLabel>
+                    <div className="flex flex-wrap gap-1.5 max-h-28 overflow-y-auto p-2 rounded-lg border border-hairline bg-surface-low/40">
+                      {allSections.map((sec) => {
+                        const checked = form.section_ids.includes(sec.id);
+                        return (
+                          <button
+                            key={sec.id}
+                            type="button"
+                            aria-pressed={checked}
+                            onClick={() =>
+                              setForm({
+                                ...form,
+                                section_ids: checked
+                                  ? form.section_ids.filter((id) => id !== sec.id)
+                                  : [...form.section_ids, sec.id],
+                              })
+                            }
+                            className={`px-2 py-0.5 rounded-md text-[11px] font-medium border transition-colors cursor-pointer ${
+                              checked
+                                ? 'bg-navy text-white border-navy'
+                                : 'bg-surface text-ink-secondary border-outline hover:border-ink-muted'
+                            }`}
+                          >
+                            {sec.name}
+                          </button>
+                        );
+                      })}
+                    </div>
                   </Field>
                 )}
               </>
@@ -578,8 +662,12 @@ export const CustodianPeoplePage: React.FC = () => {
       <Modal
         isOpen={importOpen}
         onClose={closeImport}
-        title="Import students from CSV"
-        subtitle="Columns: f_name, m_name, l_name, suffix, email, student_id, and optionally rfid_uid (first_name/middle_name/last_name aliases accepted). Nothing is imported unless every row is valid."
+        title={role === 'STUDENT' ? 'Import students from CSV' : 'Import instructors from CSV'}
+        subtitle={
+          role === 'STUDENT'
+            ? 'Columns: First Name, Middle Name, Last Name, Suffix, Email, Student ID, and optional Section & RFID UID. Nothing is imported unless every row is valid.'
+            : 'Columns: First Name, Middle Name, Last Name, Suffix, Email. Nothing is imported unless every row is valid.'
+        }
         maxWidth="sm:max-w-2xl"
       >
         <div className="space-y-4">
@@ -595,12 +683,19 @@ export const CustodianPeoplePage: React.FC = () => {
               variant="ghost"
               size="sm"
               className="ml-auto gap-1.5 text-xs"
-              onClick={() => downloadText('smartlab_student_import_template.csv', IMPORT_TEMPLATE)}
+              onClick={() => downloadCsvTemplate(role === 'STUDENT' ? 'students' : 'instructors')}
             >
               <Download className="w-3.5 h-3.5" />
               Template
             </Button>
           </div>
+
+          {importText && (
+            <CsvPreview
+              csv={importText}
+              requiredColumns={role === 'STUDENT' ? ['f_name', 'l_name', 'email', 'student_id'] : ['f_name', 'l_name', 'email']}
+            />
+          )}
 
           {importErrors.length > 0 && (
             <div className="space-y-2">
@@ -620,7 +715,7 @@ export const CustodianPeoplePage: React.FC = () => {
               onClick={handleImport}
               disabled={!importText || importUsers.isPending}
             >
-              Import students
+              Import {role === 'STUDENT' ? 'students' : 'instructors'}
             </Button>
           </div>
         </div>
