@@ -159,7 +159,10 @@ function createCatalog<T extends { id: string }>(db: Db, cfg: { table: string; t
           }
           return out;
         });
-        return { ok: true, created: (await Promise.all(created.map((c) => get(c.id)))) as T[] };
+        const createdIds = created.map((c) => c.id);
+        const fetched = (await db.query<T>(`${SELECT} WHERE t.id = ANY($1::uuid[])`, [createdIds])).rows;
+        const byId = new Map(fetched.map((row) => [row.id, row]));
+        return { ok: true, created: createdIds.map((id) => byId.get(id)!) };
       } catch (err) {
         if (isUniqueViolation(err)) return { ok: false, errors: [{ row: 1, field: "file", message: "a value conflicts with one created meanwhile; retry" }] };
         throw err;
