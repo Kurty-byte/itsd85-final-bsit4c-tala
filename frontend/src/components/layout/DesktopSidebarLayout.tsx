@@ -19,6 +19,7 @@ import {
   Menu,
   PanelLeftClose,
   PanelLeftOpen,
+  FileText,
 } from 'lucide-react';
 import { cn } from '../../lib/utils';
 import { AccountSecurityModal } from '@/components/app/account-security-modal';
@@ -350,7 +351,7 @@ const SidebarShell: React.FC<DesktopSidebarLayoutProps> = ({
   );
 
   return (
-    <div className="h-dvh overflow-hidden bg-canvas flex font-sans antialiased text-ink">
+    <div className="fixed inset-0 overflow-clip bg-canvas flex font-sans antialiased text-ink">
       <a
         href="#main-content"
         className="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-50 focus:rounded-lg focus:bg-navy focus:px-3 focus:py-2 focus:text-xs focus:font-semibold focus:text-white focus:shadow-md"
@@ -406,7 +407,7 @@ const SidebarShell: React.FC<DesktopSidebarLayoutProps> = ({
       </Sheet>
 
       {/* Main Workspace Frame */}
-      <div className="flex-1 flex flex-col min-w-0 h-full overflow-hidden">
+      <div className="flex-1 flex flex-col min-w-0 min-h-0 h-full overflow-clip">
         {/* Pinned Top Control Bar */}
         <header className="h-16 bg-surface border-b border-hairline px-4 sm:px-6 flex items-center justify-between gap-3 shrink-0 shadow-xs z-20">
           <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
@@ -584,6 +585,11 @@ export const InstructorLayout: React.FC = () => {
           label: 'Attendance & Reports',
           icon: FileSpreadsheet,
         },
+        {
+          to: '/instructor/requests',
+          label: 'Room Requests',
+          icon: FileText,
+        },
       ],
     },
   ];
@@ -671,6 +677,11 @@ export const CustodianLayout: React.FC = () => {
           to: '/custodian/schedules',
           label: 'Schedules',
           icon: CalendarDays,
+        },
+        {
+          to: '/custodian/requests',
+          label: 'Room Requests',
+          icon: FileText,
         },
       ],
     },

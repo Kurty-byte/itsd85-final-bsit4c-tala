@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { NavLink, Outlet, useNavigate } from 'react-router';
 import { useAuth } from '../../lib/auth';
 import { useSessions } from '../../lib/queries';
-import { QrCode, History, LogOut, Radio, UserRound } from 'lucide-react';
+import { QrCode, History, LogOut, Radio, UserRound, FileText } from 'lucide-react';
 import { cn } from '../../lib/utils';
 import { AccountSecurityModal } from '@/components/app/account-security-modal';
 import { Button } from '@/components/ui/button';
@@ -131,7 +131,21 @@ export const StudentMobileLayout: React.FC = () => {
               <span className="text-xs leading-tight mt-0.5 font-medium whitespace-nowrap">Scan PC</span>
             </NavLink>
 
-            {/* Tab 3: History */}
+            {/* Tab 3: Room Use Requests */}
+            <NavLink
+              to="/student/requests"
+              className={({ isActive }) =>
+                cn(
+                  'flex flex-col items-center justify-center flex-1 h-full py-1 text-xs font-medium transition-colors cursor-pointer',
+                  isActive ? 'text-action' : 'text-ink-muted hover:text-ink',
+                )
+              }
+            >
+              <FileText className="w-5 h-5 mb-0.5" />
+              <span className="text-xs leading-tight whitespace-nowrap">Room Use</span>
+            </NavLink>
+
+            {/* Tab 4: History */}
             <NavLink
               to="/student/history"
               className={({ isActive }) =>
