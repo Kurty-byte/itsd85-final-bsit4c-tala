@@ -59,7 +59,7 @@ const CardEnrollForm: React.FC<{ student: PublicUser; onClose: () => void }> = (
   const startListening = () => {
     if (!kioskId) return;
     if (armedKiosk.current && armedKiosk.current !== kioskId) armEnrollListen(armedKiosk.current, false);
-    armEnrollListen(kioskId, true);
+    armEnrollListen(kioskId, true, { mode: 'SINGLE' });
     armedKiosk.current = kioskId;
     setArmedUntil(Date.now() + ENROLL_MS);
   };
@@ -158,7 +158,7 @@ const CardEnrollForm: React.FC<{ student: PublicUser; onClose: () => void }> = (
                 <SelectGroup>
                   {kioskLabs.map((l) => (
                     <SelectItem key={l.id} value={l.kiosk_id as string}>
-                      {l.room_name} · {l.kiosk_id} · {l.kiosk_last_seen_at ? `last tap ${Math.max(0, Math.round((now - Date.parse(l.kiosk_last_seen_at)) / 60_000))} min ago` : 'no taps yet'}
+                      {l.room_name} · {l.kiosk_id} · {l.kiosk_online ? 'Online' : l.kiosk_last_seen_at ? `Offline (${Math.max(0, Math.round((now - Date.parse(l.kiosk_last_seen_at)) / 60_000))}m ago)` : 'Offline'}
                     </SelectItem>
                   ))}
                 </SelectGroup>

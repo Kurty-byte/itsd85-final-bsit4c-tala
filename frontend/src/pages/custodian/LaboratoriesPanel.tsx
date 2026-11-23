@@ -44,16 +44,26 @@ function ago(iso: string, now: number): string {
   return h < 24 ? `${h} h ago` : new Date(iso).toLocaleDateString();
 }
 
-/** "Last tap" is not a live heartbeat: it only says when the kiosk last scanned a card. */
 const KioskStatus: React.FC<{ lab: Laboratory; now: number }> = ({ lab, now }) => {
   if (!lab.kiosk_id) return <Badge variant="secondary" className="bg-status-amber-bg text-status-amber-text">No kiosk</Badge>;
   return (
-    <div className="flex items-center gap-2">
+    <div className="flex flex-wrap items-center gap-2">
       <span className="font-mono text-ink-secondary">{lab.kiosk_id}</span>
-      {lab.kiosk_last_seen_at ? (
-        <Badge variant="secondary" className="bg-status-teal-bg text-status-teal-text">Last tap {ago(lab.kiosk_last_seen_at, now)}</Badge>
+      {lab.kiosk_online ? (
+        <Badge variant="secondary" className="bg-status-teal-bg text-status-teal-text gap-1.5">
+          <span className="size-1.5 rounded-full bg-status-teal-dot animate-pulse" />
+          Online
+        </Badge>
       ) : (
-        <Badge variant="secondary" className="bg-status-slate-bg text-status-slate-text">No taps yet</Badge>
+        <Badge variant="secondary" className="bg-status-slate-bg text-status-slate-text gap-1.5">
+          <span className="size-1.5 rounded-full bg-status-slate-dot" />
+          Offline{lab.kiosk_last_seen_at ? ` · ${ago(lab.kiosk_last_seen_at, now)}` : ''}
+        </Badge>
+      )}
+      {typeof lab.kiosk_offline_queue_count === 'number' && lab.kiosk_offline_queue_count > 0 && (
+        <Badge variant="secondary" className="bg-status-amber-bg text-status-amber-text font-mono">
+          {lab.kiosk_offline_queue_count} queued
+        </Badge>
       )}
     </div>
   );

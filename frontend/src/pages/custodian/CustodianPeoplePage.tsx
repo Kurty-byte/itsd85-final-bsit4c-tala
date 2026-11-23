@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { useNavigate } from 'react-router';
 import { ApiError, downloadBlob, errorMessage } from '@/lib/api';
 import {
   useBlockRfid, useBulkUsers, useCreateUser, useDeleteUser, useImportUsers, useResetPassword, useUnblockRfid, useUpdateUser, useUsers,
@@ -32,19 +33,23 @@ interface Credential {
   temporary_password: string;
 }
 
-const IMPORT_TEMPLATE = 'full_name,email,student_id,rfid_uid\nJuan Dela Cruz,dela.cruz.juan@university.edu,202600101,04A1B2D1\n';
+const IMPORT_TEMPLATE = 'f_name,m_name,l_name,suffix,email,student_id,rfid_uid\nJuan,Santos,Dela Cruz,,dela.cruz.juan@university.edu,202600101,04A1B2D1\n';
 const downloadText = (filename: string, text: string) => downloadBlob(new Blob([text], { type: 'text/csv;charset=utf-8;' }), filename);
 
 interface FormState {
   id: string | null; // null while adding
   role: Role;
-  full_name: string;
+  f_name: string;
+  m_name: string;
+  l_name: string;
+  suffix: string;
   email: string;
   student_id: string;
   rfid_uid: string;
 }
 
 export const CustodianPeoplePage: React.FC = () => {
+  const navigate = useNavigate();
   const [role, setRole] = useState<Role>('STUDENT');
   const [search, setSearch] = useState('');
   const [debounced, setDebounced] = useState('');
@@ -58,7 +63,14 @@ export const CustodianPeoplePage: React.FC = () => {
 
   // One value selected is a filter; both or none is no filter.
   const activeFacet = st.facet('is_active');
-  const usersQuery = useUsers({ role, q: debounced || undefined, is_active: activeFacet.length === 1 ? activeFacet[0] === 'ACTIVE' : undefined, ...st.params });
+  const rfidFacet = st.facet('rfid');
+  const usersQuery = useUsers({
+    role,
+    q: debounced || undefined,
+    is_active: activeFacet.length === 1 ? activeFacet[0] === 'ACTIVE' : undefined,
+    has_rfid: role === 'STUDENT' && rfidFacet.length === 1 ? rfidFacet[0] === 'BOUND' : undefined,
+    ...st.params,
+  });
   const bulkUsers = useBulkUsers();
   const createUser = useCreateUser();
   const updateUser = useUpdateUser();
@@ -97,25 +109,37 @@ export const CustodianPeoplePage: React.FC = () => {
   // ---- add / edit ----
   const openAdd = () => {
     setFormError(null);
-    setForm({ id: null, role, full_name: '', email: '', student_id: '', rfid_uid: '' });
+    setForm({ id: null, role, f_name: '', m_name: '', l_name: '', suffix: '', email: '', student_id: '', rfid_uid: '' });
   };
   const openEdit = (u: PublicUser) => {
     setFormError(null);
-    setForm({ id: u.id, role: u.role as Role, full_name: u.full_name, email: u.email, student_id: u.student_id ?? '', rfid_uid: '' });
+    setForm({
+      id: u.id,
+      role: u.role as Role,
+      f_name: u.f_name,
+      m_name: u.m_name ?? '',
+      l_name: u.l_name,
+      suffix: u.suffix ?? '',
+      email: u.email,
+      student_id: u.student_id ?? '',
+      rfid_uid: '',
+    });
   };
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!form) return;
     const onError = (err: unknown) => setFormError(errorMessage(err));
     const student_id = form.role === 'STUDENT' ? form.student_id.trim() : null;
+    const m_name = form.m_name.trim() || null;
+    const suffix = form.suffix.trim() || null;
     if (form.id) {
       updateUser.mutate(
-        { id: form.id, full_name: form.full_name.trim(), email: form.email.trim(), student_id },
+        { id: form.id, f_name: form.f_name.trim(), m_name, l_name: form.l_name.trim(), suffix, email: form.email.trim(), student_id },
         { onSuccess: () => { toast.success('Account updated'); setForm(null); }, onError },
       );
     } else {
       createUser.mutate(
-        { full_name: form.full_name.trim(), email: form.email.trim(), role: form.role, student_id, rfid_uid: form.rfid_uid.trim() || null },
+        { f_name: form.f_name.trim(), m_name, l_name: form.l_name.trim(), suffix, email: form.email.trim(), role: form.role, student_id, rfid_uid: form.rfid_uid.trim() || null },
         {
           onSuccess: (r) => {
             showCredentials([{ email: r.user.email, temporary_password: r.temporary_password }]);
@@ -268,10 +292,16 @@ export const CustodianPeoplePage: React.FC = () => {
         actions={
           <>
             {role === 'STUDENT' && (
-              <Button variant="subtle" onClick={() => setImportOpen(true)} className="text-xs gap-2">
-                <Upload className="w-3.5 h-3.5" />
-                Import CSV
-              </Button>
+              <>
+                <Button variant="subtle" onClick={() => navigate('/custodian/enrollment')} className="text-xs gap-2">
+                  <CreditCard className="w-3.5 h-3.5" />
+                  Bulk Enrollment
+                </Button>
+                <Button variant="subtle" onClick={() => setImportOpen(true)} className="text-xs gap-2">
+                  <Upload className="w-3.5 h-3.5" />
+                  Import CSV
+                </Button>
+              </>
             )}
             <Button variant="primary" onClick={openAdd} className="text-xs gap-2">
               <Plus className="w-3.5 h-3.5" />
@@ -303,7 +333,12 @@ export const CustodianPeoplePage: React.FC = () => {
         isFetching={usersQuery.isFetching}
         error={usersQuery.isError ? errorMessage(usersQuery.error) : null}
         rowLabel={(u) => u.full_name}
-        facets={[{ columnId: 'is_active', title: 'Status', single: true, options: [{ value: 'ACTIVE', label: 'Active' }, { value: 'INACTIVE', label: 'Inactive' }] }]}
+        facets={[
+          { columnId: 'is_active', title: 'Status', single: true, options: [{ value: 'ACTIVE', label: 'Active' }, { value: 'INACTIVE', label: 'Inactive' }] },
+          ...(role === 'STUDENT'
+            ? [{ columnId: 'rfid', title: 'RFID Card', single: true, options: [{ value: 'BOUND', label: 'Bound' }, { value: 'UNBOUND', label: 'No card' }] }]
+            : []),
+        ]}
         search={
           <InputGroup className="bg-surface border-outline h-8 w-56">
             <InputGroupAddon align="inline-start">
@@ -377,10 +412,24 @@ export const CustodianPeoplePage: React.FC = () => {
       >
         {form && (
           <form onSubmit={handleSubmit} className="space-y-3.5">
-            <Field className="gap-1">
-              <FieldLabel htmlFor="user-name" className="text-xs font-medium text-ink-secondary">Full name</FieldLabel>
-              <Input id="user-name" autoFocus maxLength={150} value={form.full_name} onChange={(e) => setForm({ ...form, full_name: e.target.value })} className={INPUT_CLS} />
-            </Field>
+            <div className="grid grid-cols-2 gap-3">
+              <Field className="gap-1">
+                <FieldLabel htmlFor="user-fname" className="text-xs font-medium text-ink-secondary">First name</FieldLabel>
+                <Input id="user-fname" autoFocus maxLength={80} value={form.f_name} onChange={(e) => setForm({ ...form, f_name: e.target.value })} className={INPUT_CLS} />
+              </Field>
+              <Field className="gap-1">
+                <FieldLabel htmlFor="user-mname" className="text-xs font-medium text-ink-secondary">Middle name (optional)</FieldLabel>
+                <Input id="user-mname" maxLength={80} value={form.m_name} onChange={(e) => setForm({ ...form, m_name: e.target.value })} className={INPUT_CLS} />
+              </Field>
+              <Field className="gap-1">
+                <FieldLabel htmlFor="user-lname" className="text-xs font-medium text-ink-secondary">Last name</FieldLabel>
+                <Input id="user-lname" maxLength={80} value={form.l_name} onChange={(e) => setForm({ ...form, l_name: e.target.value })} className={INPUT_CLS} />
+              </Field>
+              <Field className="gap-1">
+                <FieldLabel htmlFor="user-suffix" className="text-xs font-medium text-ink-secondary">Suffix (optional)</FieldLabel>
+                <Input id="user-suffix" maxLength={20} placeholder="Jr., III" value={form.suffix} onChange={(e) => setForm({ ...form, suffix: e.target.value })} className={INPUT_CLS} />
+              </Field>
+            </div>
             <Field className="gap-1">
               <FieldLabel htmlFor="user-email" className="text-xs font-medium text-ink-secondary">University email</FieldLabel>
               <Input id="user-email" type="email" value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} className={INPUT_CLS} />
@@ -530,7 +579,7 @@ export const CustodianPeoplePage: React.FC = () => {
         isOpen={importOpen}
         onClose={closeImport}
         title="Import students from CSV"
-        subtitle="Columns: full_name, email, student_id, and optionally rfid_uid. The server checks the whole file; nothing is imported unless every row is valid."
+        subtitle="Columns: f_name, m_name, l_name, suffix, email, student_id, and optionally rfid_uid (first_name/middle_name/last_name aliases accepted). Nothing is imported unless every row is valid."
         maxWidth="sm:max-w-2xl"
       >
         <div className="space-y-4">

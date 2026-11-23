@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useImperativeHandle, useRef, useState } from 'react';
 import { errorMessage } from '@/lib/api';
 import { useLab } from '@/lib/lab';
 import { useBulkSchedules, useCreateSchedule, useDeleteSchedule, useSchedules, useSections, useSubjects, useUpdateSchedule, useUsers, type ScheduleInput } from '@/lib/queries';
@@ -23,6 +23,7 @@ import { RosterDrawer } from '@/components/app/roster-drawer';
 import { useNow } from '../../lib/useNow';
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs';
 import { Combobox, ComboboxContent, ComboboxEmpty, ComboboxInput, ComboboxItem, ComboboxList } from '@/components/ui/combobox';
+import type { CatalogPanelHandle } from './CatalogPanel';
 import { SubjectsPanel } from './SubjectsPanel';
 import { SectionsPanel } from './SectionsPanel';
 import { Alert, AlertDescription } from '../../components/ui/alert';
@@ -32,7 +33,7 @@ import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from '@/
 import { useNavigate } from 'react-router';
 import { toast } from 'sonner';
 import type { RosterStudent, Schedule } from '../../types/api';
-import { Building2, Clock, User, Plus, Pencil, Trash2, Users } from 'lucide-react';
+import { Building2, Clock, User, Plus, Pencil, Trash2, Upload, Users } from 'lucide-react';
 
 type FormInput = Omit<ScheduleInput, 'lab_id'>;
 const dayNames = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
@@ -51,10 +52,19 @@ const OptionPicker: React.FC<{ id: string; options: Option[]; value: string | nu
   </Combobox>
 );
 
+export interface SchedulesViewHandle {
+  /** The page header's Add Schedule button calls this. */
+  openAdd: () => void;
+}
+
 export const CustodianSchedulesPage: React.FC = () => {
   const { currentLab } = useLab();
   const navigate = useNavigate();
   const [tab, setTab] = useState<Tab>('schedules');
+  const schedulesRef = useRef<SchedulesViewHandle>(null);
+  const subjectsRef = useRef<CatalogPanelHandle>(null);
+  const sectionsRef = useRef<CatalogPanelHandle>(null);
+  const catalogRef = tab === 'subjects' ? subjectsRef : sectionsRef;
   return (
     <div className="space-y-6 max-w-7xl mx-auto font-sans">
       <PageHeader
@@ -63,6 +73,27 @@ export const CustodianSchedulesPage: React.FC = () => {
           currentLab
             ? `Manage class schedules, subjects, and sections for ${currentLab.room_name}.`
             : 'Manage class schedules, subjects, and sections.'
+        }
+        actions={
+          tab === 'schedules' ? (
+            currentLab && (
+              <Button variant="primary" onClick={() => schedulesRef.current?.openAdd()} className="text-xs gap-2">
+                <Plus className="w-3.5 h-3.5" />
+                Add schedule
+              </Button>
+            )
+          ) : (
+            <>
+              <Button variant="subtle" onClick={() => catalogRef.current?.openImport()} className="text-xs gap-2">
+                <Upload className="w-3.5 h-3.5" />
+                Import CSV
+              </Button>
+              <Button variant="primary" onClick={() => catalogRef.current?.openAdd()} className="text-xs gap-2">
+                <Plus className="w-3.5 h-3.5" />
+                Add {tab === 'subjects' ? 'subject' : 'section'}
+              </Button>
+            </>
+          )
         }
       />
 
@@ -74,7 +105,7 @@ export const CustodianSchedulesPage: React.FC = () => {
         </TabsList>
         <TabsContent value="schedules" className="mt-4">
           {currentLab ? (
-            <SchedulesView lab={currentLab} onGoTab={setTab} />
+            <SchedulesView ref={schedulesRef} lab={currentLab} onGoTab={setTab} />
           ) : (
             <Empty className="py-12">
               <EmptyMedia><Building2 className="w-8 h-8 text-ink-muted/50" /></EmptyMedia>
@@ -86,14 +117,14 @@ export const CustodianSchedulesPage: React.FC = () => {
             </Empty>
           )}
         </TabsContent>
-        <TabsContent value="subjects" className="mt-4"><SubjectsPanel /></TabsContent>
-        <TabsContent value="sections" className="mt-4"><SectionsPanel /></TabsContent>
+        <TabsContent value="subjects" className="mt-4"><SubjectsPanel ref={subjectsRef} /></TabsContent>
+        <TabsContent value="sections" className="mt-4"><SectionsPanel ref={sectionsRef} /></TabsContent>
       </Tabs>
     </div>
   );
 };
 
-const SchedulesView: React.FC<{ lab: { id: string; room_name: string }; onGoTab: (t: Tab) => void }> = ({ lab: currentLab, onGoTab }) => {
+const SchedulesView: React.FC<{ lab: { id: string; room_name: string }; onGoTab: (t: Tab) => void; ref?: React.Ref<SchedulesViewHandle> }> = ({ lab: currentLab, onGoTab, ref }) => {
   const st = useServerTable({ pageSize: 5 });
   const days = st.facet('day').map(Number);
   const schedulesQuery = useSchedules({ lab_id: currentLab.id, day_of_week: days, ...st.params });
@@ -133,6 +164,7 @@ const SchedulesView: React.FC<{ lab: { id: string; room_name: string }; onGoTab:
     setStudents([]);
     setForm({ id: null, input: emptyForm });
   };
+  useImperativeHandle(ref, () => ({ openAdd }));
   const openEdit = (sched: Schedule) => {
     setFormError(null);
     setForm({
@@ -249,10 +281,6 @@ const SchedulesView: React.FC<{ lab: { id: string; room_name: string }; onGoTab:
             Taps only count inside a schedule's day, time, and enrolled student roster.
           </p>
         </div>
-        <Button variant="primary" onClick={openAdd} className="text-xs gap-2 shadow-xs cursor-pointer self-start sm:self-auto">
-          <Plus className="w-3.5 h-3.5" />
-          Add Schedule
-        </Button>
       </div>
 
       <DataTable

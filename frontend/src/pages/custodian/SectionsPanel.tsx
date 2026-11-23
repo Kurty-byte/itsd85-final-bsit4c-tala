@@ -1,5 +1,5 @@
 import React from 'react';
-import { CatalogPanel, type CatalogConfig } from './CatalogPanel';
+import { CatalogPanel, type CatalogConfig, type CatalogPanelHandle } from './CatalogPanel';
 import { useCreateSection, useBulkSections, useDeleteSection, useImportSections, useSections, useUpdateSection } from '@/lib/queries';
 
 const config = {
@@ -14,4 +14,4 @@ const config = {
   useImport: useImportSections,
 } as unknown as CatalogConfig;
 
-export const SectionsPanel: React.FC = () => <CatalogPanel config={config} />;
+export const SectionsPanel: React.FC<{ ref?: React.Ref<CatalogPanelHandle> }> = ({ ref }) => <CatalogPanel ref={ref} config={config} />;

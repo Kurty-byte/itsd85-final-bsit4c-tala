@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useImperativeHandle, useRef, useState } from 'react';
 import { ApiError, errorMessage } from '@/lib/api';
 import type { CatalogFilters, ImportRowError } from '@/lib/queries';
 import type { Page } from '@/types/api';
@@ -32,8 +32,14 @@ export interface CatalogConfig {
   useImport: () => Mutation<string, { created: unknown[] }>;
 }
 
+export interface CatalogPanelHandle {
+  /** The page header's Add and Import CSV buttons call these. */
+  openAdd: () => void;
+  openImport: () => void;
+}
+
 /** Searchable, paged list with add/edit/delete and CSV import, shared by Subjects and Sections. */
-export const CatalogPanel: React.FC<{ config: CatalogConfig }> = ({ config }) => {
+export const CatalogPanel: React.FC<{ config: CatalogConfig; ref?: React.Ref<CatalogPanelHandle> }> = ({ config, ref }) => {
   const { noun, fields, csvHelp } = config;
   const [search, setSearch] = useState('');
   const [q, setQ] = useState('');
@@ -68,6 +74,7 @@ export const CatalogPanel: React.FC<{ config: CatalogConfig }> = ({ config }) =>
 
   const openAdd = () => { setFormError(null); setForm({ id: null, values: Object.fromEntries(fields.map((f) => [f.key, ''])) }); };
   const openEdit = (r: Row) => { setFormError(null); setForm({ id: r.id, values: Object.fromEntries(fields.map((f) => [f.key, String(r[f.key])])) }); };
+  useImperativeHandle(ref, () => ({ openAdd, openImport: () => setImportOpen(true) }));
   const submit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!form) return;
@@ -148,18 +155,6 @@ export const CatalogPanel: React.FC<{ config: CatalogConfig }> = ({ config }) =>
             <InputGroupAddon><Search className="size-3.5" /></InputGroupAddon>
             <InputGroupInput aria-label={`Search ${noun}s`} placeholder={`Search ${noun}s`} value={search} onChange={(e) => setSearch(e.target.value)} className="text-xs" />
           </InputGroup>
-        }
-        toolbarExtra={
-          <>
-            <Button variant="subtle" onClick={() => setImportOpen(true)} className="text-xs gap-2">
-              <Upload className="w-3.5 h-3.5" />
-              Import CSV
-            </Button>
-            <Button variant="primary" onClick={openAdd} className="text-xs gap-2">
-              <Plus className="w-3.5 h-3.5" />
-              Add {noun}
-            </Button>
-          </>
         }
         bulkActions={(rows, clear) => (
           <Button type="button" variant="danger" size="xs" className="gap-1" onClick={() => setBulkTarget({ rows, clear })}>

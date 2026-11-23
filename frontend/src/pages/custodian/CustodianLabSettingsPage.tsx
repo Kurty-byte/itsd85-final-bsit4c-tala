@@ -96,7 +96,7 @@ const LabEditor: React.FC<LabEditorProps> = ({ lab, onSave, saving }) => {
             Geofence Calibration · {lab.room_name}
           </h2>
           <p className="text-[13px] text-ink-muted mt-0.5">
-            Calibrate laboratory physical anchor coordinates and set the geofence radius (30–50 m).
+            Calibrate laboratory physical anchor coordinates and set the geofence radius (30–150 m).
           </p>
         </div>
 
@@ -218,7 +218,7 @@ const LabEditor: React.FC<LabEditorProps> = ({ lab, onSave, saving }) => {
               </Field>
               </div>
 
-              {/* Geofence Radius Slider (30.00m - 50.00m) */}
+              {/* Geofence Radius Slider (30.00m - 150.00m) */}
               <div className="space-y-3 pt-2 border-t border-hairline">
                 <div className="flex items-center justify-between text-xs">
                   <span className="font-medium text-ink-secondary">Geofence Radius</span>
@@ -229,8 +229,8 @@ const LabEditor: React.FC<LabEditorProps> = ({ lab, onSave, saving }) => {
 
                 <Slider
                   min={30}
-                  max={50}
-                  step={0.5}
+                  max={150}
+                  step={5}
                   value={[radiusM]}
                   onValueChange={(val) => {
                     const nextVal = Array.isArray(val) ? val[0] : val;
@@ -242,14 +242,14 @@ const LabEditor: React.FC<LabEditorProps> = ({ lab, onSave, saving }) => {
                 />
 
                 <div className="flex justify-between text-xs text-ink-muted">
-                  <span>30.0m (Tight Room)</span>
-                  <span>40.0m</span>
-                  <span>50.0m (Default)</span>
+                  <span>30m (Tight)</span>
+                  <span>50m (Default)</span>
+                  <span>150m (Campus Drift)</span>
                 </div>
               </div>
 
               <div className="p-3 bg-surface-low rounded-lg border border-hairline text-xs text-ink-muted leading-relaxed">
-                Configuring between <strong>30.00 m</strong> and <strong>50.00 m</strong> accounts for indoor GPS multipath drift and structural walls while preventing remote claims from outside the campus building.
+                Configuring between <strong>30.00 m</strong> and <strong>150.00 m</strong> accounts for indoor GPS multipath drift and structural walls while preventing remote claims from outside the campus area.
               </div>
             </div>
           </Card>
