@@ -16,6 +16,7 @@ cat > broker/config/acl <<ACL
 user $MQTT_USERNAME
 topic read smartlab/kiosk/+/tap
 topic read smartlab/kiosk/+/enroll
+topic read smartlab/kiosk/+/status
 topic write smartlab/kiosk/+/ack
 topic write smartlab/kiosk/+/enroll-ack
 topic write smartlab/kiosk/+/mode
@@ -23,6 +24,7 @@ topic write smartlab/kiosk/+/mode
 # Kiosk username is its kiosk_id (%u), so it only touches its own topics.
 pattern write smartlab/kiosk/%u/tap
 pattern write smartlab/kiosk/%u/enroll
+pattern write smartlab/kiosk/%u/status
 pattern read smartlab/kiosk/%u/ack
 pattern read smartlab/kiosk/%u/enroll-ack
 pattern read smartlab/kiosk/%u/mode
