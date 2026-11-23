@@ -1,0 +1,193 @@
+import React, { useEffect, useMemo, useState } from 'react';
+import { AlertCircle } from 'lucide-react';
+import { errorMessage } from '@/lib/api';
+import { useCreateRoomUseRequest, useRoomUseOptions } from '@/lib/queries';
+import type { Role } from '@/types/api';
+import { Modal } from './modal';
+import { Alert, AlertDescription } from '@/components/ui/alert';
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+import { Textarea } from '@/components/ui/textarea';
+import { Field, FieldError, FieldLabel } from '@/components/ui/field';
+import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import { toast } from 'sonner';
+
+interface Props {
+  open: boolean;
+  onClose: () => void;
+  role: Role;
+}
+
+export const RoomUseRequestModal: React.FC<Props> = ({ open, onClose, role }) => {
+  const options = useRoomUseOptions(open);
+  const create = useCreateRoomUseRequest();
+
+  const [labId, setLabId] = useState('');
+  const [endorserId, setEndorserId] = useState('');
+  const [requestDate, setRequestDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [startTime, setStartTime] = useState('13:00');
+  const [endTime, setEndTime] = useState('15:00');
+  const [purpose, setPurpose] = useState('');
+  const [apiError, setApiError] = useState<string | null>(null);
+  const [fieldErrors, setFieldErrors] = useState<{
+    lab?: string;
+    endorser?: string;
+    time?: string;
+    purpose?: string;
+  }>({});
+
+  const labItems = useMemo(
+    () => (options.data?.labs ?? []).map((l) => ({ value: l.id, label: l.room_name })),
+    [options.data?.labs],
+  );
+  const instructorItems = useMemo(
+    () => (options.data?.instructors ?? []).map((i) => ({ value: i.id, label: i.full_name })),
+    [options.data?.instructors],
+  );
+
+  useEffect(() => {
+    if (!open) return;
+    setApiError(null);
+    setFieldErrors({});
+    if (!labId && labItems.length) setLabId(labItems[0].value);
+    if (role === 'STUDENT' && !endorserId && instructorItems.length) {
+      setEndorserId(instructorItems[0].value);
+    }
+  }, [open, labItems, instructorItems, labId, endorserId, role]);
+
+  const handleSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    setApiError(null);
+
+    const nextErrors: typeof fieldErrors = {};
+    if (!labId) nextErrors.lab = 'Please select a laboratory.';
+    if (role === 'STUDENT' && !endorserId) nextErrors.endorser = 'Please select an endorsing instructor.';
+    if (endTime <= startTime) nextErrors.time = 'End time must be after start time.';
+    if (!purpose.trim()) nextErrors.purpose = 'Please enter a purpose for using the room.';
+
+    if (Object.keys(nextErrors).length > 0) {
+      setFieldErrors(nextErrors);
+      return;
+    }
+    setFieldErrors({});
+
+    create.mutate(
+      {
+        lab_id: labId,
+        request_date: requestDate,
+        start_time: startTime,
+        end_time: endTime,
+        purpose: purpose.trim(),
+        endorser_id: role === 'STUDENT' ? endorserId : null,
+      },
+      {
+        onSuccess: () => {
+          toast.success(role === 'STUDENT' ? 'Request sent for instructor endorsement' : 'Request sent for custodian approval');
+          setPurpose('');
+          onClose();
+        },
+        onError: (err) => setApiError(errorMessage(err)),
+      },
+    );
+  };
+
+  return (
+    <Modal
+      isOpen={open}
+      onClose={onClose}
+      title="New Room Use Request"
+      subtitle={
+        role === 'STUDENT'
+          ? 'Sent to your chosen instructor for endorsement before custodian approval.'
+          : 'Sent directly to the room custodian for approval and digital stamp.'
+      }
+      maxWidth="sm:max-w-md"
+    >
+      <form onSubmit={handleSubmit} className="space-y-3.5" noValidate>
+        {apiError && (
+          <Alert variant="destructive" className="py-2.5 px-3">
+            <AlertCircle className="size-4 shrink-0" />
+            <AlertDescription className="text-xs">{apiError}</AlertDescription>
+          </Alert>
+        )}
+
+        <Field className="gap-1">
+          <FieldLabel htmlFor="rur-lab" className="text-xs font-medium text-ink-secondary">Laboratory</FieldLabel>
+          <Select value={labId} items={labItems} onValueChange={(v) => { if (v) setLabId(v); }}>
+            <SelectTrigger id="rur-lab" className="w-full h-9 text-xs bg-surface border-outline">
+              <SelectValue placeholder="Select laboratory" />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectGroup>
+                {labItems.map((l) => (
+                  <SelectItem key={l.value} value={l.value}>{l.label}</SelectItem>
+                ))}
+              </SelectGroup>
+            </SelectContent>
+          </Select>
+          {fieldErrors.lab && <FieldError>{fieldErrors.lab}</FieldError>}
+        </Field>
+
+        {role === 'STUDENT' && (
+          <Field className="gap-1">
+            <FieldLabel htmlFor="rur-endorser" className="text-xs font-medium text-ink-secondary">Endorsing Instructor</FieldLabel>
+            <Select value={endorserId} items={instructorItems} onValueChange={(v) => { if (v) setEndorserId(v); }}>
+              <SelectTrigger id="rur-endorser" className="w-full h-9 text-xs bg-surface border-outline">
+                <SelectValue placeholder="Select instructor" />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectGroup>
+                  {instructorItems.map((i) => (
+                    <SelectItem key={i.value} value={i.value}>{i.label}</SelectItem>
+                  ))}
+                </SelectGroup>
+              </SelectContent>
+            </Select>
+            {fieldErrors.endorser && <FieldError>{fieldErrors.endorser}</FieldError>}
+          </Field>
+        )}
+
+        <Field className="gap-1">
+          <FieldLabel htmlFor="rur-date" className="text-xs font-medium text-ink-secondary">Date</FieldLabel>
+          <Input id="rur-date" type="date" value={requestDate} onChange={(e) => setRequestDate(e.target.value)} className="h-9 text-xs" required />
+        </Field>
+
+        <div className="space-y-1">
+          <div className="grid grid-cols-2 gap-3">
+            <Field className="gap-1">
+              <FieldLabel htmlFor="rur-start" className="text-xs font-medium text-ink-secondary">Start Time</FieldLabel>
+              <Input id="rur-start" type="time" value={startTime} onChange={(e) => setStartTime(e.target.value)} className="h-9 text-xs" required />
+            </Field>
+            <Field className="gap-1">
+              <FieldLabel htmlFor="rur-end" className="text-xs font-medium text-ink-secondary">End Time</FieldLabel>
+              <Input id="rur-end" type="time" value={endTime} onChange={(e) => setEndTime(e.target.value)} className="h-9 text-xs" required />
+            </Field>
+          </div>
+          {fieldErrors.time && <FieldError>{fieldErrors.time}</FieldError>}
+        </div>
+
+        <Field className="gap-1">
+          <FieldLabel htmlFor="rur-purpose" className="text-xs font-medium text-ink-secondary">Purpose</FieldLabel>
+          <Textarea
+            id="rur-purpose"
+            rows={3}
+            maxLength={1000}
+            value={purpose}
+            onChange={(e) => setPurpose(e.target.value)}
+            placeholder="Describe the activity (e.g., Capstone dry run, makeup lab work)..."
+            className="text-xs"
+            required
+          />
+          {fieldErrors.purpose && <FieldError>{fieldErrors.purpose}</FieldError>}
+        </Field>
+
+        <div className="flex justify-end gap-2 pt-2">
+          <Button type="button" variant="outline" size="sm" onClick={onClose}>Cancel</Button>
+          <Button type="submit" variant="primary" size="sm" disabled={create.isPending}>
+            {create.isPending ? 'Submitting...' : 'Submit Request'}
+          </Button>
+        </div>
+      </form>
+    </Modal>
+  );
+};

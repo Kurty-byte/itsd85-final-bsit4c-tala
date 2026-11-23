@@ -1,7 +1,9 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type {
   AbsenceReport, AttendanceResult, EnrollmentBatchCreateResponse, EnrollmentBatchDetail, EnrollmentBatchStatus, EnrollmentBatchSummary,
-  EnrollSchedulesResult, Kiosk, Laboratory, LabGeofence, Page, PcStatus, PublicUser, ResolveStudentsResult, RosterStudent, Schedule, Section, Semester, SessionView, Subject, Workstation,
+  EnrollSchedulesResult, Kiosk, Laboratory, LabGeofence, Page, PcStatus, PublicUser, ResolveStudentsResult,
+  RoomRequestStatus, RoomUseCreateInput, RoomUseOptions, RoomUseRequest,
+  RosterStudent, Schedule, Section, Semester, SessionView, Subject, Workstation,
   ReviewState, SessionStatus,
 } from '@/types/api';
 import { api, apiBlob } from './api';
@@ -98,6 +100,8 @@ export const keys = {
   students: ['students'] as const,
   enrollmentBatches: ['enrollment-batches'] as const,
   labs: ['labs'] as const,
+  roomRequests: ['room-requests'] as const,
+  roomRequestOptions: ['room-request-options'] as const,
   kiosks: ['kiosks'] as const,
   geofences: ['geofences'] as const,
 };
@@ -465,4 +469,55 @@ export const usePutSectionStudents = () =>
     keys.sections,
     keys.users,
     keys.students,
+  );
+
+export function useRoomUseOptions(enabled = true) {
+  return useQuery({
+    queryKey: keys.roomRequestOptions,
+    queryFn: () => api<RoomUseOptions>('GET', '/api/v1/room-use-requests/options'),
+    enabled,
+  });
+}
+
+export function useRoomUseRequests(
+  filters: { status?: RoomRequestStatus[]; lab_id?: string; mine?: boolean; limit?: number; offset?: number } = {},
+  enabled = true,
+) {
+  return useQuery({
+    queryKey: [...keys.roomRequests, filters],
+    queryFn: () => api<Page<RoomUseRequest>>('GET', `/api/v1/room-use-requests${qs(filters)}`),
+    placeholderData: keepPreviousData,
+    enabled,
+  });
+}
+
+export function useRoomUseRequest(id: string | undefined) {
+  return useQuery({
+    queryKey: [...keys.roomRequests, id],
+    queryFn: () => api<RoomUseRequest>('GET', `/api/v1/room-use-requests/${id}`),
+    enabled: Boolean(id),
+  });
+}
+
+export const useCreateRoomUseRequest = () =>
+  useInvalidating((v: RoomUseCreateInput) => api<RoomUseRequest>('POST', '/api/v1/room-use-requests', v), keys.roomRequests);
+
+export const useEndorseRoomUseRequest = () =>
+  useInvalidating(
+    (v: { id: string; decision: 'ENDORSE' | 'DECLINE'; remark?: string }) =>
+      api<RoomUseRequest>('POST', `/api/v1/room-use-requests/${v.id}/endorse`, { decision: v.decision, remark: v.remark }),
+    keys.roomRequests,
+  );
+
+export const useReviewRoomUseRequest = () =>
+  useInvalidating(
+    (v: { id: string; decision: 'APPROVE' | 'REJECT'; remark?: string }) =>
+      api<RoomUseRequest>('POST', `/api/v1/room-use-requests/${v.id}/review`, { decision: v.decision, remark: v.remark }),
+    keys.roomRequests,
+  );
+
+export const useCancelRoomUseRequest = () =>
+  useInvalidating(
+    (id: string) => api<RoomUseRequest>('POST', `/api/v1/room-use-requests/${id}/cancel`),
+    keys.roomRequests,
   );
