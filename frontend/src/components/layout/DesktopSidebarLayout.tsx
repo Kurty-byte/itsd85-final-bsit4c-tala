@@ -14,6 +14,8 @@ import {
   Users,
   BookOpen,
   CalendarDays,
+  CreditCard,
+  Map as MapIcon,
   Menu,
   PanelLeftClose,
   PanelLeftOpen,
@@ -604,6 +606,11 @@ export const CustodianLayout: React.FC = () => {
       icon: Building2,
     },
     {
+      to: '/custodian/live-map',
+      label: 'Live Map',
+      icon: MapIcon,
+    },
+    {
       to: '/custodian/workstations',
       label: 'Workstations',
       icon: Monitor,
@@ -612,6 +619,11 @@ export const CustodianLayout: React.FC = () => {
       to: '/custodian/people',
       label: 'People',
       icon: Users,
+    },
+    {
+      to: '/custodian/enrollment',
+      label: 'Bulk Enrollment',
+      icon: CreditCard,
     },
     {
       to: '/custodian/schedules',

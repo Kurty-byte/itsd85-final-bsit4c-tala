@@ -6,12 +6,21 @@ import { InputGroup, InputGroupAddon, InputGroupInput } from '@/components/ui/in
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { api, errorMessage } from '@/lib/api';
 import { useSchedules } from '@/lib/queries';
-import type { Page, PublicUser, RosterStudent, Schedule } from '@/types/api';
+import type { Page, RosterStudent, Schedule } from '@/types/api';
 import { ClipboardPaste, Copy, Plus, Search, X } from 'lucide-react';
 
 const DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 const labelOf = (s: Schedule) => `${s.subject_code}${s.section ? ` ${s.section}` : ''} · ${DAYS[s.day_of_week]} ${s.start_time.slice(0, 5)} (${s.roster_size})`;
-const toStudent = (u: PublicUser): RosterStudent => ({ id: u.id, full_name: u.full_name, student_id: u.student_id, email: u.email });
+const toStudent = (u: RosterStudent): RosterStudent => ({
+  id: u.id,
+  f_name: u.f_name,
+  m_name: u.m_name,
+  l_name: u.l_name,
+  suffix: u.suffix,
+  full_name: u.full_name,
+  student_id: u.student_id,
+  email: u.email,
+});
 
 interface Props {
   value: RosterStudent[];
@@ -42,13 +51,13 @@ export const StudentPicker: React.FC<Props> = ({ value, onChange, canSearch = tr
 
   const search = useQuery({
     queryKey: ['student-picker-search', debounced],
-    queryFn: () => api<Page<PublicUser>>('GET', `/api/v1/users?role=STUDENT&q=${encodeURIComponent(debounced)}&limit=8`),
+    queryFn: () => api<Page<RosterStudent>>('GET', `/api/v1/students?q=${encodeURIComponent(debounced)}&limit=8`),
     enabled: canSearch && debounced !== '',
   });
 
-  const members = [...value].sort((a, b) => a.full_name.localeCompare(b.full_name));
+  const members = [...value].sort((a, b) => a.l_name.localeCompare(b.l_name) || a.f_name.localeCompare(b.f_name));
   const has = (id: string) => value.some((m) => m.id === id);
-  const suggestions = (search.data?.items ?? []).filter((u) => u.is_active && !has(u.id));
+  const suggestions = (search.data?.items ?? []).filter((u) => !has(u.id));
   const others = (schedules.data?.items ?? []).filter((s) => s.id !== excludeScheduleId && s.roster_size > 0);
   const merge = (add: RosterStudent[]) => onChange([...value, ...add.filter((s, i) => !has(s.id) && add.findIndex((x) => x.id === s.id) === i)]);
 
@@ -58,7 +67,7 @@ export const StudentPicker: React.FC<Props> = ({ value, onChange, canSearch = tr
     setBusy(true);
     setNotice(null);
     try {
-      const found = (await api<Page<PublicUser>>('GET', `/api/v1/users?role=STUDENT&limit=200&student_ids=${encodeURIComponent(ids.join(','))}`)).items.filter((u) => u.is_active);
+      const found = (await api<Page<RosterStudent>>('GET', `/api/v1/students?limit=200&student_ids=${encodeURIComponent(ids.join(','))}`)).items;
       const foundIds = new Set(found.map((u) => u.student_id));
       const missing = ids.filter((id) => !foundIds.has(id));
       merge(found.map(toStudent));

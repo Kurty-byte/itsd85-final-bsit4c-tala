@@ -26,6 +26,8 @@ import { CustodianAuditLogsPage } from './pages/custodian/CustodianAuditLogsPage
 import { CustodianPeoplePage } from './pages/custodian/CustodianPeoplePage';
 import { CustodianSchedulesPage } from './pages/custodian/CustodianSchedulesPage';
 import { CustodianLabSettingsPage } from './pages/custodian/CustodianLabSettingsPage';
+import { CustodianLiveMapPage } from './pages/custodian/CustodianLiveMapPage';
+import { CustodianBulkEnrollmentPage } from './pages/custodian/CustodianBulkEnrollmentPage';
 
 const HOME: Record<Role, string> = {
   STUDENT: '/student',
@@ -85,9 +87,11 @@ export default function App() {
           {/* Custodian Desktop Dashboard Routes */}
           <Route path="/custodian" element={<RequireRole role="CUSTODIAN"><CustodianLayout /></RequireRole>}>
             <Route index element={<CustodianLabSettingsPage />} />
+            <Route path="live-map" element={<CustodianLiveMapPage />} />
             <Route path="workstations" element={<CustodianWorkstationsPage />} />
             <Route path="audit" element={<CustodianAuditLogsPage />} />
             <Route path="people" element={<CustodianPeoplePage />} />
+            <Route path="enrollment" element={<CustodianBulkEnrollmentPage />} />
             <Route path="rfid" element={<Navigate to="/custodian/people" replace />} />
             <Route path="labs" element={<Navigate to="/custodian" replace />} />
             <Route path="schedules" element={<CustodianSchedulesPage />} />
