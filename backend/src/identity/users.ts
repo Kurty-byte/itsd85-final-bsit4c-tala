@@ -6,10 +6,12 @@ import { isUniqueViolation, tx } from "../db/tx.js";
 import { fail, ok, type Failure, type Result } from "../shared/result.js";
 import { hashUid, normalizeUid } from "./rfid.js";
 import { generateTemporaryPassword, hashPassword } from "./passwords.js";
-import type { PublicUser, UserInput, UserPatch } from "./types.js";
+import type { PublicUser, StudentDirectoryEntry, UserInput, UserPatch } from "./types.js";
 
-export const USER_COLUMNS = `id, full_name, email, role, student_id, (rfid_uid_hash IS NOT NULL) AS has_rfid,
+export const USER_COLUMNS = `id, f_name, m_name, l_name, suffix, full_name, email, role, student_id, (rfid_uid_hash IS NOT NULL) AS has_rfid,
   rfid_blocked_at, is_active, must_change_password, created_at`;
+
+export const NAME_ORDER = "lower(l_name), lower(f_name), lower(coalesce(m_name, ''))";
 
 type R<T> = Promise<Result<T, Failure>>;
 
@@ -34,10 +36,15 @@ export function mapUserConflict(err: unknown) {
 }
 
 const USER_SORT: Record<string, string> = {
-  full_name: "lower(full_name)",
+  full_name: "lower(l_name || ', ' || f_name || ' ' || coalesce(m_name, ''))",
   email: "lower(email)",
   student_id: "student_id",
   is_active: "is_active",
+};
+
+const optTrim = (v: string | null | undefined) => {
+  const s = v?.trim();
+  return s ? s : null;
 };
 
 export function createUsers({ db, rfidSecret }: UserDeps) {
@@ -72,19 +79,39 @@ export function createUsers({ db, rfidSecret }: UserDeps) {
   return {
     getUser,
 
-    async list(f: { role?: string; q?: string; student_ids?: string[]; is_active?: boolean; sort?: string; order?: "asc" | "desc"; limit: number; offset: number }) {
+    async list(f: { role?: string; q?: string; student_ids?: string[]; is_active?: boolean; has_rfid?: boolean; sort?: string; order?: "asc" | "desc"; limit: number; offset: number }) {
       const where: string[] = [];
       const params: unknown[] = [];
       if (f.role) where.push(`role = $${params.push(f.role)}`);
       if (f.is_active !== undefined) where.push(`is_active = $${params.push(f.is_active)}`);
+      if (f.has_rfid !== undefined) where.push(f.has_rfid ? "rfid_uid_hash IS NOT NULL" : "rfid_uid_hash IS NULL");
       if (f.student_ids) where.push(`student_id = ANY($${params.push(f.student_ids)}::text[])`);
       if (f.q) {
         const p = params.push(`%${f.q}%`);
-        where.push(`(full_name ILIKE $${p} OR email ILIKE $${p} OR student_id ILIKE $${p})`);
+        where.push(`(full_name ILIKE $${p} OR f_name ILIKE $${p} OR m_name ILIKE $${p} OR l_name ILIKE $${p} OR email ILIKE $${p} OR student_id ILIKE $${p})`);
       }
       const w = where.length ? `WHERE ${where.join(" AND ")}` : "";
       const items = await db.query<PublicUser>(
-        `SELECT ${USER_COLUMNS} FROM users ${w} ${orderBy(USER_SORT, f.sort, f.order, "full_name, id", "id")} LIMIT $${params.length + 1} OFFSET $${params.length + 2}`,
+        `SELECT ${USER_COLUMNS} FROM users ${w} ${orderBy(USER_SORT, f.sort, f.order, `${NAME_ORDER}, id`, "id")} LIMIT $${params.length + 1} OFFSET $${params.length + 2}`,
+        [...params, f.limit, f.offset],
+      );
+      const total = await db.query<{ n: number }>(`SELECT count(*)::int AS n FROM users ${w}`, params);
+      return { items: items.rows, total: total.rows[0].n };
+    },
+
+    /** Scoped active-student lookup for instructors managing their own rosters. */
+    async listDirectory(f: { q?: string; student_ids?: string[]; limit: number; offset: number }) {
+      const where: string[] = ["role = 'STUDENT'", "is_active = TRUE"];
+      const params: unknown[] = [];
+      if (f.student_ids) where.push(`student_id = ANY($${params.push(f.student_ids)}::text[])`);
+      if (f.q) {
+        const p = params.push(`%${f.q}%`);
+        where.push(`(full_name ILIKE $${p} OR f_name ILIKE $${p} OR m_name ILIKE $${p} OR l_name ILIKE $${p} OR email ILIKE $${p} OR student_id ILIKE $${p})`);
+      }
+      const w = `WHERE ${where.join(" AND ")}`;
+      const items = await db.query<StudentDirectoryEntry>(
+        `SELECT id, f_name, m_name, l_name, suffix, full_name, student_id, email
+         FROM users ${w} ORDER BY ${NAME_ORDER}, id LIMIT $${params.length + 1} OFFSET $${params.length + 2}`,
         [...params, f.limit, f.offset],
       );
       const total = await db.query<{ n: number }>(`SELECT count(*)::int AS n FROM users ${w}`, params);
@@ -95,17 +122,23 @@ export function createUsers({ db, rfidSecret }: UserDeps) {
       const uid = input.rfid_uid ? normalizeUid(input.rfid_uid) : null;
       if (input.rfid_uid && !uid) return fail("INVALID_UID", "rfid_uid is not a valid card UID");
       if (uid && input.role !== "STUDENT") return fail("NOT_A_STUDENT", "cards can only be bound to students");
+      const fName = input.f_name.trim();
+      const lName = input.l_name.trim();
+      if (!fName || !lName) return fail("VALIDATION_ERROR", "f_name and l_name are required");
       const temporary = generateTemporaryPassword();
       try {
         const { rows } = await db.query<PublicUser>(
-          `INSERT INTO users (full_name, email, password_hash, role, student_id, rfid_uid_hash, is_active, must_change_password)
-           VALUES ($1, $2, $3, $4, $5, $6, $7, TRUE) RETURNING ${USER_COLUMNS}`,
+          `INSERT INTO users (f_name, m_name, l_name, suffix, email, password_hash, role, student_id, rfid_uid_hash, is_active, must_change_password)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, TRUE) RETURNING ${USER_COLUMNS}`,
           [
-            input.full_name.trim(),
+            fName,
+            optTrim(input.m_name),
+            lName,
+            optTrim(input.suffix),
             input.email.trim().toLowerCase(),
             await hashPassword(temporary),
             input.role,
-            input.student_id?.trim() || null,
+            optTrim(input.student_id),
             uid ? await hashUid(uid, rfidSecret) : null,
             input.is_active ?? true,
           ],
@@ -126,10 +159,21 @@ export function createUsers({ db, rfidSecret }: UserDeps) {
       const sets: string[] = [];
       const params: unknown[] = [];
       const set = (col: string, v: unknown) => sets.push(`${col} = $${params.push(v)}`);
-      if (patch.full_name !== undefined) set("full_name", patch.full_name.trim());
+      if (patch.f_name !== undefined) {
+        const f = patch.f_name.trim();
+        if (!f) return fail("VALIDATION_ERROR", "f_name cannot be empty");
+        set("f_name", f);
+      }
+      if (patch.m_name !== undefined) set("m_name", optTrim(patch.m_name));
+      if (patch.l_name !== undefined) {
+        const l = patch.l_name.trim();
+        if (!l) return fail("VALIDATION_ERROR", "l_name cannot be empty");
+        set("l_name", l);
+      }
+      if (patch.suffix !== undefined) set("suffix", optTrim(patch.suffix));
       if (patch.email !== undefined) set("email", patch.email.trim().toLowerCase());
       if (patch.role !== undefined) set("role", patch.role);
-      if (patch.student_id !== undefined) set("student_id", patch.student_id?.trim() || null);
+      if (patch.student_id !== undefined) set("student_id", optTrim(patch.student_id));
       if (patch.is_active !== undefined) set("is_active", patch.is_active);
       if (patch.rfid_uid !== undefined) {
         const uid = patch.rfid_uid ? normalizeUid(patch.rfid_uid) : null;
@@ -159,10 +203,15 @@ export function createUsers({ db, rfidSecret }: UserDeps) {
       }),
 
     /** Who owns this card, if anyone. Used by kiosk enrollment to tell the custodian a card is taken. */
-    async findByRfid(rawUid: string): Promise<{ id: string; full_name: string } | null> {
+    async findByRfid(rawUid: string): Promise<{ id: string; f_name: string; l_name: string; full_name: string } | null> {
       const uid = normalizeUid(rawUid);
       if (!uid) return null;
-      return (await db.query<{ id: string; full_name: string }>("SELECT id, full_name FROM users WHERE rfid_uid_hash = $1", [await hashUid(uid, rfidSecret)])).rows[0] ?? null;
+      return (
+        await db.query<{ id: string; f_name: string; l_name: string; full_name: string }>(
+          "SELECT id, f_name, l_name, full_name FROM users WHERE rfid_uid_hash = $1",
+          [await hashUid(uid, rfidSecret)],
+        )
+      ).rows[0] ?? null;
     },
 
     async bindRfid(id: string, rawUid: string): R<PublicUser> {

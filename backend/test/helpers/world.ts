@@ -29,20 +29,20 @@ export async function makeWorld(db: pg.Pool, startAt = "08:00") {
   const facilities = createFacilities({ db, events });
 
   const pw = await hashPassword("password1");
-  const user = async (name: string, email: string, role: string, uid: string | null, sid: string | null = null) =>
+  const user = async (fName: string, lName: string, email: string, role: string, uid: string | null, sid: string | null = null) =>
     (
       await db.query<{ id: string }>(
-        "INSERT INTO users (full_name, email, password_hash, role, student_id, rfid_uid_hash) VALUES ($1,$2,$3,$4,$5,$6) RETURNING id",
-        [name, email, pw, role, sid, uid ? await hashUid(uid, config.rfidHmacSecret) : null],
+        "INSERT INTO users (f_name, l_name, email, password_hash, role, student_id, rfid_uid_hash) VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING id",
+        [fName, lName, email, pw, role, sid, uid ? await hashUid(uid, config.rfidHmacSecret) : null],
       )
     ).rows[0].id;
 
-  const custodian = await user("Cust Odian", "cust@t.test", "CUSTODIAN", null);
-  const instructor = await user("Gil, Prof", "gil@t.test", "INSTRUCTOR", UIDS.prof);
-  const otherInstructor = await user("Hana, Prof", "hana@t.test", "INSTRUCTOR", null);
-  const ana = await user("Reyes, Ana", "ana@t.test", "STUDENT", UIDS.ana, "S-1");
-  const ben = await user("Santos, Ben", "ben@t.test", "STUDENT", UIDS.ben, "S-2");
-  const carla = await user("Cruz, Carla", "carla@t.test", "STUDENT", UIDS.carla, "S-3");
+  const custodian = await user("Cust", "Odian", "cust@t.test", "CUSTODIAN", null);
+  const instructor = await user("Prof.", "Gil", "gil@t.test", "INSTRUCTOR", UIDS.prof);
+  const otherInstructor = await user("Prof.", "Hana", "hana@t.test", "INSTRUCTOR", null);
+  const ana = await user("Ana", "Reyes", "ana@t.test", "STUDENT", UIDS.ana, "S-1");
+  const ben = await user("Ben", "Santos", "ben@t.test", "STUDENT", UIDS.ben, "S-2");
+  const carla = await user("Carla", "Cruz", "carla@t.test", "STUDENT", UIDS.carla, "S-3");
 
   const lab = (
     await db.query<{ id: string }>("INSERT INTO laboratories (kiosk_id, room_name, location_lat, location_lng) VALUES ('lab-1','Lab 25', 7.8596, 125.0515) RETURNING id")

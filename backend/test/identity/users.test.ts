@@ -52,13 +52,17 @@ describe("identity: auth, users, RFID, CSV import", { skip: dbSkip }, () => {
   });
 
   describe("users", () => {
-    const input = { full_name: "  New, Student ", email: " New@T.test ", role: "STUDENT" as const, student_id: "S-99" };
+    const input = { f_name: " New ", m_name: "Maria", l_name: " Student ", suffix: "Jr.", email: " New@T.test ", role: "STUDENT" as const, student_id: "S-99" };
 
     test("create returns a one-time temporary password, forces a change, and never exposes the hash", async () => {
       const r = await w.identity.users.create({ ...input, rfid_uid: "04aabbcc" });
       assert.ok(r.ok);
       assert.equal(r.value.user.email, "new@t.test");
-      assert.equal(r.value.user.full_name, "New, Student");
+      assert.equal(r.value.user.f_name, "New");
+      assert.equal(r.value.user.m_name, "Maria");
+      assert.equal(r.value.user.l_name, "Student");
+      assert.equal(r.value.user.suffix, "Jr.");
+      assert.equal(r.value.user.full_name, "New M. Student Jr.");
       assert.deepEqual([r.value.user.must_change_password, r.value.user.has_rfid], [true, true]);
       assert.match(r.value.temporary_password, /^[A-HJ-NP-Z2-9]{12}$/);
       assert.ok(!JSON.stringify(r.value.user).includes("hash"));
@@ -75,9 +79,9 @@ describe("identity: auth, users, RFID, CSV import", { skip: dbSkip }, () => {
     });
 
     test("update edits fields, deactivates, and refuses to touch custodian accounts", async () => {
-      const r = await w.identity.users.update(w.ids.ana, { full_name: "Reyes, Anna", is_active: false });
+      const r = await w.identity.users.update(w.ids.ana, { f_name: "Anna", is_active: false });
       assert.ok(r.ok);
-      assert.deepEqual([r.value.full_name, r.value.is_active], ["Reyes, Anna", false]);
+      assert.deepEqual([r.value.full_name, r.value.is_active], ["Anna Reyes", false]);
       const c = await w.identity.users.update(w.ids.custodian, { is_active: false });
       assert.ok(!c.ok && c.error.code === "FORBIDDEN");
       const role = await w.identity.users.update(w.ids.ana, { role: "INSTRUCTOR" });
@@ -150,21 +154,28 @@ describe("identity: auth, users, RFID, CSV import", { skip: dbSkip }, () => {
   });
 
   describe("CSV import (all-or-nothing)", () => {
-    const header = "full_name,email,student_id,rfid_uid\n";
+    const header = "f_name,m_name,l_name,suffix,email,student_id,rfid_uid\n";
     const count = async () => Number((await db.query("SELECT count(*) FROM users")).rows[0].count);
 
     test("a clean file creates every student with a temporary password", async () => {
-      const r = await w.identity.importStudents(`${header}"Velasco, Kurt",kurt@t.test,S-10,04AA0001\nLim Lea,lea@t.test,S-11,\n`);
+      const r = await w.identity.importStudents(`${header}Kurt,Mendoza,Velasco,,kurt@t.test,S-10,04AA0001\nLea,,Lim,Jr.,lea@t.test,S-11,\n`);
       assert.ok(r.ok);
       assert.equal(r.created.length, 2);
+      assert.equal(r.created[0].full_name, "Kurt M. Velasco");
       assert.equal(await count(), 8);
       assert.equal((await w.identity.login("kurt@t.test", r.created[0].temporary_password)).ok, true);
       assert.equal((await w.tapAt("04AA0001", "08:00")).student_name, "Velasco, K.");
     });
 
+    test("accepts first_name/middle_name/last_name header aliases", async () => {
+      const r = await w.identity.importStudents("first_name,middle_name,last_name,email,student_id\nJuan,Santos,Dela Cruz,juan@t.test,S-12\n");
+      assert.ok(r.ok);
+      assert.equal(r.created[0].full_name, "Juan S. Dela Cruz");
+    });
+
     test("any bad row rejects the whole file with per-row errors (header is row 1) and creates nothing", async () => {
       const r = await w.identity.importStudents(
-        `${header}Ok One,one@t.test,S-20,\nBad Email,not-an-email,S-21,\nDup Email,one@t.test,S-22,\nTaken,ana@t.test,S-1,\nBad Card,c@t.test,S-23,zzz\n`,
+        `${header}Ok,,One,,one@t.test,S-20,\nBad,,Email,,not-an-email,S-21,\nDup,,Email,,one@t.test,S-22,\nTaken,,Student,,ana@t.test,S-1,\nBad,,Card,,c@t.test,S-23,zzz\n`,
       );
       assert.ok(!r.ok);
       assert.ok(r.errors.some((e) => e.row === 3 && e.field === "email"));
@@ -175,7 +186,7 @@ describe("identity: auth, users, RFID, CSV import", { skip: dbSkip }, () => {
     });
 
     test("a missing column or an empty file is rejected", async () => {
-      const noCol = await w.identity.importStudents("full_name,email\nA,a@t.test\n");
+      const noCol = await w.identity.importStudents("f_name,email\nA,a@t.test\n");
       assert.ok(!noCol.ok && noCol.errors[0].field === "header");
       const empty = await w.identity.importStudents(header);
       assert.ok(!empty.ok);

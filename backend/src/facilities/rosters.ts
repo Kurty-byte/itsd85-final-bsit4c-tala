@@ -37,8 +37,10 @@ export function createRosters(db: Db) {
   const read = async (scheduleId: string, conn: Conn = db) =>
     (
       await conn.query<RosterStudent>(
-        `SELECT u.id, u.full_name, u.student_id, u.email FROM class_enrollments e JOIN users u ON u.id = e.user_id
-         WHERE e.schedule_id = $1 ORDER BY u.full_name`,
+        `SELECT u.id, u.f_name, u.m_name, u.l_name, u.suffix, u.full_name, u.student_id, u.email
+         FROM class_enrollments e JOIN users u ON u.id = e.user_id
+         WHERE e.schedule_id = $1
+         ORDER BY lower(u.l_name), lower(u.f_name), lower(coalesce(u.m_name, '')), u.id`,
         [scheduleId],
       )
     ).rows;

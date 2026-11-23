@@ -10,11 +10,11 @@ import { hashUid } from "./identity/rfid.js";
 export const DEV_PASSWORD = "smartlab123";
 
 const USERS = [
-  { name: "Lab Custodian", email: "custodian@smartlab.test", role: "CUSTODIAN", studentId: null, uid: null },
-  { name: "Gil, Prof.", email: "instructor@smartlab.test", role: "INSTRUCTOR", studentId: null, uid: null },
-  { name: "Velasco, Kurt", email: "student1@smartlab.test", role: "STUDENT", studentId: "2024-0001", uid: "04A1B2C3" },
-  { name: "Reyes, Ana", email: "student2@smartlab.test", role: "STUDENT", studentId: "2024-0002", uid: "04A1B2C4" },
-  { name: "Santos, Ben", email: "student3@smartlab.test", role: "STUDENT", studentId: "2024-0003", uid: "04A1B2C5" },
+  { fName: "Lab", mName: null, lName: "Custodian", suffix: null, email: "custodian@smartlab.test", role: "CUSTODIAN", studentId: null, uid: null },
+  { fName: "Prof.", mName: null, lName: "Gil", suffix: null, email: "instructor@smartlab.test", role: "INSTRUCTOR", studentId: null, uid: null },
+  { fName: "Kurt", mName: null, lName: "Velasco", suffix: null, email: "student1@smartlab.test", role: "STUDENT", studentId: "2024-0001", uid: "04A1B2C3" },
+  { fName: "Ana", mName: null, lName: "Reyes", suffix: null, email: "student2@smartlab.test", role: "STUDENT", studentId: "2024-0002", uid: "04A1B2C4" },
+  { fName: "Ben", mName: null, lName: "Santos", suffix: null, email: "student3@smartlab.test", role: "STUDENT", studentId: "2024-0003", uid: "04A1B2C5" },
 ] as const;
 
 /**
@@ -26,9 +26,9 @@ export async function seed(db: Db, opts: { rfidSecret: string; labTz: string }) 
   const password_hash = await hashPassword(DEV_PASSWORD);
   for (const u of USERS) {
     await db.query(
-      `INSERT INTO users (full_name, email, password_hash, role, student_id, rfid_uid_hash)
-       VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT (email) DO NOTHING`,
-      [u.name, u.email, password_hash, u.role, u.studentId, u.uid ? await hashUid(u.uid, opts.rfidSecret) : null],
+      `INSERT INTO users (f_name, m_name, l_name, suffix, email, password_hash, role, student_id, rfid_uid_hash)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) ON CONFLICT (email) DO NOTHING`,
+      [u.fName, u.mName, u.lName, u.suffix, u.email, password_hash, u.role, u.studentId, u.uid ? await hashUid(u.uid, opts.rfidSecret) : null],
     );
   }
 

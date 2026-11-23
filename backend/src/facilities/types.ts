@@ -6,10 +6,12 @@ export interface Laboratory {
   location_lng: number;
   geofence_radius_m: number;
   is_active: boolean;
+  kiosk_online: boolean;
+  kiosk_offline_queue_count: number | null;
   kiosk_last_seen_at: string | null;
 }
 
-export type LaboratoryPatch = Partial<Omit<Laboratory, "id" | "kiosk_last_seen_at">>;
+export type LaboratoryPatch = Partial<Omit<Laboratory, "id" | "kiosk_online" | "kiosk_offline_queue_count" | "kiosk_last_seen_at">>;
 
 export interface LaboratoryInput {
   room_name: string;
@@ -67,6 +69,10 @@ export interface ScheduleCreateInput extends ScheduleInput {
 
 export interface RosterStudent {
   id: string;
+  f_name: string;
+  m_name: string | null;
+  l_name: string;
+  suffix: string | null;
   full_name: string;
   student_id: string | null;
   email: string;

@@ -13,8 +13,8 @@ describe("RFID hash lookup (NFR-02)", { skip: dbSkip }, () => {
     const rows: string[] = [];
     for (let i = 0; i < 5000; i++) rows.push(await hashUid(i.toString(16).padStart(8, "0").toUpperCase(), "nfr02-secret"));
     await db.query(
-      `INSERT INTO users (full_name, email, password_hash, role, rfid_uid_hash)
-       SELECT 'U' || n, 'u' || n || '@t.test', 'x', 'STUDENT', h FROM unnest($1::text[]) WITH ORDINALITY AS t(h, n)`,
+      `INSERT INTO users (f_name, l_name, email, password_hash, role, rfid_uid_hash)
+       SELECT 'First' || n, 'Last' || n, 'u' || n || '@t.test', 'x', 'STUDENT', h FROM unnest($1::text[]) WITH ORDINALITY AS t(h, n)`,
       [rows],
     );
     await db.query("ANALYZE users");

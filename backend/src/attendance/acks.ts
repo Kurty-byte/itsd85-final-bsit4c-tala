@@ -1,14 +1,10 @@
 import type { Ack, AttendanceResult } from "./types.js";
 
-/** "Velasco, Kurt" or "Kurt Velasco" -> "Velasco, K." (fits a 16x2 LCD). */
-export function shortName(fullName: string): string {
-  const name = fullName.trim();
-  if (name.includes(",")) {
-    const [last, first = ""] = name.split(",", 2).map((s) => s.trim());
-    return first ? `${last}, ${first[0].toUpperCase()}.` : last;
-  }
-  const parts = name.split(/\s+/);
-  return parts.length > 1 ? `${parts.at(-1)}, ${parts[0][0].toUpperCase()}.` : name;
+/** Formats `l_name, F.` directly from structured fields (fits a 16x2 LCD without space-splitting bugs). */
+export function shortName(user: { l_name: string; f_name: string }): string {
+  const last = user.l_name.trim();
+  const initial = user.f_name.trim()[0]?.toUpperCase();
+  return initial ? `${last}, ${initial}.` : last;
 }
 
 export const acks = {

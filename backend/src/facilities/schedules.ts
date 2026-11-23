@@ -19,7 +19,7 @@ export const SCHEDULE_SELECT = `
 const SCHEDULE_SORT: Record<string, string> = {
   day: "cs.day_of_week, cs.start_time",
   subject: "lower(sj.code)",
-  instructor: "lower(u.full_name)",
+  instructor: "lower(u.l_name || ', ' || u.f_name)",
 };
 
 type R = Promise<Result<Schedule, Failure>>;
