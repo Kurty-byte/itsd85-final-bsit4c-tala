@@ -1,0 +1,104 @@
+import { bulk } from "../db/bulk.js";
+import { orderBy } from "../db/order.js";
+import type { Conn, Db } from "../db/pool.js";
+import { tx } from "../db/tx.js";
+import { fail, ok, type Failure, type Result } from "../shared/result.js";
+import { checkRoster, setRoster } from "./rosters.js";
+import type { Schedule, ScheduleCreateInput, ScheduleInput } from "./types.js";
+
+export const SCHEDULE_SELECT = `
+  SELECT cs.id, cs.instructor_id, u.full_name AS instructor_name, cs.lab_id, l.room_name, cs.subject_id, sj.code AS subject_code, sj.title AS subject_title, cs.section_id, sc.name AS section,
+         cs.day_of_week, cs.start_time::text AS start_time, cs.end_time::text AS end_time,
+         (SELECT count(*)::int FROM class_enrollments e WHERE e.schedule_id = cs.id) AS roster_size
+  FROM class_schedules cs
+  JOIN users u ON u.id = cs.instructor_id
+  JOIN laboratories l ON l.id = cs.lab_id
+  JOIN subjects sj ON sj.id = cs.subject_id
+  JOIN sections sc ON sc.id = cs.section_id`;
+
+const SCHEDULE_SORT: Record<string, string> = {
+  day: "cs.day_of_week, cs.start_time",
+  subject: "lower(sj.code)",
+  instructor: "lower(u.l_name || ', ' || u.f_name)",
+};
+
+type R = Promise<Result<Schedule, Failure>>;
+
+export function createSchedules(db: Db) {
+  const get = async (id: string, conn: Conn = db): Promise<Schedule | null> => (await conn.query<Schedule>(`${SCHEDULE_SELECT} WHERE cs.id = $1`, [id])).rows[0] ?? null;
+
+  /** Validates and writes under a per-lab advisory lock so two overlapping creates cannot both pass the check. */
+  async function write(id: string | null, raw: ScheduleInput, roster?: string[]): R {
+    const hms = (t: string) => (t.length === 5 ? `${t}:00` : t); // "09:00" and "09:00:00" must compare equal
+    const input = { ...raw, start_time: hms(raw.start_time), end_time: hms(raw.end_time) };
+    if (input.end_time <= input.start_time) return fail("VALIDATION_ERROR", "end_time must be after start_time");
+    return tx(db, async (c) => {
+      await c.query("SELECT pg_advisory_xact_lock(hashtext($1))", [input.lab_id]);
+      const lab = await c.query("SELECT 1 FROM laboratories WHERE id = $1", [input.lab_id]);
+      if (!lab.rowCount) return fail("NOT_FOUND", "laboratory not found");
+      const instructor = await c.query("SELECT 1 FROM users WHERE id = $1 AND role = 'INSTRUCTOR' AND is_active", [input.instructor_id]);
+      if (!instructor.rowCount) return fail("VALIDATION_ERROR", "instructor_id must be an active instructor");
+      const clash = await c.query(
+        `SELECT 1 FROM class_schedules WHERE lab_id = $1 AND day_of_week = $2 AND start_time < $4::time AND end_time > $3::time AND id IS DISTINCT FROM $5::uuid`,
+        [input.lab_id, input.day_of_week, input.start_time, input.end_time, id],
+      );
+      if (clash.rowCount) return fail("SCHEDULE_OVERLAP", "another class already uses this lab at that time");
+      const subject = await c.query("SELECT 1 FROM subjects WHERE id = $1", [input.subject_id]);
+      if (!subject.rowCount) return fail("VALIDATION_ERROR", "subject_id must be an existing subject");
+      const section = await c.query("SELECT 1 FROM sections WHERE id = $1", [input.section_id]);
+      if (!section.rowCount) return fail("VALIDATION_ERROR", "section_id must be an existing section");
+      const checked = roster ? await checkRoster(c, roster) : null; // before the INSERT: a failure Result would still commit it
+      if (checked && !checked.ok) return checked;
+      const cols = [input.lab_id, input.instructor_id, input.subject_id, input.section_id, input.day_of_week, input.start_time, input.end_time];
+      const { rows } = id
+        ? await c.query<{ id: string }>(
+            "UPDATE class_schedules SET lab_id=$1, instructor_id=$2, subject_id=$3, section_id=$4, day_of_week=$5, start_time=$6, end_time=$7 WHERE id=$8 RETURNING id",
+            [...cols, id],
+          )
+        : await c.query<{ id: string }>(
+            "INSERT INTO class_schedules (lab_id, instructor_id, subject_id, section_id, day_of_week, start_time, end_time) VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING id",
+            cols,
+          );
+      if (!rows[0]) return fail("NOT_FOUND", "schedule not found");
+      if (checked?.ok) await setRoster(c, rows[0].id, checked.value);
+      return ok((await get(rows[0].id, c))!);
+    });
+  }
+
+  async function remove(id: string, conn: Conn = db): Promise<Result<null, Failure>> {
+    try {
+      const r = await conn.query("DELETE FROM class_schedules WHERE id = $1", [id]);
+      return r.rowCount ? ok(null) : fail("NOT_FOUND", "schedule not found");
+    } catch (err) {
+      if ((err as { code?: string }).code === "23503") return fail("HAS_HISTORY", "schedule has attendance history");
+      throw err;
+    }
+  }
+
+  return {
+    get,
+
+    async list(f: { lab_id?: string; instructor_id?: string; day_of_week?: number[]; sort?: string; order?: "asc" | "desc"; limit: number; offset: number }) {
+      const where: string[] = [];
+      const params: unknown[] = [];
+      if (f.lab_id) where.push(`cs.lab_id = $${params.push(f.lab_id)}`);
+      if (f.instructor_id) where.push(`cs.instructor_id = $${params.push(f.instructor_id)}`);
+      if (f.day_of_week?.length) where.push(`cs.day_of_week = ANY($${params.push(f.day_of_week)}::int[])`);
+      const w = where.length ? `WHERE ${where.join(" AND ")}` : "";
+      const items = await db.query<Schedule>(
+        `${SCHEDULE_SELECT} ${w} ${orderBy(SCHEDULE_SORT, f.sort, f.order, "cs.day_of_week, cs.start_time, cs.id", "cs.id")} LIMIT $${params.length + 1} OFFSET $${params.length + 2}`,
+        [...params, f.limit, f.offset],
+      );
+      const total = await db.query<{ n: number }>(`SELECT count(*)::int AS n FROM class_schedules cs ${w}`, params);
+      return { items: items.rows, total: total.rows[0].n };
+    },
+
+    create: ({ user_ids, ...input }: ScheduleCreateInput) => write(null, input, user_ids ?? []), // a missing roster is as invalid as an empty one
+    update: (id: string, input: ScheduleInput) => write(id, input),
+
+    /** All-or-nothing delete: one schedule with attendance history rejects the whole batch. */
+    bulkRemove: (ids: string[]) => bulk(db, ids, (c, id) => remove(id, c)),
+
+    remove,
+  };
+}

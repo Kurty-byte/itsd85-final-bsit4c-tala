@@ -1,0 +1,53 @@
+import type { FastifyPluginAsync } from "fastify";
+import { Type, type TSchema } from "@sinclair/typebox";
+import type { Services } from "../deps.js";
+import { respond, sendFailure } from "../errors.js";
+import { BulkIds, IdParams, Order, Page, sortKeys } from "../schemas.js";
+
+import type { Failure, Result } from "../../../shared/result.js";
+
+interface Catalog {
+  list(f: { q?: string; sort?: string; order?: "asc" | "desc"; limit: number; offset: number }): Promise<unknown>;
+  create(input: Record<string, string>): Promise<Result<unknown, Failure>>;
+  update(id: string, patch: Record<string, string | undefined>): Promise<Result<unknown, Failure>>;
+  remove(id: string): Promise<Result<null, Failure>>;
+  bulkRemove(ids: string[]): Promise<Result<unknown[], Failure>>;
+  import(csv: string): Promise<{ ok: true; created: unknown[] } | { ok: false; errors: unknown[] }>;
+}
+
+const BulkBody = Type.Object({ action: Type.Literal("delete"), ids: BulkIds });
+
+export const catalogRoutes: FastifyPluginAsync<{ services: Services }> = async (app, { services: { facilities } }) => {
+  const custodian = { preHandler: app.requireRole("CUSTODIAN") };
+
+  // Same CSV transport as /users/import; this plugin is its own Fastify scope, so the parser is not a duplicate.
+  app.addContentTypeParser("text/csv", { parseAs: "string", bodyLimit: 1_048_576 }, (_req, body, done) => done(null, body));
+
+  // The service types are loose records on purpose: the TypeBox body schema is what validates the fields.
+  const mount = (path: string, svc: Catalog, fields: Record<string, TSchema>) => {
+    const Body = Type.Object(fields);
+    const Patch = Type.Partial(Body);
+    const ListQuery = Type.Object({ ...Page, q: Type.Optional(Type.String({ maxLength: 100 })), sort: sortKeys(...Object.keys(fields), "schedule_count"), order: Order });
+    app.get(path, { ...custodian, schema: { querystring: ListQuery } }, (req) => svc.list(req.query as Parameters<Catalog["list"]>[0]));
+    app.post(`${path}/bulk`, { ...custodian, schema: { body: BulkBody } }, async (req, reply) => {
+      const r = await svc.bulkRemove((req.body as { ids: string[] }).ids);
+      return r.ok ? reply.send({ count: r.value.length }) : sendFailure(reply, r.error);
+    });
+    app.post(path, { ...custodian, schema: { body: Body } }, async (req, reply) => respond(reply, await svc.create(req.body as Record<string, string>), 201));
+    app.patch(`${path}/:id`, { ...custodian, schema: { params: IdParams, body: Patch } }, async (req, reply) =>
+      respond(reply, await svc.update((req.params as { id: string }).id, req.body as Record<string, string>)),
+    );
+    app.delete(`${path}/:id`, { ...custodian, schema: { params: IdParams } }, async (req, reply) => respond(reply, await svc.remove((req.params as { id: string }).id), 204));
+    app.post(`${path}/import`, custodian, async (req, reply) => {
+      const body = req.body as string | { csv?: string } | undefined;
+      const csv = typeof body === "string" ? body : body?.csv;
+      if (typeof csv !== "string" || !csv.trim()) return sendFailure(reply, { code: "BAD_REQUEST", message: "send the CSV as text/csv or JSON { csv }" });
+      const r = await svc.import(csv);
+      if (r.ok) return reply.code(201).send({ created: r.created });
+      return sendFailure(reply, { code: "IMPORT_INVALID", message: "import rejected, nothing was created", details: { errors: r.errors } });
+    });
+  };
+
+  mount("/api/v1/subjects", facilities.subjects, { code: Type.String({ minLength: 1, maxLength: 50 }), title: Type.String({ minLength: 1, maxLength: 150 }) });
+  mount("/api/v1/sections", facilities.sections, { name: Type.String({ minLength: 1, maxLength: 50 }) });
+};

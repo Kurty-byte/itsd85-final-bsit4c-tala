@@ -1,0 +1,157 @@
+import type { FastifyPluginAsync } from "fastify";
+import { Type, type Static } from "@sinclair/typebox";
+import type { ExportRow } from "../../../attendance/index.js";
+import type { Role } from "../../../shared/principal.js";
+import { toCsv } from "../csv.js";
+import type { Services } from "../deps.js";
+import { respond, sendFailure } from "../errors.js";
+import { BulkIds, IdParams, IsoDate, Lat, Lng, OneOf, Order, Page, sortKeys, Uuid } from "../schemas.js";
+
+const ListQuery = Type.Object({
+  ...Page,
+  me: Type.Optional(Type.Boolean()),
+  active: Type.Optional(Type.Boolean()),
+  workstation_id: Type.Optional(Uuid),
+  schedule_id: Type.Optional(Uuid),
+  from: Type.Optional(IsoDate),
+  to: Type.Optional(IsoDate),
+  review_status: Type.Optional(Type.Array(OneOf("NONE", "PENDING_REVIEW", "APPROVED", "REJECTED"))),
+  status: Type.Optional(Type.Array(OneOf("PENDING_SEAT", "OCCUPIED", "AWAITING_TIMEOUT", "COMPLETED", "UNVERIFIED_EXIT", "EXPIRED"))),
+  result: Type.Optional(Type.Array(OneOf("PRESENT", "LATE", "ABSENT"))),
+  has_workstation: Type.Optional(Type.Boolean()),
+  sort: sortKeys("time_in", "time_out", "student", "pc_number", "subject", "status", "result", "review_status"),
+  order: Order,
+  export: Type.Optional(Type.Literal("csv")),
+});
+
+const ManualCheckInBody = Type.Object({
+  schedule_id: Uuid,
+  user_id: Uuid,
+  workstation_id: Type.Optional(Type.Union([Uuid, Type.Null()])),
+});
+
+// One flat body, checked per action below: a oneOf schema would let ajv's removeAdditional strip fields of the other branches.
+const ActionBody = Type.Object({
+  action: Type.Union([
+    Type.Literal("claim_seat"),
+    Type.Literal("remote_timeout"),
+    Type.Literal("instructor_review"),
+    Type.Literal("set_result"),
+    Type.Literal("manual_seat"),
+    Type.Literal("manual_checkout"),
+    Type.Literal("reassign_pc"),
+  ]),
+  qr_token: Type.Optional(Type.String({ minLength: 1, maxLength: 64 })),
+  lat: Type.Optional(Lat),
+  lng: Type.Optional(Lng),
+  workstation_id: Type.Optional(Uuid),
+  mark_previous_maintenance: Type.Optional(Type.Boolean()),
+  review_status: Type.Optional(Type.Union([Type.Literal("APPROVED"), Type.Literal("REJECTED")])),
+  result: Type.Optional(Type.Union([Type.Literal("PRESENT"), Type.Literal("LATE"), Type.Literal("ABSENT")])),
+});
+
+const BulkBody = Type.Object({
+  action: Type.Union([Type.Literal("instructor_review"), Type.Literal("set_result")]),
+  ids: BulkIds,
+  review_status: Type.Optional(OneOf("APPROVED", "REJECTED")),
+  result: Type.Optional(OneOf("PRESENT", "LATE", "ABSENT")),
+});
+
+const CSV_COLUMNS: (keyof ExportRow & string)[] = ["student_id", "full_name", "date", "time_in", "time_out", "pc_number", "status", "result", "review_status", "notes"];
+
+const ACTION_ROLES: Record<Static<typeof ActionBody>["action"], Role[]> = {
+  claim_seat: ["STUDENT"],
+  remote_timeout: ["STUDENT"],
+  instructor_review: ["INSTRUCTOR", "CUSTODIAN"],
+  set_result: ["INSTRUCTOR"],
+  manual_seat: ["INSTRUCTOR", "CUSTODIAN"],
+  manual_checkout: ["INSTRUCTOR", "CUSTODIAN"],
+  reassign_pc: ["INSTRUCTOR", "CUSTODIAN"],
+};
+
+export const attendanceSessionRoutes: FastifyPluginAsync<{ services: Services }> = async (app, { services: { attendance } }) => {
+  app.get<{ Querystring: Static<typeof ListQuery> }>(
+    "/api/v1/attendance-sessions",
+    { preHandler: app.authenticate, schema: { querystring: ListQuery } },
+    async (req, reply) => {
+      const { export: exportAs, limit, offset, ...filters } = req.query;
+      if (exportAs === "csv") {
+        const rows = await attendance.exportSessions(req.principal, filters);
+        return reply
+          .header("content-type", "text/csv; charset=utf-8")
+          .header("content-disposition", 'attachment; filename="attendance.csv"')
+          .send(toCsv(CSV_COLUMNS, rows));
+      }
+      return attendance.listSessions(req.principal, { ...filters, limit, offset });
+    },
+  );
+
+  app.post<{ Body: Static<typeof ManualCheckInBody> }>(
+    "/api/v1/attendance-sessions/manual",
+    { preHandler: app.requireRole("INSTRUCTOR", "CUSTODIAN"), schema: { body: ManualCheckInBody } },
+    async (req, reply) =>
+      respond(
+        reply,
+        await attendance.manualCheckIn(req.principal, {
+          scheduleId: req.body.schedule_id,
+          userId: req.body.user_id,
+          workstationId: req.body.workstation_id,
+        }),
+        201,
+      ),
+  );
+
+  app.post<{ Body: Static<typeof BulkBody> }>("/api/v1/attendance-sessions/bulk", { preHandler: app.authenticate, schema: { body: BulkBody } }, async (req, reply) => {
+    const { action, ids, review_status, result } = req.body;
+    if (!ACTION_ROLES[action].includes(req.principal.role)) return sendFailure(reply, { code: "FORBIDDEN", message: "your role cannot do this action" });
+    if (action === "instructor_review" && !review_status) return sendFailure(reply, { code: "BAD_REQUEST", message: "instructor_review needs review_status" });
+    if (action === "set_result" && !result) return sendFailure(reply, { code: "BAD_REQUEST", message: "set_result needs result" });
+    const r = await attendance.bulkAction(req.principal, action === "instructor_review" ? { action, ids, review_status: review_status! } : { action, ids, result: result! });
+    return r.ok ? reply.send({ count: r.value }) : sendFailure(reply, r.error);
+  });
+
+  app.patch<{ Params: Static<typeof IdParams>; Body: Static<typeof ActionBody> }>(
+    "/api/v1/attendance-sessions/:id",
+    { preHandler: app.authenticate, schema: { params: IdParams, body: ActionBody } },
+    async (req, reply) => {
+      const who = req.principal;
+      const b = req.body;
+      const id = req.params.id;
+      if (!ACTION_ROLES[b.action].includes(who.role)) return sendFailure(reply, { code: "FORBIDDEN", message: "your role cannot do this action" });
+      const missing = (...fields: (keyof typeof b)[]) => fields.filter((f) => b[f] === undefined);
+
+      switch (b.action) {
+        case "claim_seat": {
+          const m = missing("qr_token", "lat", "lng");
+          if (m.length) return sendFailure(reply, { code: "BAD_REQUEST", message: `claim_seat needs ${m.join(", ")}` });
+          return respond(reply, await attendance.claimSeat(who, id, { qrToken: b.qr_token!, lat: b.lat!, lng: b.lng! }));
+        }
+        case "remote_timeout": {
+          const m = missing("lat", "lng");
+          if (m.length) return sendFailure(reply, { code: "BAD_REQUEST", message: `remote_timeout needs ${m.join(", ")}` });
+          return respond(reply, await attendance.remoteTimeout(who, id, { lat: b.lat!, lng: b.lng! }));
+        }
+        case "instructor_review":
+          if (!b.review_status) return sendFailure(reply, { code: "BAD_REQUEST", message: "instructor_review needs review_status" });
+          return respond(reply, await attendance.review(who, id, b.review_status));
+        case "set_result":
+          if (!b.result) return sendFailure(reply, { code: "BAD_REQUEST", message: "set_result needs result" });
+          return respond(reply, await attendance.setResult(who, id, b.result));
+        case "manual_seat":
+          if (!b.workstation_id) return sendFailure(reply, { code: "BAD_REQUEST", message: "manual_seat needs workstation_id" });
+          return respond(reply, await attendance.manualSeat(who, id, b.workstation_id));
+        case "manual_checkout":
+          return respond(reply, await attendance.manualCheckout(who, id));
+        case "reassign_pc":
+          if (!b.workstation_id) return sendFailure(reply, { code: "BAD_REQUEST", message: "reassign_pc needs workstation_id" });
+          return respond(
+            reply,
+            await attendance.reassignPc(who, id, {
+              workstationId: b.workstation_id,
+              markPreviousMaintenance: b.mark_previous_maintenance,
+            }),
+          );
+      }
+    },
+  );
+};
