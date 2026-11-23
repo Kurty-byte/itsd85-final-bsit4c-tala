@@ -38,8 +38,8 @@ export interface MqttPluginOptions {
   identity: Identity;
   hub: Hub;
   presence: KioskPresence;
-  resolveLabId: (kioskId: string) => Promise<string | null>;
-  /** Kiosks assigned to a laboratory: reset to ATTENDANCE on every broker connect. */
+  upsertKiosk: (kioskId: string) => Promise<{ kiosk_id: string; name: string; lab_id: string | null }>;
+  /** All registered kiosks in `kiosks`: reset to ATTENDANCE on every broker connect. */
   kioskIds: () => Promise<string[]>;
 }
 
@@ -138,7 +138,7 @@ export async function handleEnrollMessage(deps: EnrollDeps, topic: string, paylo
 
 export interface StatusDeps {
   presence: KioskPresence;
-  resolveLabId: (kioskId: string) => Promise<string | null>;
+  upsertKiosk: (kioskId: string) => Promise<{ kiosk_id: string; name: string; lab_id: string | null }>;
   emit: (event: { event: "KIOSK_STATUS_UPDATED"; payload: Record<string, unknown> }) => void;
 }
 
@@ -160,12 +160,13 @@ export async function handleStatusMessage(deps: StatusDeps, topic: string, paylo
     offlineQueueCount: data.offline_queue_count,
     seenAt,
   });
-  const labId = await deps.resolveLabId(kioskId).catch(() => null);
+  const info = await deps.upsertKiosk(kioskId).catch(() => ({ kiosk_id: kioskId, name: kioskId, lab_id: null }));
   deps.emit({
     event: "KIOSK_STATUS_UPDATED",
     payload: {
       kiosk_id: kioskId,
-      lab_id: labId,
+      kiosk_name: info.name,
+      lab_id: info.lab_id,
       online: entry.online,
       offline_queue_count: entry.offlineQueueCount,
       last_seen_at: entry.lastSeenAt ? entry.lastSeenAt.toISOString() : null,
@@ -198,7 +199,7 @@ export async function handleTapMessage(attendance: Attendance, topic: string, pa
   return { topic: ackTopic, ack };
 }
 
-export const mqttPlugin: FastifyPluginAsync<MqttPluginOptions> = async (app, { url, clientId, username, password, attendance, identity, hub, presence, resolveLabId, kioskIds }) => {
+export const mqttPlugin: FastifyPluginAsync<MqttPluginOptions> = async (app, { url, clientId, username, password, attendance, identity, hub, presence, upsertKiosk, kioskIds }) => {
   const client = mqtt.connect(url, { clientId, username, password });
   const enroll: EnrollDeps = {
     findOwner: (uid) => identity.users.findByRfid(uid),
@@ -212,7 +213,7 @@ export const mqttPlugin: FastifyPluginAsync<MqttPluginOptions> = async (app, { u
   };
   const statusDeps: StatusDeps = {
     presence,
-    resolveLabId,
+    upsertKiosk,
     emit: (e) => hub.events.emit(e),
   };
 

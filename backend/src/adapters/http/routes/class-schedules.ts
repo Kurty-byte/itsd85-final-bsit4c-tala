@@ -4,7 +4,8 @@ import type { Services } from "../deps.js";
 import { respond, sendFailure } from "../errors.js";
 import { BulkIds, IdParams, IsoDate, Order, Page, sortKeys, Time, Uuid } from "../schemas.js";
 
-const ListQuery = Type.Object({ ...Page, lab_id: Type.Optional(Uuid), instructor_id: Type.Optional(Uuid), day_of_week: Type.Optional(Type.Array(Type.Integer({ minimum: 0, maximum: 6 }))), sort: sortKeys("day", "subject", "instructor"), order: Order, current: Type.Optional(Type.Boolean()), upcoming: Type.Optional(Type.Boolean()) });
+const SemesterFilter = Type.Union([Uuid, Type.Literal("all")]);
+const ListQuery = Type.Object({ ...Page, lab_id: Type.Optional(Uuid), instructor_id: Type.Optional(Uuid), semester_id: Type.Optional(SemesterFilter), day_of_week: Type.Optional(Type.Array(Type.Integer({ minimum: 0, maximum: 6 }))), sort: sortKeys("day", "subject", "instructor"), order: Order, current: Type.Optional(Type.Boolean()), upcoming: Type.Optional(Type.Boolean()) });
 const Body = Type.Object({
   lab_id: Uuid,
   instructor_id: Uuid,

@@ -16,15 +16,19 @@ const PatchBody = Type.Object({
   regenerate_qr: Type.Optional(Type.Boolean()),
   pc_number: Type.Optional(PcNumber),
 });
+const BulkRotateBody = Type.Object({
+  lab_id: Uuid,
+  workstation_ids: Type.Optional(Type.Array(Uuid, { minItems: 1, maxItems: 500 })),
+});
 
 export const workstationRoutes: FastifyPluginAsync<{ services: Services }> = async (app, { services: { facilities } }) => {
   const custodian = { preHandler: app.requireRole("CUSTODIAN") };
 
-  // Everyone signed in sees PC statuses; only custodians get qr_token (it proves presence at the PC).
+  // Everyone signed in sees PC statuses; custodians get all qr_tokens, instructors only for labs where they own an active-semester schedule.
   app.get<{ Querystring: Static<typeof ListQuery> }>(
     "/api/v1/workstations",
     { preHandler: app.authenticate, schema: { querystring: ListQuery } },
-    (req) => facilities.workstations.list({ ...req.query, includeQr: req.principal.role === "CUSTODIAN" }),
+    (req) => facilities.workstations.list({ ...req.query, principal: req.principal }),
   );
 
   app.post<{ Body: Static<typeof CreateBody> }>("/api/v1/workstations", { ...custodian, schema: { body: CreateBody } }, async (req, reply) =>
@@ -39,5 +43,11 @@ export const workstationRoutes: FastifyPluginAsync<{ services: Services }> = asy
 
   app.delete<{ Params: Static<typeof IdParams> }>("/api/v1/workstations/:id", { ...custodian, schema: { params: IdParams } }, async (req, reply) =>
     respond(reply, await facilities.workstations.remove(req.params.id), 204),
+  );
+
+  app.post<{ Body: Static<typeof BulkRotateBody> }>(
+    "/api/v1/workstations/bulk-rotate",
+    { ...custodian, schema: { body: BulkRotateBody } },
+    async (req, reply) => respond(reply, await facilities.workstations.bulkRotateQr(req.body)),
   );
 };

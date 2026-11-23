@@ -57,7 +57,10 @@ async function tapInTx(deps: AttendanceDeps, c: pg.PoolClient, input: TapInput):
   if (!uid) return { ack: acks.invalidCard("BAD CARD"), events: [] };
 
   const lab = (await c.query<{ id: string; is_active: boolean }>("SELECT id, is_active FROM laboratories WHERE kiosk_id = $1", [input.kioskId])).rows[0];
-  if (!lab) return { ack: acks.noSchedule("UNKNOWN KIOSK"), events: [] };
+  if (!lab) {
+    const known = await c.query("SELECT 1 FROM kiosks WHERE kiosk_id = $1", [input.kioskId]);
+    return { ack: acks.noSchedule(known.rowCount ? "UNASSIGNED KIOSK" : "UNKNOWN KIOSK"), events: [] };
+  }
 
   const uidHash = await hashUid(uid, rfidSecret);
   const recordedAt = new Date(input.recordedAtMs);
@@ -152,14 +155,25 @@ async function tapInTx(deps: AttendanceDeps, c: pg.PoolClient, input: TapInput):
     }
 
     case "TAP_IN": {
-      // Class window: [start - 15 min, end). On overlap the roster that has the student wins, else the later class.
+      // Class window: [start - 15 min, end) within the active semester (or as-of semester for offline batch taps).
+      // On overlap the roster that has the student wins, else the later class.
+      const semClause =
+        input.mode === "BATCH"
+          ? `AND (
+               (sem.ended_at IS NOT NULL AND sem.created_at <= $3::timestamptz AND $3::timestamptz < sem.ended_at)
+               OR (sem.is_active = TRUE AND NOT EXISTS (
+                 SELECT 1 FROM semesters prev WHERE prev.ended_at IS NOT NULL AND prev.created_at <= $3::timestamptz AND $3::timestamptz < prev.ended_at
+               ))
+             )`
+          : "AND sem.is_active = TRUE";
       const cls = (
         await c.query<{ id: string; start_at: Date; on_roster: boolean }>(
           `WITH x AS (SELECT $3::timestamptz AT TIME ZONE $2 AS lt)
            SELECT cs.id, ((x.lt::date + cs.start_time) AT TIME ZONE $2) AS start_at,
                   EXISTS (SELECT 1 FROM class_enrollments e WHERE e.schedule_id = cs.id AND e.user_id = $4) AS on_roster
-           FROM class_schedules cs, x
-           WHERE cs.lab_id = $1 AND cs.day_of_week = EXTRACT(DOW FROM x.lt)::int
+           FROM class_schedules cs
+           JOIN semesters sem ON sem.id = cs.semester_id, x
+           WHERE cs.lab_id = $1 ${semClause} AND cs.day_of_week = EXTRACT(DOW FROM x.lt)::int
              AND x.lt >= (x.lt::date + cs.start_time) - interval '${EARLY_WINDOW_MIN} minutes'
              AND x.lt < (x.lt::date + cs.end_time)
            ORDER BY on_roster DESC, cs.start_time DESC

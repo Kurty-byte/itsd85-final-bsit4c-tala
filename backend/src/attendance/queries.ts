@@ -14,6 +14,7 @@ function sessionWhere(who: Principal, f: SessionFilters, tz: string) {
 
   if (who.role === "STUDENT" || f.me) add("s.user_id = ?", who.id);
   if (who.role === "INSTRUCTOR") add("cs.instructor_id = ?", who.id);
+  if (f.semester_id && f.semester_id !== "all") add("cs.semester_id = ?", f.semester_id);
   if (f.active) where.push("s.status IN ('PENDING_SEAT', 'OCCUPIED', 'AWAITING_TIMEOUT')");
   if (f.workstation_id) add("s.workstation_id = ?", f.workstation_id);
   if (f.schedule_id) add("s.schedule_id = ?", f.schedule_id);
@@ -132,6 +133,7 @@ export type ClassPhase = "OPEN" | "RUNNING" | "GRACE";
 export async function classesForLiveMap(deps: AttendanceDeps, who: Principal, kind: "current" | "upcoming") {
   const params: unknown[] = [deps.clock.now(), deps.labTz];
   const where = [
+    "sem.is_active = TRUE",
     "cs.day_of_week = EXTRACT(DOW FROM x.lt)::int",
     kind === "current"
       ? `x.lt >= (x.lt::date + cs.start_time) - interval '${EARLY_WINDOW_MIN} minutes' AND x.lt < (x.lt::date + cs.end_time) + interval '${GRACE_MINUTES} minutes'`
@@ -142,7 +144,8 @@ export async function classesForLiveMap(deps: AttendanceDeps, who: Principal, ki
   const { rows } = await deps.db.query<Schedule & { phase?: ClassPhase }>(
     `WITH x AS (SELECT $1::timestamptz AT TIME ZONE $2 AS lt)
      SELECT s.*${kind === "current" ? `, ${phase} AS phase` : ""} FROM (${SCHEDULE_SELECT}) s
-     JOIN class_schedules cs ON cs.id = s.id, x
+     JOIN class_schedules cs ON cs.id = s.id
+     JOIN semesters sem ON sem.id = cs.semester_id, x
      WHERE ${where.join(" AND ")} ORDER BY cs.start_time`,
     params,
   );

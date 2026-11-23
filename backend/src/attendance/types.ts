@@ -63,6 +63,7 @@ export interface TapInput {
 export interface SessionFilters {
   me?: boolean;
   active?: boolean;
+  semester_id?: string;
   workstation_id?: string;
   schedule_id?: string;
   from?: string;

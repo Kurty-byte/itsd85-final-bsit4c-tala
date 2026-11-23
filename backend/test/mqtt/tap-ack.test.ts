@@ -161,7 +161,7 @@ test("handleStatusMessage updates kiosk presence and emits KIOSK_STATUS_UPDATED"
   const emitted: unknown[] = [];
   const deps = {
     presence,
-    resolveLabId: async () => "lab-uuid-1",
+    upsertKiosk: async () => ({ kiosk_id: "lab-1", name: "Lab 1 – Entrance", lab_id: "lab-uuid-1" }),
     emit: (e: { event: "KIOSK_STATUS_UPDATED"; payload: Record<string, unknown> }) => emitted.push(e),
   };
 

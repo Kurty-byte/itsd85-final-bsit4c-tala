@@ -32,6 +32,11 @@ export async function seed(db: Db, opts: { rfidSecret: string; labTz: string }) 
     );
   }
 
+  await db.query(
+    `INSERT INTO kiosks (kiosk_id, name) VALUES ('kiosk-lab25', 'Lab 25 – Entrance')
+     ON CONFLICT (kiosk_id) DO NOTHING`,
+  );
+
   const lab = (
     await db.query<{ id: string }>(
       `INSERT INTO laboratories (kiosk_id, room_name, location_lat, location_lng, geofence_radius_m)
@@ -42,6 +47,15 @@ export async function seed(db: Db, opts: { rfidSecret: string; labTz: string }) 
 
   for (let pc = 1; pc <= 15; pc++) {
     await db.query("INSERT INTO workstations (lab_id, pc_number, qr_token) VALUES ($1, $2, $3) ON CONFLICT (lab_id, pc_number) DO NOTHING", [lab.id, pc, randomBytes(32).toString("base64url")]);
+  }
+
+  let semesterId = (await db.query<{ id: string }>("SELECT id FROM semesters WHERE is_active = TRUE LIMIT 1")).rows[0]?.id;
+  if (!semesterId) {
+    semesterId = (
+      await db.query<{ id: string }>(
+        "INSERT INTO semesters (name, is_active) VALUES ('AY 2026-2027 · 1st Semester', TRUE) RETURNING id",
+      )
+    ).rows[0].id;
   }
 
   const instructor = (await db.query<{ id: string }>("SELECT id FROM users WHERE email = 'instructor@smartlab.test'")).rows[0];
@@ -62,10 +76,15 @@ export async function seed(db: Db, opts: { rfidSecret: string; labTz: string }) 
   const sectionId = (await db.query<{ id: string }>(
     "INSERT INTO sections (name) VALUES ('DEMO-A') ON CONFLICT (lower(name)) DO UPDATE SET name = sections.name RETURNING id",
   )).rows[0].id;
-  const existing = await db.query<{ id: string }>("SELECT id FROM class_schedules WHERE subject_id = $1", [subjectId]);
+  await db.query(
+    `INSERT INTO section_members (section_id, user_id)
+     SELECT $1::uuid, id FROM users WHERE email IN ('student1@smartlab.test', 'student2@smartlab.test') ON CONFLICT DO NOTHING`,
+    [sectionId],
+  );
+  const existing = await db.query<{ id: string }>("SELECT id FROM class_schedules WHERE subject_id = $1 AND semester_id = $2", [subjectId, semesterId]);
   const scheduleId = existing.rows[0]
     ? (await db.query<{ id: string }>("UPDATE class_schedules SET day_of_week = $1, start_time = $2, end_time = $3, lab_id = $4, instructor_id = $5 WHERE id = $6 RETURNING id", [win.dow, win.start, win.end, lab.id, instructor.id, existing.rows[0].id])).rows[0].id
-    : (await db.query<{ id: string }>("INSERT INTO class_schedules (instructor_id, lab_id, subject_id, section_id, day_of_week, start_time, end_time) VALUES ($1, $2, $6, $7, $3, $4, $5) RETURNING id", [instructor.id, lab.id, win.dow, win.start, win.end, subjectId, sectionId])).rows[0].id;
+    : (await db.query<{ id: string }>("INSERT INTO class_schedules (semester_id, instructor_id, lab_id, subject_id, section_id, day_of_week, start_time, end_time) VALUES ($1, $2, $3, $7, $8, $4, $5, $6) RETURNING id", [semesterId, instructor.id, lab.id, win.dow, win.start, win.end, subjectId, sectionId])).rows[0].id;
 
   await db.query(
     `INSERT INTO class_enrollments (schedule_id, user_id)

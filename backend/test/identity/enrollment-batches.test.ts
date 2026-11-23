@@ -84,7 +84,10 @@ describe("enrollment batches (FR-15)", { skip: dbSkip }, () => {
     const batchId = created.value.batch.id;
 
     const added = await w.identity.enrollmentBatches.enrollSchedules(batchId, [w.ids.cs102]);
-    assert.ok(added.ok && added.value.added_count === 1);
+    assert.ok(added.ok && added.value.enrolled_count === 1 && added.value.skipped_already_enrolled_count === 0);
+
+    const again = await w.identity.enrollmentBatches.enrollSchedules(batchId, [w.ids.cs102]);
+    assert.ok(again.ok && again.value.enrolled_count === 0 && again.value.skipped_already_enrolled_count === 1);
 
     const archived = await w.identity.enrollmentBatches.update(batchId, { name: "Archived Batch", status: "ARCHIVED" });
     assert.ok(archived.ok && archived.value.status === "ARCHIVED" && archived.value.name === "Archived Batch");

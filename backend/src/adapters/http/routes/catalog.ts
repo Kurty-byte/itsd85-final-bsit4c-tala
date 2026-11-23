@@ -2,7 +2,7 @@ import type { FastifyPluginAsync } from "fastify";
 import { Type, type TSchema } from "@sinclair/typebox";
 import type { Services } from "../deps.js";
 import { respond, sendFailure } from "../errors.js";
-import { BulkIds, IdParams, Order, Page, sortKeys } from "../schemas.js";
+import { BulkIds, IdParams, Order, Page, sortKeys, Uuid } from "../schemas.js";
 
 import type { Failure, Result } from "../../../shared/result.js";
 
@@ -50,4 +50,16 @@ export const catalogRoutes: FastifyPluginAsync<{ services: Services }> = async (
 
   mount("/api/v1/subjects", facilities.subjects, { code: Type.String({ minLength: 1, maxLength: 50 }), title: Type.String({ minLength: 1, maxLength: 150 }) });
   mount("/api/v1/sections", facilities.sections, { name: Type.String({ minLength: 1, maxLength: 50 }) });
+
+  const SectionStudentsBody = Type.Object({ user_ids: Type.Array(Uuid, { maxItems: 500 }) });
+  app.get<{ Params: { id: string } }>(
+    "/api/v1/sections/:id/students",
+    { ...custodian, schema: { params: IdParams } },
+    async (req, reply) => respond(reply, await facilities.sections.listStudents(req.params.id)),
+  );
+  app.put<{ Params: { id: string }; Body: { user_ids: string[] } }>(
+    "/api/v1/sections/:id/students",
+    { ...custodian, schema: { params: IdParams, body: SectionStudentsBody } },
+    async (req, reply) => respond(reply, await facilities.sections.replaceStudents(req.params.id, req.body.user_ids)),
+  );
 };

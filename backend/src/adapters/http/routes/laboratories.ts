@@ -1,13 +1,14 @@
 import type { FastifyPluginAsync } from "fastify";
 import { Type, type Static } from "@sinclair/typebox";
 import type { Services } from "../deps.js";
-import { respond } from "../errors.js";
+import { respond, sendFailure } from "../errors.js";
 import { IdParams, Lat, Lng } from "../schemas.js";
 
 const Fields = {
   room_name: Type.String({ minLength: 1, maxLength: 100 }),
   // Lands in an MQTT topic: no '/', '+', '#'. null leaves the lab without a kiosk.
   kiosk_id: Type.Union([Type.String({ minLength: 1, maxLength: 50, pattern: "^[A-Za-z0-9_-]+$" }), Type.Null()]),
+  kiosk_name: Type.String({ minLength: 1, maxLength: 100 }),
   location_lat: Lat,
   location_lng: Lng,
   geofence_radius_m: Type.Number({ minimum: 30, maximum: 150 }),
@@ -19,12 +20,15 @@ const CreateBody = Type.Object({
   location_lat: Lat,
   location_lng: Lng,
   kiosk_id: Type.Optional(Fields.kiosk_id),
+  kiosk_name: Type.Optional(Fields.kiosk_name),
   geofence_radius_m: Type.Optional(Fields.geofence_radius_m),
   is_active: Type.Optional(Fields.is_active),
 });
 
 export const laboratoryRoutes: FastifyPluginAsync<{ services: Services }> = async (app, { services: { facilities } }) => {
   const custodian = { preHandler: app.requireRole("CUSTODIAN") };
+
+  app.addContentTypeParser("text/csv", { parseAs: "string", bodyLimit: 1_048_576 }, (_req, body, done) => done(null, body));
 
   app.get("/api/v1/laboratories", custodian, () => facilities.laboratories.list());
 
@@ -34,6 +38,14 @@ export const laboratoryRoutes: FastifyPluginAsync<{ services: Services }> = asyn
   app.post<{ Body: Static<typeof CreateBody> }>("/api/v1/laboratories", { ...custodian, schema: { body: CreateBody } }, async (req, reply) =>
     respond(reply, await facilities.laboratories.create(req.body), 201),
   );
+
+  app.post<{ Body: string | { csv?: string } }>("/api/v1/laboratories/import", custodian, async (req, reply) => {
+    const csv = typeof req.body === "string" ? req.body : req.body?.csv;
+    if (typeof csv !== "string" || !csv.trim()) return sendFailure(reply, { code: "BAD_REQUEST", message: "send the CSV as text/csv or JSON { csv }" });
+    const r = await facilities.laboratories.importCsv(csv);
+    if (r.ok) return reply.code(201).send({ created: r.created });
+    return sendFailure(reply, { code: "IMPORT_INVALID", message: "import rejected, nothing was created", details: { errors: r.errors } });
+  });
 
   app.patch<{ Params: Static<typeof IdParams>; Body: Static<typeof PatchBody> }>(
     "/api/v1/laboratories/:id",
