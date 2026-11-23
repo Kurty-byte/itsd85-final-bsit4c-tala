@@ -1,7 +1,7 @@
 /* eslint-disable react-refresh/only-export-components */
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
-import type { Laboratory, LiveEvent, Page, Workstation } from '@/types/api';
+import type { Kiosk, Laboratory, LiveEvent, Page, Workstation } from '@/types/api';
 import { getToken } from './api';
 import { useAuth } from './auth';
 import { keys } from './queries';
@@ -47,6 +47,10 @@ export function LiveProvider({ children }: { children: ReactNode }) {
         void qc.invalidateQueries({ queryKey: keys.sessions });
         void qc.invalidateQueries({ queryKey: keys.absences });
       } else if (e.event === 'WORKSTATION_UPDATED') {
+        if (e.payload.qr_rotated) {
+          void qc.invalidateQueries({ queryKey: keys.workstations });
+          return;
+        }
         let patched = false;
         qc.setQueriesData<Page<Workstation>>({ queryKey: keys.workstations }, (old) => {
           if (!old?.items.some((w) => w.id === e.payload.id)) return old;
@@ -56,14 +60,15 @@ export function LiveProvider({ children }: { children: ReactNode }) {
         // A new PC (or one outside the cached pages) is not in any list yet.
         if (!patched) void qc.invalidateQueries({ queryKey: keys.workstations });
       } else if (e.event === 'KIOSK_STATUS_UPDATED') {
-        let patched = false;
+        let patchedLab = false;
         qc.setQueryData<Laboratory[]>(keys.labs, (old) => {
           if (!old?.some((l) => l.kiosk_id === e.payload.kiosk_id)) return old;
-          patched = true;
+          patchedLab = true;
           return old.map((l) =>
             l.kiosk_id === e.payload.kiosk_id
               ? {
                   ...l,
+                  kiosk_name: e.payload.kiosk_name ?? l.kiosk_name,
                   kiosk_online: e.payload.online,
                   kiosk_offline_queue_count: e.payload.offline_queue_count,
                   kiosk_last_seen_at: e.payload.last_seen_at ?? l.kiosk_last_seen_at,
@@ -71,7 +76,25 @@ export function LiveProvider({ children }: { children: ReactNode }) {
               : l,
           );
         });
-        if (!patched) void qc.invalidateQueries({ queryKey: keys.labs });
+        if (!patchedLab) void qc.invalidateQueries({ queryKey: keys.labs });
+
+        let patchedKiosk = false;
+        qc.setQueryData<Kiosk[]>(keys.kiosks, (old) => {
+          if (!old?.some((k) => k.kiosk_id === e.payload.kiosk_id)) return old;
+          patchedKiosk = true;
+          return old.map((k) =>
+            k.kiosk_id === e.payload.kiosk_id
+              ? {
+                  ...k,
+                  name: e.payload.kiosk_name ?? k.name,
+                  online: e.payload.online,
+                  offline_queue_count: e.payload.offline_queue_count,
+                  last_seen_at: e.payload.last_seen_at ?? k.last_seen_at,
+                }
+              : k,
+          );
+        });
+        if (!patchedKiosk) void qc.invalidateQueries({ queryKey: keys.kiosks });
       } else if (e.event === 'CARD_TAPPED') {
         cardListeners.current.forEach((cb) => cb(e.payload));
       } else if (e.event === 'ENROLLMENT_BOUND') {
