@@ -13,6 +13,7 @@ import { iotRoutes } from "./adapters/http/routes/iot.js";
 import { kioskRoutes } from "./adapters/http/routes/kiosks.js";
 import { laboratoryRoutes } from "./adapters/http/routes/laboratories.js";
 import { enrollmentBatchRoutes } from "./adapters/http/routes/enrollment-batches.js";
+import { roomUseRequestRoutes } from "./adapters/http/routes/room-use-requests.js";
 import { semesterRoutes } from "./adapters/http/routes/semesters.js";
 import { userRoutes } from "./adapters/http/routes/users.js";
 import { workstationRoutes } from "./adapters/http/routes/workstations.js";
@@ -55,7 +56,7 @@ export async function buildApp(opts: BuildAppOptions = {}) {
   const hub = opts.hub ?? createHub({ clock, isKnownKiosk: (id) => facilities.kiosks.exists(id) });
   const events = opts.events ?? hub.events;
   const identity = createIdentity({ db, rfidSecret: config.rfidHmacSecret });
-  const facilities = createFacilities({ db, events, presence });
+  const facilities = createFacilities({ db, events, presence, clock, labTz: config.labTz });
   const attendance = createAttendance({ db, clock, events, log: app.log, rfidSecret: config.rfidHmacSecret, labTz: config.labTz });
   const services: Services = { config, db, attendance, identity, facilities };
 
@@ -65,7 +66,7 @@ export async function buildApp(opts: BuildAppOptions = {}) {
   await app.register(authPlugin, { services });
 
   await app.register(healthRoutes, { db, commit: config.gitSha });
-  for (const routes of [authRoutes, userRoutes, enrollmentBatchRoutes, kioskRoutes, laboratoryRoutes, semesterRoutes, workstationRoutes, classScheduleRoutes, catalogRoutes, attendanceSessionRoutes, iotRoutes]) {
+  for (const routes of [authRoutes, userRoutes, enrollmentBatchRoutes, kioskRoutes, laboratoryRoutes, semesterRoutes, workstationRoutes, classScheduleRoutes, catalogRoutes, roomUseRequestRoutes, attendanceSessionRoutes, iotRoutes]) {
     await app.register(routes, { services });
   }
   await app.register(wsPlugin, { hub });

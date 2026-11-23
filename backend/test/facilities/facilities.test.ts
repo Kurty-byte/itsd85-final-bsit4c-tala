@@ -76,7 +76,7 @@ describe("facilities: laboratories, workstations, schedules, rosters", { skip: d
       assert.ok(await seen());
     });
 
-    test("delete: blocked by schedules and by history, otherwise removes the lab and its PCs", async () => {
+    test("delete: blocked by schedules, attendance history, and room use requests; otherwise removes the lab and its PCs", async () => {
       assert.equal(code(await w.facilities.laboratories.remove(w.ids.lab)), "LAB_HAS_SCHEDULES");
       const b = await w.facilities.laboratories.create({ room_name: "Lab B", location_lat: 7.1, location_lng: 125.1 });
       assert.ok(b.ok);
@@ -84,6 +84,20 @@ describe("facilities: laboratories, workstations, schedules, rosters", { skip: d
       assert.equal(code(await w.facilities.laboratories.remove(b.value.id)), "OK");
       assert.equal((await db.query("SELECT 1 FROM workstations WHERE lab_id = $1", [b.value.id])).rowCount, 0);
       assert.equal(code(await w.facilities.laboratories.remove(b.value.id)), "NOT_FOUND");
+
+      // A lab referenced by room_use_requests returns HAS_HISTORY instead of throwing a 23503 FK error.
+      const c = await w.facilities.laboratories.create({ room_name: "Lab C", location_lat: 7.1, location_lng: 125.1 });
+      assert.ok(c.ok);
+      const rur = await w.facilities.roomRequests.create({ id: w.ids.instructor, role: "INSTRUCTOR" }, {
+        lab_id: c.value.id,
+        request_date: "2026-11-16",
+        start_time: "13:00",
+        end_time: "14:00",
+        purpose: "Lab test",
+      });
+      assert.ok(rur.ok);
+      assert.equal(code(await w.facilities.laboratories.remove(c.value.id)), "HAS_HISTORY");
+
       // history without schedules: sessions of a lab whose schedules were removed cannot exist (FK), so delete the schedules' sessions' lab last
       await db.query("DELETE FROM class_schedules WHERE lab_id = $1 AND id <> $2", [w.ids.lab, w.ids.cs101]);
       await w.tapAt(UIDS.ana, "08:00");

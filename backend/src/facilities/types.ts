@@ -121,3 +121,59 @@ export interface Section {
   total_schedule_count: number;
   student_count: number;
 }
+
+export type RoomRequestStatus =
+  | "PENDING_ENDORSEMENT"
+  | "PENDING_CUSTODIAN_APPROVAL"
+  | "APPROVED"
+  | "REJECTED"
+  | "CANCELLED";
+
+export interface RoomUseLog {
+  id: string;
+  request_id: string;
+  user_id: string;
+  time_in: string;
+  time_out: string | null;
+}
+
+export interface RoomUseRequest {
+  id: string;
+  permission_code: string | null;
+  lab_id: string;
+  room_name: string;
+  requester_id: string;
+  requester_name: string;
+  requester_role: "STUDENT" | "INSTRUCTOR" | "CUSTODIAN";
+  requester_student_id: string | null;
+  endorser_id: string | null;
+  endorser_name: string | null;
+  custodian_id: string | null;
+  custodian_name: string | null;
+  request_date: string;
+  start_time: string;
+  end_time: string;
+  purpose: string;
+  status: RoomRequestStatus;
+  endorser_remark: string | null;
+  custodian_remark: string | null;
+  created_at: string;
+  endorsed_at: string | null;
+  decided_at: string | null;
+  cancelled_at: string | null;
+  logs?: RoomUseLog[];
+}
+
+export interface RoomUseCreateInput {
+  lab_id: string;
+  request_date: string;
+  start_time: string;
+  end_time: string;
+  purpose: string;
+  endorser_id?: string | null;
+}
+
+export interface RoomUseOptions {
+  labs: { id: string; room_name: string }[];
+  instructors: { id: string; full_name: string }[];
+}

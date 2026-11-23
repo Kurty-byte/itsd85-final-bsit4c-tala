@@ -26,7 +26,7 @@ export async function makeWorld(db: pg.Pool, startAt = "08:00") {
   const deps = { db, clock, events, log: { info() {}, warn() {} }, rfidSecret: config.rfidHmacSecret, labTz: config.labTz };
   const attendance = createAttendance(deps);
   const identity = createIdentity({ db, rfidSecret: config.rfidHmacSecret });
-  const facilities = createFacilities({ db, events });
+  const facilities = createFacilities({ db, events, clock, labTz: config.labTz });
 
   const pw = await hashPassword("password1");
   const user = async (fName: string, lName: string, email: string, role: string, uid: string | null, sid: string | null = null) =>

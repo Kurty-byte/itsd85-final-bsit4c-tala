@@ -157,6 +157,8 @@ export function createLaboratories(db: Db, presence?: KioskPresence) {
         if (schedules.rowCount) return fail("LAB_HAS_SCHEDULES", "laboratory has class schedules; delete them or deactivate the lab instead");
         const history = await c.query("SELECT 1 FROM attendance_sessions s JOIN workstations w ON w.id = s.workstation_id WHERE w.lab_id = $1 LIMIT 1", [id]);
         if (history.rowCount) return fail("HAS_HISTORY", "laboratory has attendance history; deactivate it instead");
+        const requests = await c.query("SELECT 1 FROM room_use_requests WHERE lab_id = $1 LIMIT 1", [id]);
+        if (requests.rowCount) return fail("HAS_HISTORY", "laboratory has room use request history; deactivate it instead");
         await c.query("DELETE FROM laboratories WHERE id = $1", [id]);
         return ok(null);
       });
@@ -250,8 +252,9 @@ export function createLaboratories(db: Db, presence?: KioskPresence) {
           }
           return ids;
         });
-        const created = await Promise.all(createdIds.map((id) => get(id)));
-        return { ok: true, created: created.filter((x): x is Laboratory => Boolean(x)) };
+        const fetched = (await db.query<DbLabRow>(`${LIST_SQL} WHERE l.id = ANY($1::uuid[])`, [createdIds])).rows;
+        const byId = new Map(fetched.map((row) => [row.id, withPresence(row)]));
+        return { ok: true, created: createdIds.map((id) => byId.get(id)).filter((x): x is Laboratory => Boolean(x)) };
       } catch (err) {
         if (isUniqueViolation(err)) {
           return { ok: false, errors: [{ row: 1, field: "file", message: "a value conflicts with a laboratory created meanwhile; retry" }] };
