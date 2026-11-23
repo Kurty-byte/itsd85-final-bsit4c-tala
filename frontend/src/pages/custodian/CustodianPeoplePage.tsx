@@ -73,7 +73,7 @@ export const CustodianPeoplePage: React.FC = () => {
     q: debounced || undefined,
     section_id: role === 'STUDENT' && sectionFilter !== 'ALL' ? sectionFilter : undefined,
     is_active: activeFacet.length === 1 ? activeFacet[0] === 'ACTIVE' : undefined,
-    has_rfid: role === 'STUDENT' && rfidFacet.length === 1 ? rfidFacet[0] === 'BOUND' : undefined,
+    has_rfid: rfidFacet.length === 1 ? rfidFacet[0] === 'BOUND' : undefined,
     ...st.params,
   });
   const sectionsQ = useSections({ limit: 200 });
@@ -262,22 +262,20 @@ export const CustodianPeoplePage: React.FC = () => {
       } as ColumnDef<PublicUser>,
     ] : []),
     { id: 'email', header: 'Email', accessorFn: (u) => u.email, meta: { className: 'font-mono text-ink-muted' } },
-    ...(role === 'STUDENT'
-      ? [{
-          id: 'rfid',
-          header: 'RFID Card',
-          enableSorting: false,
-          meta: { className: 'text-xs' },
-          cell: ({ row: { original: u } }) =>
-            !u.has_rfid ? (
-              <span className="text-ink-muted italic">None</span>
-            ) : u.rfid_blocked_at ? (
-              <Badge variant="secondary" className="bg-status-red-bg text-status-red-text">Blocked</Badge>
-            ) : (
-              <Badge variant="secondary" className="bg-status-teal-bg text-status-teal-text">Bound</Badge>
-            ),
-        } as ColumnDef<PublicUser>]
-      : []),
+    {
+      id: 'rfid',
+      header: 'RFID Card',
+      enableSorting: false,
+      meta: { className: 'text-xs' },
+      cell: ({ row: { original: u } }) =>
+        !u.has_rfid ? (
+          <span className="text-ink-muted italic">None</span>
+        ) : u.rfid_blocked_at ? (
+          <Badge variant="secondary" className="bg-status-red-bg text-status-red-text">Blocked</Badge>
+        ) : (
+          <Badge variant="secondary" className="bg-status-teal-bg text-status-teal-text">Bound</Badge>
+        ),
+    },
     {
       id: 'is_active',
       header: 'Active',
@@ -295,11 +293,11 @@ export const CustodianPeoplePage: React.FC = () => {
         <RowActions
           label={u.full_name}
           items={[
-            { label: u.has_rfid ? 'Card' : 'Add card', icon: <CreditCard />, hidden: role !== 'STUDENT', onSelect: () => setCardStudent(u) },
+            { label: u.has_rfid ? 'Card' : 'Add card', icon: <CreditCard />, onSelect: () => setCardStudent(u) },
             {
               label: u.rfid_blocked_at ? 'Unblock card' : 'Block card (lost)',
               icon: u.rfid_blocked_at ? <ShieldCheck /> : <ShieldBan />,
-              hidden: role !== 'STUDENT' || !u.has_rfid,
+              hidden: !u.has_rfid,
               onSelect: () => (u.rfid_blocked_at ? handleBlock(u) : setConfirm({ kind: 'block', user: u })),
             },
             { label: 'Reset password', icon: <KeyRound />, onSelect: () => setConfirm({ kind: 'reset', user: u }) },
@@ -363,9 +361,7 @@ export const CustodianPeoplePage: React.FC = () => {
         rowLabel={(u) => u.full_name}
         facets={[
           { columnId: 'is_active', title: 'Status', single: true, options: [{ value: 'ACTIVE', label: 'Active' }, { value: 'INACTIVE', label: 'Inactive' }] },
-          ...(role === 'STUDENT'
-            ? [{ columnId: 'rfid', title: 'RFID Card', single: true, options: [{ value: 'BOUND', label: 'Bound' }, { value: 'UNBOUND', label: 'No card' }] }]
-            : []),
+          { columnId: 'rfid', title: 'RFID Card', single: true, options: [{ value: 'BOUND', label: 'Bound' }, { value: 'UNBOUND', label: 'No card' }] },
         ]}
         search={
           <div className="flex flex-wrap items-center gap-2">
