@@ -69,23 +69,24 @@ describe("identity: auth, users, RFID, CSV import", { skip: dbSkip }, () => {
       assert.equal((await w.identity.login("new@t.test", r.value.temporary_password)).ok, true);
     });
 
-    test("duplicates map to typed conflicts; a card on an instructor is NOT_A_STUDENT", async () => {
+    test("duplicates map to typed conflicts; sections on an instructor are NOT_A_STUDENT while instructor cards are allowed", async () => {
       const code = async (p: Promise<{ ok: boolean; error?: { code: string } }>) => (await p).error?.code ?? "OK";
       assert.equal(await code(w.identity.users.create({ ...input, email: "ana@t.test" })), "EMAIL_TAKEN");
       assert.equal(await code(w.identity.users.create({ ...input, student_id: "S-1" })), "STUDENT_ID_TAKEN");
       assert.equal(await code(w.identity.users.create({ ...input, rfid_uid: UIDS.ana })), "CARD_TAKEN");
-      assert.equal(await code(w.identity.users.create({ ...input, role: "INSTRUCTOR", rfid_uid: "04AABBCC" })), "NOT_A_STUDENT");
+      assert.equal(await code(w.identity.users.create({ ...input, email: "inst2@t.test", student_id: null, role: "INSTRUCTOR", rfid_uid: "04AABBCC" })), "OK");
+      assert.equal(await code(w.identity.users.create({ ...input, email: "inst3@t.test", student_id: null, role: "INSTRUCTOR", section_ids: [w.ids.sectionId] })), "NOT_A_STUDENT");
       assert.equal(await code(w.identity.users.create({ ...input, rfid_uid: "xyz" })), "INVALID_UID");
     });
 
-    test("update edits fields, deactivates, and refuses to touch custodian accounts", async () => {
-      const r = await w.identity.users.update(w.ids.ana, { f_name: "Anna", is_active: false });
+    test("update edits fields, deactivates, refuses to touch custodian accounts, and blocks role change when section-bound", async () => {
+      const r = await w.identity.users.update(w.ids.ana, { f_name: "Anna", is_active: false, section_ids: [w.ids.sectionId] });
       assert.ok(r.ok);
       assert.deepEqual([r.value.full_name, r.value.is_active], ["Anna Reyes", false]);
       const c = await w.identity.users.update(w.ids.custodian, { is_active: false });
       assert.ok(!c.ok && c.error.code === "FORBIDDEN");
       const role = await w.identity.users.update(w.ids.ana, { role: "INSTRUCTOR" });
-      assert.ok(!role.ok && role.error.code === "NOT_A_STUDENT", "a student with a card cannot become an instructor");
+      assert.ok(!role.ok && role.error.code === "NOT_A_STUDENT", "a student bound to a section cannot become an instructor");
     });
 
     test("delete works for a user with no history and returns HAS_HISTORY otherwise", async () => {
@@ -101,8 +102,21 @@ describe("identity: auth, users, RFID, CSV import", { skip: dbSkip }, () => {
     test("list filters by role and search and paginates", async () => {
       assert.equal((await w.identity.users.list({ role: "STUDENT", limit: 50, offset: 0 })).total, 3);
       assert.deepEqual((await w.identity.users.list({ q: "santos", limit: 50, offset: 0 })).items.map((u) => u.email), ["ben@t.test"]);
+      assert.equal((await w.identity.users.list({ q: "%", limit: 50, offset: 0 })).total, 0, "literal % must not act as a wildcard");
+      assert.equal((await w.identity.users.listDirectory({ q: "____", limit: 50, offset: 0 })).total, 0, "literal _ must not act as a wildcard");
       const p = await w.identity.users.list({ limit: 2, offset: 0 });
       assert.deepEqual([p.items.length, p.total], [2, 6]);
+    });
+
+    test("invalid section_ids in create or update returns VALIDATION_ERROR without committing the user mutation", async () => {
+      const badSec = "00000000-0000-4000-8000-000000000099";
+      const created = await w.identity.users.create({ ...input, email: "ghost-sec@t.test", student_id: "S-999", section_ids: [badSec] });
+      assert.ok(!created.ok && created.error.code === "VALIDATION_ERROR");
+      assert.equal((await db.query("SELECT 1 FROM users WHERE email = 'ghost-sec@t.test'")).rowCount, 0);
+
+      const updated = await w.identity.users.update(w.ids.ana, { f_name: "ShouldNotStick", section_ids: [badSec] });
+      assert.ok(!updated.ok && updated.error.code === "VALIDATION_ERROR");
+      assert.equal((await w.identity.users.getUser(w.ids.ana))?.f_name, "Ana");
     });
 
     test("reset-password returns a new one-time password and forces a change", async () => {
@@ -130,7 +144,7 @@ describe("identity: auth, users, RFID, CSV import", { skip: dbSkip }, () => {
       const taken = await w.identity.users.bindRfid(w.ids.ben, UIDS.ana);
       assert.ok(!taken.ok && taken.error.code === "CARD_TAKEN");
       const prof = await w.identity.users.bindRfid(w.ids.instructor, "04AABBCC");
-      assert.ok(!prof.ok && prof.error.code === "NOT_A_STUDENT");
+      assert.ok(prof.ok && prof.value.has_rfid);
     });
 
     test("block keeps the card bound and rejected at the kiosk; unblock restores it; a new card clears the block", async () => {

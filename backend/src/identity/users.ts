@@ -59,6 +59,8 @@ const optTrim = (v: string | null | undefined) => {
   return s ? s : null;
 };
 
+const escapeLike = (q: string) => `%${q.replace(/[\\%_]/g, "\\$&")}%`;
+
 const RESOLVE_ALIASES: Record<string, string> = {
   id: "student_id",
   student_no: "student_id",
@@ -78,17 +80,20 @@ export function createUsers({ db, rfidSecret }: UserDeps) {
     return ok(user);
   };
 
-  async function replaceSections(c: Conn, userId: string, sectionIds: string[]): Promise<Result<null, Failure>> {
+  async function validateSections(c: Conn, sectionIds: string[]): Promise<Result<string[], Failure>> {
     const ids = [...new Set(sectionIds)];
     if (ids.length) {
       const found = await c.query<{ id: string }>("SELECT id FROM sections WHERE id = ANY($1::uuid[])", [ids]);
       if (found.rowCount !== ids.length) return fail("VALIDATION_ERROR", "one or more section_ids do not exist");
     }
+    return ok(ids);
+  }
+
+  async function writeSections(c: Conn, userId: string, ids: string[]) {
     await c.query("DELETE FROM section_members WHERE user_id = $1", [userId]);
     if (ids.length) {
       await c.query("INSERT INTO section_members (section_id, user_id) SELECT unnest($1::uuid[]), $2::uuid", [ids, userId]);
     }
-    return ok(null);
   }
 
   /** Deletes inside the caller's transaction; a foreign-key failure inside a bulk is reported per id. */
@@ -120,7 +125,7 @@ export function createUsers({ db, rfidSecret }: UserDeps) {
       if (f.student_ids) where.push(`student_id = ANY($${params.push(f.student_ids)}::text[])`);
       if (f.section_id) where.push(`EXISTS (SELECT 1 FROM section_members sm WHERE sm.user_id = users.id AND sm.section_id = $${params.push(f.section_id)})`);
       if (f.q) {
-        const p = params.push(`%${f.q}%`);
+        const p = params.push(escapeLike(f.q));
         where.push(`(full_name ILIKE $${p} OR f_name ILIKE $${p} OR m_name ILIKE $${p} OR l_name ILIKE $${p} OR email ILIKE $${p} OR student_id ILIKE $${p})`);
       }
       const w = where.length ? `WHERE ${where.join(" AND ")}` : "";
@@ -139,7 +144,7 @@ export function createUsers({ db, rfidSecret }: UserDeps) {
       if (f.student_ids) where.push(`student_id = ANY($${params.push(f.student_ids)}::text[])`);
       if (f.section_id) where.push(`EXISTS (SELECT 1 FROM section_members sm WHERE sm.user_id = users.id AND sm.section_id = $${params.push(f.section_id)})`);
       if (f.q) {
-        const p = params.push(`%${f.q}%`);
+        const p = params.push(escapeLike(f.q));
         where.push(`(full_name ILIKE $${p} OR f_name ILIKE $${p} OR m_name ILIKE $${p} OR l_name ILIKE $${p} OR email ILIKE $${p} OR student_id ILIKE $${p})`);
       }
       const w = `WHERE ${where.join(" AND ")}`;
@@ -195,7 +200,7 @@ export function createUsers({ db, rfidSecret }: UserDeps) {
       const { rows } = await db.query<StudentDirectoryEntry & { is_active: boolean }>(
         `SELECT ${DIRECTORY_COLUMNS}, is_active
          FROM users
-         WHERE role = 'STUDENT' AND (student_id = ANY($1::text[]) OR lower(email) = ANY($2::text[]))`,
+         WHERE role = 'STUDENT' AND (student_id = ANY($1::text[]) OR email = ANY($2::text[]))`,
         [uniqueTokens, lowerTokens],
       );
 
@@ -238,7 +243,9 @@ export function createUsers({ db, rfidSecret }: UserDeps) {
     async create(input: UserInput): R<{ user: PublicUser; temporary_password: string }> {
       const uid = input.rfid_uid ? normalizeUid(input.rfid_uid) : null;
       if (input.rfid_uid && !uid) return fail("INVALID_UID", "rfid_uid is not a valid card UID");
-      if (uid && input.role !== "STUDENT") return fail("NOT_A_STUDENT", "cards can only be bound to students");
+      if (uid && input.role !== "STUDENT" && input.role !== "INSTRUCTOR") {
+        return fail("NOT_PERMITTED", "cards can only be bound to students or instructors");
+      }
       if (input.section_ids?.length && input.role !== "STUDENT") {
         return fail("NOT_A_STUDENT", "only students can be bound to sections");
       }
@@ -250,6 +257,8 @@ export function createUsers({ db, rfidSecret }: UserDeps) {
       const rfidHash = uid ? await hashUid(uid, rfidSecret) : null;
       try {
         return await tx(db, async (c) => {
+          const checkedSections = input.section_ids?.length ? await validateSections(c, input.section_ids) : null;
+          if (checkedSections && !checkedSections.ok) return checkedSections;
           const { rows } = await c.query<{ id: string }>(
             `INSERT INTO users (f_name, m_name, l_name, suffix, email, password_hash, role, student_id, rfid_uid_hash, is_active, must_change_password)
              VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, TRUE) RETURNING id`,
@@ -266,9 +275,8 @@ export function createUsers({ db, rfidSecret }: UserDeps) {
               input.is_active ?? true,
             ],
           );
-          if (input.section_ids?.length) {
-            const bound = await replaceSections(c, rows[0].id, input.section_ids);
-            if (!bound.ok) return bound;
+          if (checkedSections?.ok) {
+            await writeSections(c, rows[0].id, checkedSections.value);
           }
           return ok({ user: (await getUser(rows[0].id, c))!, temporary_password: temporary });
         });
@@ -281,8 +289,8 @@ export function createUsers({ db, rfidSecret }: UserDeps) {
       const target = await manageable(id);
       if (!target.ok) return target;
       const role = patch.role ?? target.value.role;
-      if (role !== "STUDENT" && (target.value.has_rfid || patch.rfid_uid)) {
-        return fail("NOT_A_STUDENT", "unbind the card before changing the role away from STUDENT");
+      if (role !== "STUDENT" && role !== "INSTRUCTOR" && (target.value.has_rfid || patch.rfid_uid)) {
+        return fail("NOT_PERMITTED", "unbind the card before changing to this role");
       }
       if (role !== "STUDENT" && ((patch.section_ids && patch.section_ids.length > 0) || (patch.section_ids === undefined && target.value.sections.length > 0))) {
         return fail("NOT_A_STUDENT", "unbind sections before changing the role away from STUDENT");
@@ -315,12 +323,13 @@ export function createUsers({ db, rfidSecret }: UserDeps) {
       if (!sets.length && patch.section_ids === undefined) return ok(target.value);
       try {
         return await tx(db, async (c) => {
+          const checkedSections = patch.section_ids !== undefined ? await validateSections(c, patch.section_ids) : null;
+          if (checkedSections && !checkedSections.ok) return checkedSections;
           if (sets.length) {
             await c.query(`UPDATE users SET ${sets.join(", ")} WHERE id = $${params.push(id)}`, params);
           }
-          if (patch.section_ids !== undefined) {
-            const bound = await replaceSections(c, id, patch.section_ids);
-            if (!bound.ok) return bound;
+          if (checkedSections?.ok) {
+            await writeSections(c, id, checkedSections.value);
           }
           return ok((await getUser(id, c))!);
         });
@@ -358,7 +367,9 @@ export function createUsers({ db, rfidSecret }: UserDeps) {
       if (!uid) return fail("INVALID_UID", "rfid_uid is not a valid card UID");
       const target = await manageable(id);
       if (!target.ok) return target;
-      if (target.value.role !== "STUDENT") return fail("NOT_A_STUDENT", "cards can only be bound to students");
+      if (target.value.role !== "STUDENT" && target.value.role !== "INSTRUCTOR") {
+        return fail("NOT_PERMITTED", "cards can only be bound to students or instructors");
+      }
       try {
         // A fresh card starts unblocked: a lost-card block belongs to the old card.
         await db.query(
