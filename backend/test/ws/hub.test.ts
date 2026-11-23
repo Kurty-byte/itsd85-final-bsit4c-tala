@@ -18,8 +18,8 @@ class FakeSocket extends EventEmitter {
   close() {
     this.emit("close");
   }
-  arm(kioskId: string, enabled = true) {
-    this.emit("message", Buffer.from(JSON.stringify({ event: "ENROLL_LISTEN", payload: { kiosk_id: kioskId, enabled } })));
+  arm(kioskId: string, enabled = true, extra: object = {}) {
+    this.emit("message", Buffer.from(JSON.stringify({ event: "ENROLL_LISTEN", payload: { kiosk_id: kioskId, enabled, ...extra } })));
   }
 }
 
@@ -104,5 +104,23 @@ describe("hub kiosk enrollment mode", () => {
     assert.deepEqual(armed.sent[0].payload.bound_to, { id: "u1", full_name: "Reyes, Ana" });
     assert.equal(idle.sent.length, 0);
     assert.equal(hub.enrollRead("lab-2", "04A1B2C3", 1, null), "NOT_LISTENING");
+  });
+
+  test("BULK mode arms for 180 s, slides timer on scan, and emits ENROLLMENT_BOUND only to armed socket", async () => {
+    const { hub, clock, modes, sock } = setup();
+    const armed = sock();
+    const other = sock();
+    armed.arm("lab-1", true, { mode: "BULK", target_user_id: "00000000-0000-4000-8000-000000000001" });
+    await settle();
+    assert.deepEqual(modes.at(-1), ["lab-1", { mode: "ENROLL", untilMs: clock.now().getTime() + 180_000 }]);
+    assert.deepEqual(hub.getArmed("lab-1"), { mode: "BULK", targetUserId: "00000000-0000-4000-8000-000000000001", replace: undefined });
+
+    clock.set(new Date(clock.now().getTime() + 30_000));
+    hub.slideTimer("lab-1");
+    assert.deepEqual(modes.at(-1), ["lab-1", { mode: "ENROLL", untilMs: clock.now().getTime() + 180_000 }]);
+
+    hub.notifyBound("lab-1", { kiosk_id: "lab-1", user_id: "u1", full_name: "Ana Reyes", student_name: "Reyes, A." });
+    assert.equal(armed.sent.at(-1)?.event, "ENROLLMENT_BOUND");
+    assert.equal(other.sent.length, 0);
   });
 });

@@ -10,7 +10,7 @@ const Fields = {
   kiosk_id: Type.Union([Type.String({ minLength: 1, maxLength: 50, pattern: "^[A-Za-z0-9_-]+$" }), Type.Null()]),
   location_lat: Lat,
   location_lng: Lng,
-  geofence_radius_m: Type.Number({ minimum: 30, maximum: 50 }),
+  geofence_radius_m: Type.Number({ minimum: 30, maximum: 150 }),
   is_active: Type.Boolean(),
 };
 const PatchBody = Type.Partial(Type.Object(Fields));

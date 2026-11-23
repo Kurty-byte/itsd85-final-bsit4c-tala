@@ -9,10 +9,17 @@ import type { Role } from "../../shared/principal.js";
 
 const HEARTBEAT_MS = 30_000;
 export const ENROLL_LISTEN_MS = 60_000;
+export const BULK_ENROLL_LISTEN_MS = 180_000;
 
 const ClientMessage = Type.Object({
   event: Type.Literal("ENROLL_LISTEN"),
-  payload: Type.Object({ kiosk_id: Type.String({ maxLength: 50 }), enabled: Type.Boolean() }),
+  payload: Type.Object({
+    kiosk_id: Type.String({ maxLength: 50 }),
+    enabled: Type.Boolean(),
+    mode: Type.Optional(Type.Union([Type.Literal("SINGLE"), Type.Literal("BULK")])),
+    target_user_id: Type.Optional(Type.String({ pattern: "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$" })),
+    replace: Type.Optional(Type.Boolean()),
+  }),
 });
 
 /** Carries a raw UID: sent only to the custodian socket that armed this kiosk, never broadcast. */
@@ -21,8 +28,19 @@ type CardTapped = {
   payload: { kiosk_id: string; rfid_uid: string; recorded_at_ms: number; bound_to: { id: string; full_name: string } | null };
 };
 
-export type EnrollResult = "UID_SENT" | "ALREADY_BOUND" | "NOT_LISTENING";
+type EnrollmentBound = {
+  event: "ENROLLMENT_BOUND";
+  payload: { kiosk_id: string; user_id: string; full_name: string; student_name: string };
+};
+
+export type EnrollResult = "UID_SENT" | "BOUND" | "ALREADY_BOUND" | "CONFIRM_REPLACE" | "NOT_LISTENING";
 export type KioskMode = { mode: "ENROLL"; untilMs: number } | { mode: "ATTENDANCE" };
+
+export interface ArmedEnroll {
+  mode: "SINGLE" | "BULK";
+  targetUserId?: string;
+  replace?: boolean;
+}
 
 interface Client {
   socket: WebSocket;
@@ -34,6 +52,7 @@ interface Client {
 
 export interface HubOptions {
   enrollListenMs?: number;
+  bulkEnrollListenMs?: number;
   clock?: Clock;
   /** Only a kiosk assigned to a laboratory can be armed. */
   isKnownKiosk?: (kioskId: string) => Promise<boolean>;
@@ -42,15 +61,17 @@ export interface HubOptions {
 /** Client registry, the `Events` port the modules emit into, and the per-kiosk ENROLL arming (single process, in memory). */
 export function createHub(opts: HubOptions = {}) {
   const clients = new Set<Client>();
-  const listenMs = opts.enrollListenMs ?? ENROLL_LISTEN_MS;
+  const singleMs = opts.enrollListenMs ?? ENROLL_LISTEN_MS;
+  const bulkMs = opts.bulkEnrollListenMs ?? BULK_ENROLL_LISTEN_MS;
   const clock = opts.clock ?? systemClock;
   const isKnownKiosk = opts.isKnownKiosk ?? (async () => true);
-  const armed = new Map<string, { client: Client; timer: NodeJS.Timeout }>();
+  const armed = new Map<string, { client: Client; mode: "SINGLE" | "BULK"; targetUserId?: string; replace?: boolean; timer: NodeJS.Timeout }>();
   let modeListener: (kioskId: string, m: KioskMode) => void = () => {};
 
-  const send = (c: Client, e: LiveEvent | CardTapped) => {
+  const send = (c: Client, e: LiveEvent | CardTapped | EnrollmentBound) => {
     if (c.socket.readyState === c.socket.OPEN) c.socket.send(JSON.stringify(e));
   };
+
   /** Ends a kiosk's ENROLL mode and tells the kiosk (via the mode listener) to return to ATTENDANCE. */
   const disarm = (kioskId: string) => {
     const a = armed.get(kioskId);
@@ -60,14 +81,27 @@ export function createHub(opts: HubOptions = {}) {
     a.client.listening = undefined;
     modeListener(kioskId, { mode: "ATTENDANCE" });
   };
+
   const stopListening = (c: Client) => {
     if (c.listening) disarm(c.listening);
   };
-  const arm = (c: Client, kioskId: string) => {
-    stopListening(c);
-    disarm(kioskId); // another socket's arming of the same kiosk is replaced
-    const untilMs = clock.now().getTime() + listenMs;
-    armed.set(kioskId, { client: c, timer: setTimeout(() => disarm(kioskId), listenMs) });
+
+  const arm = (c: Client, kioskId: string, cfg: ArmedEnroll) => {
+    if (c.listening && c.listening !== kioskId) stopListening(c);
+    const prev = armed.get(kioskId);
+    if (prev) {
+      clearTimeout(prev.timer);
+      if (prev.client !== c) prev.client.listening = undefined;
+    }
+    const timeoutMs = cfg.mode === "BULK" ? bulkMs : singleMs;
+    const untilMs = clock.now().getTime() + timeoutMs;
+    armed.set(kioskId, {
+      client: c,
+      mode: cfg.mode,
+      targetUserId: cfg.targetUserId,
+      replace: cfg.replace,
+      timer: setTimeout(() => disarm(kioskId), timeoutMs),
+    });
     c.listening = kioskId;
     modeListener(kioskId, { mode: "ENROLL", untilMs });
   };
@@ -99,19 +133,48 @@ export function createHub(opts: HubOptions = {}) {
         if (client.role !== "CUSTODIAN" || !Value.Check(ClientMessage, msg)) return; // anything else is ignored
         if (!msg.payload.enabled) return stopListening(client);
         const known = await isKnownKiosk(msg.payload.kiosk_id).catch(() => false);
-        if (known && clients.has(client)) arm(client, msg.payload.kiosk_id); // the socket may have closed while we checked
+        if (known && clients.has(client)) {
+          arm(client, msg.payload.kiosk_id, {
+            mode: msg.payload.mode ?? "SINGLE",
+            targetUserId: msg.payload.target_user_id,
+            replace: msg.payload.replace,
+          });
+        }
       });
     },
     /** The MQTT adapter registers here to publish the kiosk's mode. */
     setModeListener(fn: (kioskId: string, m: KioskMode) => void) {
       modeListener = fn;
     },
-    /** A card read by a kiosk in ENROLL mode. Forwarded only to the socket that armed it. */
-    enrollRead(kioskId: string, rawUid: string, recordedAtMs: number, boundTo: { id: string; full_name: string } | null): EnrollResult {
+    getArmed(kioskId: string): ArmedEnroll | undefined {
+      const a = armed.get(kioskId);
+      return a ? { mode: a.mode, targetUserId: a.targetUserId, replace: a.replace } : undefined;
+    },
+    /** Resets the inactivity timer for BULK mode and republishes `/mode` with the refreshed `until_ms`. */
+    slideTimer(kioskId: string) {
+      const a = armed.get(kioskId);
+      if (!a || a.mode !== "BULK") return;
+      clearTimeout(a.timer);
+      const untilMs = clock.now().getTime() + bulkMs;
+      a.timer = setTimeout(() => disarm(kioskId), bulkMs);
+      modeListener(kioskId, { mode: "ENROLL", untilMs });
+    },
+    /** A card read by a kiosk in ENROLL mode (preview/conflict). Forwarded only to the socket that armed it. */
+    enrollRead(kioskId: string, rawUid: string, recordedAtMs: number, boundTo: { id: string; full_name: string } | null): "UID_SENT" | "ALREADY_BOUND" | "NOT_LISTENING" {
       const a = armed.get(kioskId);
       if (!a) return "NOT_LISTENING";
       send(a.client, { event: "CARD_TAPPED", payload: { kiosk_id: kioskId, rfid_uid: rawUid, recorded_at_ms: recordedAtMs, bound_to: boundTo } });
       return boundTo ? "ALREADY_BOUND" : "UID_SENT";
+    },
+    /** Emits `CARD_TAPPED` directly to the armed socket (used for BULK conflict / replace confirmation). */
+    sendCardTapped(kioskId: string, rawUid: string, recordedAtMs: number, boundTo: { id: string; full_name: string } | null) {
+      const a = armed.get(kioskId);
+      if (a) send(a.client, { event: "CARD_TAPPED", payload: { kiosk_id: kioskId, rfid_uid: rawUid, recorded_at_ms: recordedAtMs, bound_to: boundTo } });
+    },
+    /** Emits `ENROLLMENT_BOUND` only to the armed custodian socket (never carries raw UID). */
+    notifyBound(kioskId: string, payload: { kiosk_id: string; user_id: string; full_name: string; student_name: string }) {
+      const a = armed.get(kioskId);
+      if (a) send(a.client, { event: "ENROLLMENT_BOUND", payload });
     },
     /** Pings everyone; a socket that did not answer the previous ping is dropped. */
     heartbeat() {

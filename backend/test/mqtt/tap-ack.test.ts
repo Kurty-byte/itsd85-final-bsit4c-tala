@@ -1,7 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { handleEnrollMessage, handleTapMessage, modePayload, type EnrollDeps } from "../../src/adapters/mqtt/plugin.js";
+import { handleEnrollMessage, handleStatusMessage, handleTapMessage, modePayload, type EnrollDeps } from "../../src/adapters/mqtt/plugin.js";
 import type { Attendance } from "../../src/attendance/index.js";
+import type { PublicUser } from "../../src/identity/index.js";
+import { createKioskPresence } from "../../src/shared/kiosk-presence.js";
+import { fail, ok } from "../../src/shared/result.js";
 
 const calls: unknown[] = [];
 const attendance = {
@@ -42,9 +45,20 @@ test("topics that are not a kiosk tap topic are ignored", async () => {
 });
 
 const enrollCalls: unknown[][] = [];
-const enrollDeps = (owner: { id: string; full_name: string } | null, status: "UID_SENT" | "ALREADY_BOUND" | "NOT_LISTENING"): EnrollDeps => ({
+const enrollDeps = (
+  owner: { id: string; f_name: string; l_name: string; full_name: string } | null,
+  status: "UID_SENT" | "ALREADY_BOUND" | "NOT_LISTENING",
+  overrides: Partial<EnrollDeps> = {},
+): EnrollDeps => ({
   findOwner: async () => owner,
+  getUser: async () => null,
+  bindRfid: async () => fail("NOT_FOUND", "not mocked"),
+  getArmed: () => (status === "NOT_LISTENING" ? undefined : { mode: "SINGLE" }),
   read: (...args) => (enrollCalls.push(args), status),
+  sendCardTapped: () => {},
+  slideTimer: () => {},
+  notifyBound: () => {},
+  ...overrides,
 });
 
 test("an enroll read is answered on enroll-ack, never on ack, and never reaches attendance", async () => {
@@ -58,11 +72,71 @@ test("an enroll read is answered on enroll-ack, never on ack, and never reaches 
 });
 
 test("an enroll read of a bound card names the owner; no armed socket says NOT_LISTENING", async () => {
-  const bound = await handleEnrollMessage(enrollDeps({ id: "u1", full_name: "Reyes, Ana" }, "ALREADY_BOUND"), "smartlab/kiosk/lab-1/enroll", payload({}));
+  const bound = await handleEnrollMessage(
+    enrollDeps({ id: "u1", f_name: "Ana", l_name: "Reyes", full_name: "Ana Reyes" }, "ALREADY_BOUND"),
+    "smartlab/kiosk/lab-1/enroll",
+    payload({}),
+  );
   assert.equal(bound?.ack.status, "ALREADY_BOUND");
   assert.equal(bound?.ack.lcd_line_2, "Reyes, A.");
   const idle = await handleEnrollMessage(enrollDeps(null, "NOT_LISTENING"), "smartlab/kiosk/lab-1/enroll", payload({}));
   assert.equal(idle?.ack.status, "NOT_LISTENING");
+});
+
+test("BULK enroll mode auto-binds atomically, slides timer, and rejects duplicates or unconfirmed replacements", async () => {
+  const target: PublicUser = {
+    id: "u2",
+    f_name: "Ben",
+    m_name: null,
+    l_name: "Santos",
+    suffix: null,
+    full_name: "Ben Santos",
+    email: "ben@t.test",
+    role: "STUDENT",
+    student_id: "S-2",
+    has_rfid: false,
+    rfid_blocked_at: null,
+    is_active: true,
+    must_change_password: false,
+    created_at: new Date().toISOString(),
+  };
+  let slid = 0;
+  const boundEvents: unknown[] = [];
+  const res = await handleEnrollMessage(
+    enrollDeps(null, "UID_SENT", {
+      getArmed: () => ({ mode: "BULK", targetUserId: "u2", replace: false }),
+      getUser: async () => target,
+      bindRfid: async () => ok({ ...target, has_rfid: true }),
+      slideTimer: () => { slid++; },
+      notifyBound: (_k, p) => boundEvents.push(p),
+    }),
+    "smartlab/kiosk/lab-1/enroll",
+    payload({}),
+  );
+  assert.equal(res?.ack.status, "BOUND");
+  assert.equal(res?.ack.lcd_line_1, "BOUND");
+  assert.equal(res?.ack.lcd_line_2, "Santos, B.");
+  assert.equal(slid, 1);
+  assert.equal(boundEvents.length, 1);
+
+  const dup = await handleEnrollMessage(
+    enrollDeps({ id: "u1", f_name: "Ana", l_name: "Reyes", full_name: "Ana Reyes" }, "UID_SENT", {
+      getArmed: () => ({ mode: "BULK", targetUserId: "u2" }),
+    }),
+    "smartlab/kiosk/lab-1/enroll",
+    payload({}),
+  );
+  assert.equal(dup?.ack.status, "ALREADY_BOUND");
+
+  const confirm = await handleEnrollMessage(
+    enrollDeps(null, "UID_SENT", {
+      getArmed: () => ({ mode: "BULK", targetUserId: "u2", replace: false }),
+      getUser: async () => ({ ...target, has_rfid: true }),
+    }),
+    "smartlab/kiosk/lab-1/enroll",
+    payload({}),
+  );
+  assert.equal(confirm?.ack.status, "CONFIRM_REPLACE");
 });
 
 test("an enroll payload kiosk_id that differs from the topic, or bad data, is rejected without a lookup", async () => {
@@ -77,9 +151,31 @@ test("an enroll payload kiosk_id that differs from the topic, or bad data, is re
 });
 
 test("an internal failure still answers the kiosk", async () => {
-  const deps: EnrollDeps = { findOwner: async () => Promise.reject(new Error("db down")), read: () => "UID_SENT" };
+  const deps = enrollDeps(null, "UID_SENT", { findOwner: async () => Promise.reject(new Error("db down")) });
   const out = await handleEnrollMessage(deps, "smartlab/kiosk/lab-1/enroll", payload({}));
   assert.equal(out?.ack.lcd_line_2, "SYSTEM ERROR");
+});
+
+test("handleStatusMessage updates kiosk presence and emits KIOSK_STATUS_UPDATED", async () => {
+  const presence = createKioskPresence();
+  const emitted: unknown[] = [];
+  const deps = {
+    presence,
+    resolveLabId: async () => "lab-uuid-1",
+    emit: (e: { event: "KIOSK_STATUS_UPDATED"; payload: Record<string, unknown> }) => emitted.push(e),
+  };
+
+  assert.equal(
+    await handleStatusMessage(deps, "smartlab/kiosk/lab-1/status", JSON.stringify({ kiosk_id: "lab-1", online: true, offline_queue_count: 3, recorded_at_ms: 1763164800125 })),
+    true,
+  );
+  assert.equal(presence.get("lab-1")?.online, true);
+  assert.equal(presence.get("lab-1")?.offlineQueueCount, 3);
+  assert.equal(emitted.length, 1);
+
+  assert.equal(await handleStatusMessage(deps, "smartlab/kiosk/lab-1/status", JSON.stringify({ kiosk_id: "lab-1", online: false })), true);
+  assert.equal(presence.get("lab-1")?.online, false);
+  assert.equal(await handleStatusMessage(deps, "smartlab/kiosk/lab-1/status", JSON.stringify({ kiosk_id: "other", online: true })), false);
 });
 
 test("mode payloads match the contract", () => {

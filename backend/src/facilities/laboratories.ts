@@ -1,5 +1,6 @@
 import type { Conn, Db } from "../db/pool.js";
 import { isUniqueViolation, tx } from "../db/tx.js";
+import type { KioskPresence } from "../shared/kiosk-presence.js";
 import { fail, ok, type Failure, type Result } from "../shared/result.js";
 import type { Laboratory, LaboratoryInput, LaboratoryPatch } from "./types.js";
 
@@ -16,13 +17,30 @@ const EDITABLE = ["kiosk_id", "room_name", "location_lat", "location_lng", "geof
 /** Expected constraint failures become results; anything else is a real error. */
 const dbFailure = (err: unknown) => {
   if (isUniqueViolation(err)) return fail("KIOSK_TAKEN", "kiosk_id already used by another laboratory");
-  if ((err as { code?: string }).code === "23514") return fail("VALIDATION_ERROR", "geofence_radius_m must be between 30 and 50");
+  if ((err as { code?: string }).code === "23514") return fail("VALIDATION_ERROR", "geofence_radius_m must be between 30 and 150");
   throw err;
 };
 
-export function createLaboratories(db: Db) {
-  const get = async (id: string, conn: Conn = db): Promise<Laboratory | null> =>
-    (await conn.query<Laboratory>(`${LIST_SQL} WHERE l.id = $1`, [id])).rows[0] ?? null;
+type DbLabRow = Omit<Laboratory, "kiosk_online" | "kiosk_offline_queue_count">;
+
+export function createLaboratories(db: Db, presence?: KioskPresence) {
+  const withPresence = (row: DbLabRow): Laboratory => {
+    const p = row.kiosk_id ? presence?.get(row.kiosk_id) : undefined;
+    const dbSeen = row.kiosk_last_seen_at ? new Date(row.kiosk_last_seen_at).getTime() : null;
+    const memSeen = p?.lastSeenAt ? p.lastSeenAt.getTime() : null;
+    const latestMs = dbSeen !== null && memSeen !== null ? Math.max(dbSeen, memSeen) : (memSeen ?? dbSeen);
+    return {
+      ...row,
+      kiosk_online: p?.online ?? false,
+      kiosk_offline_queue_count: p?.offlineQueueCount ?? null,
+      kiosk_last_seen_at: latestMs !== null ? new Date(latestMs).toISOString() : null,
+    };
+  };
+
+  const get = async (id: string, conn: Conn = db): Promise<Laboratory | null> => {
+    const row = (await conn.query<DbLabRow>(`${LIST_SQL} WHERE l.id = $1`, [id])).rows[0];
+    return row ? withPresence(row) : null;
+  };
 
   /** A kiosk belongs to one lab. The unique constraint is not deferrable, so the old holder is cleared first. */
   const takeKiosk = (c: Conn, kioskId: string | null | undefined, exceptLab: string | null) =>
@@ -40,7 +58,7 @@ export function createLaboratories(db: Db) {
     },
 
     async list(): Promise<Laboratory[]> {
-      return (await db.query<Laboratory>(`${LIST_SQL} ORDER BY l.room_name`)).rows;
+      return (await db.query<DbLabRow>(`${LIST_SQL} ORDER BY l.room_name`)).rows.map(withPresence);
     },
 
     async create(input: LaboratoryInput): Promise<Result<Laboratory, Failure>> {

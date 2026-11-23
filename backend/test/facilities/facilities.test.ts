@@ -25,8 +25,10 @@ describe("facilities: laboratories, workstations, schedules, rosters", { skip: d
       assert.deepEqual([r.value.room_name, r.value.geofence_radius_m, r.value.is_active], ["CISC - Lab25", 30, false]);
     });
 
-    test("the radius stays between 30 and 50 m and a missing lab is NOT_FOUND", async () => {
-      assert.equal(code(await w.facilities.laboratories.update(w.ids.lab, { geofence_radius_m: 80 })), "VALIDATION_ERROR");
+    test("the radius stays between 30 and 150 m and a missing lab is NOT_FOUND", async () => {
+      assert.equal(code(await w.facilities.laboratories.update(w.ids.lab, { geofence_radius_m: 120 })), "OK");
+      assert.equal(code(await w.facilities.laboratories.update(w.ids.lab, { geofence_radius_m: 20 })), "VALIDATION_ERROR");
+      assert.equal(code(await w.facilities.laboratories.update(w.ids.lab, { geofence_radius_m: 151 })), "VALIDATION_ERROR");
       assert.equal(code(await w.facilities.laboratories.update("00000000-0000-0000-0000-000000000000", { room_name: "x" })), "NOT_FOUND");
     });
 
@@ -34,9 +36,9 @@ describe("facilities: laboratories, workstations, schedules, rosters", { skip: d
       const a = await w.facilities.laboratories.create({ room_name: " Lab B ", location_lat: 7.1, location_lng: 125.1 });
       assert.ok(a.ok);
       assert.deepEqual([a.value.room_name, a.value.kiosk_id, a.value.geofence_radius_m, a.value.is_active, a.value.kiosk_last_seen_at], ["Lab B", null, 50, true, null]);
-      const b = await w.facilities.laboratories.create({ room_name: "Lab C", location_lat: 7.2, location_lng: 125.2, kiosk_id: "lab-3", geofence_radius_m: 30 });
-      assert.ok(b.ok && b.value.kiosk_id === "lab-3" && b.value.geofence_radius_m === 30);
-      assert.equal(code(await w.facilities.laboratories.create({ room_name: "Bad", location_lat: 1, location_lng: 1, geofence_radius_m: 99 })), "VALIDATION_ERROR");
+      const b = await w.facilities.laboratories.create({ room_name: "Lab C", location_lat: 7.2, location_lng: 125.2, kiosk_id: "lab-3", geofence_radius_m: 100 });
+      assert.ok(b.ok && b.value.kiosk_id === "lab-3" && b.value.geofence_radius_m === 100);
+      assert.equal(code(await w.facilities.laboratories.create({ room_name: "Bad", location_lat: 1, location_lng: 1, geofence_radius_m: 155 })), "VALIDATION_ERROR");
     });
 
     test("assigning a kiosk that another lab holds moves it; unassigning leaves the lab without one", async () => {
@@ -179,7 +181,7 @@ describe("facilities: laboratories, workstations, schedules, rosters", { skip: d
     test("replace stores only active students; an empty list is rejected", async () => {
       const r = await w.facilities.rosters.replace(w.ids.cs101, custodian(), [w.ids.ana, w.ids.ben, w.ids.ana]);
       assert.ok(r.ok);
-      assert.deepEqual(r.value.map((s) => s.full_name), ["Reyes, Ana", "Santos, Ben"]);
+      assert.deepEqual(r.value.map((s) => s.full_name), ["Ana Reyes", "Ben Santos"]);
       const empty = await w.facilities.rosters.replace(w.ids.cs101, custodian(), []);
       assert.ok(!empty.ok && empty.error.code === "INVALID_ROSTER"); // every class keeps at least one student
       assert.equal((await w.facilities.rosters.get(w.ids.cs101, custodian()) as { ok: true; value: unknown[] }).value.length, 2);
