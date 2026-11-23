@@ -87,7 +87,7 @@ describe("listSessions, exportSessions, absences", { skip: dbSkip }, () => {
     await w.attendance.tap({ kioskId: "lab-1", rawUid: UIDS.ben, recordedAtMs: at("08:30").getTime() }); // kiosk clock 15 min fast: processed at 08:15, LATE, CLOCK_SKEW
     const rows = await w.attendance.exportSessions(instructor(), { schedule_id: w.ids.cs101 });
     assert.deepEqual(rows, [
-      { student_id: "S-2", full_name: "Santos, Ben", date: "2026-11-16", time_in: "08:15:00", time_out: null, pc_number: null, status: "PENDING_SEAT", result: "LATE", review_status: "NONE", notes: "CLOCK_SKEW" },
+      { student_id: "S-2", full_name: "Ben Santos", date: "2026-11-16", time_in: "08:15:00", time_out: null, pc_number: null, status: "PENDING_SEAT", result: "LATE", review_status: "NONE", notes: "CLOCK_SKEW" },
     ]);
   });
 
@@ -105,16 +105,16 @@ describe("listSessions, exportSessions, absences", { skip: dbSkip }, () => {
       await w.tapAt(UIDS.ana, "08:00");
       await w.tapAt(UIDS.ben, "08:45"); // ABSENT
       const r = await report("2026-11-16");
-      assert.deepEqual(names(r), ["Cruz, Carla:NO_TAP", "Santos, Ben:ABSENT_RESULT"]);
+      assert.deepEqual(names(r), ["Carla Cruz:NO_TAP", "Ben Santos:ABSENT_RESULT"]);
       assert.equal(r.date, "2026-11-16");
 
       // Ben breaks and returns: the re-entry copies ABSENT, still one row. If any session is not ABSENT he is not listed.
       const [s] = await w.sessionsOf(w.ids.ben);
       await db.query("UPDATE attendance_sessions SET status = 'COMPLETED', time_out = $2 WHERE id = $1", [s.id, at("09:00")]);
       await w.tapAt(UIDS.ben, "09:10");
-      assert.deepEqual(names(await report("2026-11-16")), ["Cruz, Carla:NO_TAP", "Santos, Ben:ABSENT_RESULT"]);
+      assert.deepEqual(names(await report("2026-11-16")), ["Carla Cruz:NO_TAP", "Ben Santos:ABSENT_RESULT"]);
       await w.attendance.setResult(instructor(), s.id, "LATE");
-      assert.deepEqual(names(await report("2026-11-16")), ["Cruz, Carla:NO_TAP"]);
+      assert.deepEqual(names(await report("2026-11-16")), ["Carla Cruz:NO_TAP"]);
     });
 
     test("the date defaults to today in LAB_TZ; a date on another weekday is rejected", async () => {

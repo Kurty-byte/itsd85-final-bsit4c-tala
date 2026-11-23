@@ -61,7 +61,7 @@ describe("REST API end to end (inject)", { skip: dbSkip }, () => {
 
   test("custodian creates a student, who must change the temporary password before anything else", async () => {
     const cust = await login("cust@t.test");
-    const created = await call(cust, "POST", "/api/v1/users", { full_name: "New, Student", email: "new@t.test", role: "STUDENT", student_id: "S-50" });
+    const created = await call(cust, "POST", "/api/v1/users", { f_name: "New", l_name: "Student", email: "new@t.test", role: "STUDENT", student_id: "S-50" });
     assert.equal(created.statusCode, 201);
     const { temporary_password } = created.json();
 
@@ -160,7 +160,7 @@ describe("REST API end to end (inject)", { skip: dbSkip }, () => {
     assert.match(String(res.headers["content-type"]), /^text\/csv/);
     const [head, row] = res.body.split("\r\n");
     assert.equal(head, "student_id,full_name,date,time_in,time_out,pc_number,status,result,review_status,notes");
-    assert.equal(row, 'S-1,"Reyes, Ana",2026-11-16,08:00:00,,,PENDING_SEAT,PRESENT,NONE,');
+    assert.equal(row, 'S-1,Ana Reyes,2026-11-16,08:00:00,,,PENDING_SEAT,PRESENT,NONE,');
   });
 
   test("instructors list only their classes; roster and absence report follow ownership", async () => {
@@ -230,10 +230,10 @@ describe("REST API end to end (inject)", { skip: dbSkip }, () => {
 
   test("custodian CSV import: 201 with passwords, or 422 with per-row errors", async () => {
     const cust = await login("cust@t.test");
-    const good = await api.app.inject({ method: "POST", url: "/api/v1/users/import", headers: { ...cust, "content-type": "text/csv" }, payload: "full_name,email,student_id\nA One,a1@t.test,S-70\n" });
+    const good = await api.app.inject({ method: "POST", url: "/api/v1/users/import", headers: { ...cust, "content-type": "text/csv" }, payload: "f_name,l_name,email,student_id\nA,One,a1@t.test,S-70\n" });
     assert.equal(good.statusCode, 201);
     assert.equal(good.json().created[0].email, "a1@t.test");
-    const bad = await api.app.inject({ method: "POST", url: "/api/v1/users/import", headers: { ...cust, "content-type": "text/csv" }, payload: "full_name,email,student_id\nB Two,nope,S-71\n" });
+    const bad = await api.app.inject({ method: "POST", url: "/api/v1/users/import", headers: { ...cust, "content-type": "text/csv" }, payload: "f_name,l_name,email,student_id\nB,Two,nope,S-71\n" });
     assert.equal(bad.statusCode, 422);
     assert.deepEqual([bad.json().error.code, bad.json().error.errors[0].row], ["IMPORT_INVALID", 2]);
   });
@@ -323,5 +323,47 @@ describe("REST API end to end (inject)", { skip: dbSkip }, () => {
         await live.app.close();
       }
     });
+  });
+
+  test("GET /api/v1/students directory is accessible to instructors and custodians only", async () => {
+    assert.equal((await call(await login("ana@t.test"), "GET", "/api/v1/students")).statusCode, 403);
+    const gilRes = await call(await login("gil@t.test"), "GET", "/api/v1/students?q=reyes");
+    assert.equal(gilRes.statusCode, 200);
+    assert.deepEqual(gilRes.json().items.map((u: { email: string }) => u.email), ["ana@t.test"]);
+    const custRes = await call(await login("cust@t.test"), "GET", "/api/v1/students?student_ids=S-2,S-3");
+    assert.equal(custRes.statusCode, 200);
+    assert.deepEqual(custRes.json().items.map((u: { student_id: string }) => u.student_id), ["S-3", "S-2"]);
+  });
+
+  test("HTTP manual fallbacks, reassign_pc, and enrollment batches endpoints", async () => {
+    const gil = await login("gil@t.test");
+    const cust = await login("cust@t.test");
+
+    const manual = await call(gil, "POST", "/api/v1/attendance-sessions/manual", { schedule_id: w.ids.cs101, user_id: w.ids.ana });
+    assert.equal(manual.statusCode, 201);
+    const sid = manual.json().id;
+
+    const seated = await call(gil, "PATCH", `/api/v1/attendance-sessions/${sid}`, { action: "manual_seat", workstation_id: w.pcs[0].id });
+    assert.equal(seated.statusCode, 200);
+    assert.equal(seated.json().status, "OCCUPIED");
+
+    const moved = await call(cust, "PATCH", `/api/v1/attendance-sessions/${sid}`, { action: "reassign_pc", workstation_id: w.pcs[1].id, mark_previous_maintenance: true });
+    assert.equal(moved.statusCode, 200);
+    assert.equal(moved.json().pc_number, 2);
+
+    const out = await call(gil, "PATCH", `/api/v1/attendance-sessions/${sid}`, { action: "manual_checkout" });
+    assert.equal(out.statusCode, 200);
+    assert.equal(out.json().status, "COMPLETED");
+
+    const batch = await call(cust, "POST", "/api/v1/enrollment-batches", {
+      name: "HTTP Batch",
+      csv: "f_name,l_name,email,student_id\nTest,Student,ts@t.test,S-99\n",
+    });
+    assert.equal(batch.statusCode, 201);
+    const bid = batch.json().batch.id;
+    assert.equal((await call(cust, "GET", `/api/v1/enrollment-batches/${bid}`)).statusCode, 200);
+    assert.equal((await call(cust, "PATCH", `/api/v1/enrollment-batches/${bid}`, { status: "ARCHIVED" })).statusCode, 200);
+    assert.equal((await call(cust, "POST", `/api/v1/enrollment-batches/${bid}/enroll-schedules`, { schedule_ids: [w.ids.cs101] })).statusCode, 200);
+    assert.equal((await call(cust, "DELETE", `/api/v1/enrollment-batches/${bid}`)).statusCode, 204);
   });
 });

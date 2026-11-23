@@ -30,7 +30,7 @@ function sessionWhere(who: Principal, f: SessionFilters, tz: string) {
 const SESSION_SORT: Record<string, string> = {
   time_in: "s.time_in",
   time_out: "s.time_out",
-  student: "lower(u.full_name)",
+  student: "lower(u.l_name || ', ' || u.f_name || ' ' || coalesce(u.m_name, ''))",
   pc_number: "w.pc_number",
   subject: "sj.code",
   status: "s.status",
@@ -74,7 +74,7 @@ export async function exportSessions(deps: AttendanceDeps, who: Principal, f: Om
      JOIN users u ON u.id = s.user_id
      JOIN class_schedules cs ON cs.id = s.schedule_id
      LEFT JOIN workstations w ON w.id = s.workstation_id
-     ${where} ORDER BY s.time_in, u.full_name`,
+     ${where} ORDER BY s.time_in, lower(u.l_name), lower(u.f_name)`,
     params,
   );
   return rows;
@@ -82,7 +82,16 @@ export async function exportSessions(deps: AttendanceDeps, who: Principal, f: Om
 
 export interface AbsenceReport {
   date: string;
-  absent: { user_id: string; full_name: string; student_id: string | null; reason: "NO_TAP" | "ABSENT_RESULT" }[];
+  absent: {
+    user_id: string;
+    f_name: string;
+    m_name: string | null;
+    l_name: string;
+    suffix: string | null;
+    full_name: string;
+    student_id: string | null;
+    reason: "NO_TAP" | "ABSENT_RESULT";
+  }[];
 }
 
 /** FR-14: roster students with no session that day, plus students whose sessions that day are all ABSENT. */
@@ -97,14 +106,16 @@ export async function absences(deps: AttendanceDeps, who: Principal, scheduleId:
   const sessionsThatDay = `SELECT 1 FROM attendance_sessions s WHERE s.schedule_id = $1 AND s.user_id = u.id
     AND s.time_in >= $2::date::timestamp AT TIME ZONE $3 AND s.time_in < ($2::date + 1)::timestamp AT TIME ZONE $3`;
   const { rows } = await deps.db.query<AbsenceReport["absent"][number]>(
-    `SELECT u.id AS user_id, u.full_name, u.student_id, 'NO_TAP' AS reason
-     FROM class_enrollments e JOIN users u ON u.id = e.user_id
-     WHERE e.schedule_id = $1 AND NOT EXISTS (${sessionsThatDay})
-     UNION ALL
-     SELECT u.id, u.full_name, u.student_id, 'ABSENT_RESULT'
-     FROM users u
-     WHERE EXISTS (${sessionsThatDay}) AND NOT EXISTS (${sessionsThatDay} AND s.result <> 'ABSENT')
-     ORDER BY full_name`,
+    `SELECT * FROM (
+       SELECT u.id AS user_id, u.f_name, u.m_name, u.l_name, u.suffix, u.full_name, u.student_id, 'NO_TAP' AS reason
+       FROM class_enrollments e JOIN users u ON u.id = e.user_id
+       WHERE e.schedule_id = $1 AND NOT EXISTS (${sessionsThatDay})
+       UNION ALL
+       SELECT u.id, u.f_name, u.m_name, u.l_name, u.suffix, u.full_name, u.student_id, 'ABSENT_RESULT'
+       FROM users u
+       WHERE EXISTS (${sessionsThatDay}) AND NOT EXISTS (${sessionsThatDay} AND s.result <> 'ABSENT')
+     ) q
+     ORDER BY lower(l_name), lower(f_name), lower(coalesce(m_name, '')), user_id`,
     [scheduleId, day.day, deps.labTz],
   );
   return ok({ date: day.day, absent: rows });

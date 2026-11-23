@@ -24,12 +24,28 @@ const ListQuery = Type.Object({
   export: Type.Optional(Type.Literal("csv")),
 });
 
+const ManualCheckInBody = Type.Object({
+  schedule_id: Uuid,
+  user_id: Uuid,
+  workstation_id: Type.Optional(Type.Union([Uuid, Type.Null()])),
+});
+
 // One flat body, checked per action below: a oneOf schema would let ajv's removeAdditional strip fields of the other branches.
 const ActionBody = Type.Object({
-  action: Type.Union([Type.Literal("claim_seat"), Type.Literal("remote_timeout"), Type.Literal("instructor_review"), Type.Literal("set_result")]),
+  action: Type.Union([
+    Type.Literal("claim_seat"),
+    Type.Literal("remote_timeout"),
+    Type.Literal("instructor_review"),
+    Type.Literal("set_result"),
+    Type.Literal("manual_seat"),
+    Type.Literal("manual_checkout"),
+    Type.Literal("reassign_pc"),
+  ]),
   qr_token: Type.Optional(Type.String({ minLength: 1, maxLength: 64 })),
   lat: Type.Optional(Lat),
   lng: Type.Optional(Lng),
+  workstation_id: Type.Optional(Uuid),
+  mark_previous_maintenance: Type.Optional(Type.Boolean()),
   review_status: Type.Optional(Type.Union([Type.Literal("APPROVED"), Type.Literal("REJECTED")])),
   result: Type.Optional(Type.Union([Type.Literal("PRESENT"), Type.Literal("LATE"), Type.Literal("ABSENT")])),
 });
@@ -48,6 +64,9 @@ const ACTION_ROLES: Record<Static<typeof ActionBody>["action"], Role[]> = {
   remote_timeout: ["STUDENT"],
   instructor_review: ["INSTRUCTOR", "CUSTODIAN"],
   set_result: ["INSTRUCTOR"],
+  manual_seat: ["INSTRUCTOR", "CUSTODIAN"],
+  manual_checkout: ["INSTRUCTOR", "CUSTODIAN"],
+  reassign_pc: ["INSTRUCTOR", "CUSTODIAN"],
 };
 
 export const attendanceSessionRoutes: FastifyPluginAsync<{ services: Services }> = async (app, { services: { attendance } }) => {
@@ -65,6 +84,21 @@ export const attendanceSessionRoutes: FastifyPluginAsync<{ services: Services }>
       }
       return attendance.listSessions(req.principal, { ...filters, limit, offset });
     },
+  );
+
+  app.post<{ Body: Static<typeof ManualCheckInBody> }>(
+    "/api/v1/attendance-sessions/manual",
+    { preHandler: app.requireRole("INSTRUCTOR", "CUSTODIAN"), schema: { body: ManualCheckInBody } },
+    async (req, reply) =>
+      respond(
+        reply,
+        await attendance.manualCheckIn(req.principal, {
+          scheduleId: req.body.schedule_id,
+          userId: req.body.user_id,
+          workstationId: req.body.workstation_id,
+        }),
+        201,
+      ),
   );
 
   app.post<{ Body: Static<typeof BulkBody> }>("/api/v1/attendance-sessions/bulk", { preHandler: app.authenticate, schema: { body: BulkBody } }, async (req, reply) => {
@@ -103,6 +137,20 @@ export const attendanceSessionRoutes: FastifyPluginAsync<{ services: Services }>
         case "set_result":
           if (!b.result) return sendFailure(reply, { code: "BAD_REQUEST", message: "set_result needs result" });
           return respond(reply, await attendance.setResult(who, id, b.result));
+        case "manual_seat":
+          if (!b.workstation_id) return sendFailure(reply, { code: "BAD_REQUEST", message: "manual_seat needs workstation_id" });
+          return respond(reply, await attendance.manualSeat(who, id, b.workstation_id));
+        case "manual_checkout":
+          return respond(reply, await attendance.manualCheckout(who, id));
+        case "reassign_pc":
+          if (!b.workstation_id) return sendFailure(reply, { code: "BAD_REQUEST", message: "reassign_pc needs workstation_id" });
+          return respond(
+            reply,
+            await attendance.reassignPc(who, id, {
+              workstationId: b.workstation_id,
+              markPreviousMaintenance: b.mark_previous_maintenance,
+            }),
+          );
       }
     },
   );

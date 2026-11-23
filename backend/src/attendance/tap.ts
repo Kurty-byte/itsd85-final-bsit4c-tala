@@ -92,15 +92,15 @@ async function tapInTx(deps: AttendanceDeps, c: pg.PoolClient, input: TapInput):
 
   // FOR UPDATE serializes one student's concurrent taps.
   const user = (
-    await c.query<{ id: string; full_name: string; role: string; is_active: boolean; rfid_blocked_at: Date | null }>(
-      "SELECT id, full_name, role, is_active, rfid_blocked_at FROM users WHERE rfid_uid_hash = $1 FOR UPDATE",
+    await c.query<{ id: string; f_name: string; l_name: string; role: string; is_active: boolean; rfid_blocked_at: Date | null }>(
+      "SELECT id, f_name, l_name, role, is_active, rfid_blocked_at FROM users WHERE rfid_uid_hash = $1 FOR UPDATE",
       [uidHash],
     )
   ).rows[0];
 
   if (!lab.is_active) return done(acks.noSchedule("LAB INACTIVE"));
   if (!user) return done(acks.invalidCard("UNKNOWN CARD"));
-  const name = shortName(user.full_name);
+  const name = shortName(user);
   if (!user.is_active) return done(acks.invalidCard("ACCOUNT INACTIVE", name));
   if (user.role !== "STUDENT") return done(acks.invalidCard("NOT A STUDENT", name));
   if (user.rfid_blocked_at) return done(acks.invalidCard("CARD BLOCKED", name));
@@ -172,17 +172,7 @@ async function tapInTx(deps: AttendanceDeps, c: pg.PoolClient, input: TapInput):
       if (!cls.on_roster) return done(acks.noSchedule("NOT ON ROSTER", name));
 
       // Re-entry keeps the day's first result: a restroom break must not turn into LATE or ABSENT.
-      const first = (
-        await c.query<{ result: AttendanceResult }>(
-          `SELECT result FROM attendance_sessions
-           WHERE user_id = $1 AND schedule_id = $2
-             AND time_in >= (($3::timestamptz AT TIME ZONE $4)::date)::timestamp AT TIME ZONE $4
-             AND time_in < ((($3::timestamptz AT TIME ZONE $4)::date + 1)::timestamp AT TIME ZONE $4)
-           ORDER BY time_in LIMIT 1`,
-          [user.id, cls.id, t, labTz],
-        )
-      ).rows[0];
-      const result = first?.result ?? classify(t, cls.start_at);
+      const result = (await reentryResult(c, user.id, cls.id, t, labTz)) ?? classify(t, cls.start_at);
 
       const notes: string[] = [];
       if (skewed) notes.push("CLOCK_SKEW");
@@ -200,9 +190,24 @@ async function tapInTx(deps: AttendanceDeps, c: pg.PoolClient, input: TapInput):
 }
 
 /** SPEC rule 12: PRESENT up to start + 10 min, LATE up to start + 30 min, ABSENT after. */
-function classify(t: Date, startAt: Date): AttendanceResult {
+export function classify(t: Date, startAt: Date): AttendanceResult {
   const late = (t.getTime() - startAt.getTime()) / MIN;
   return late <= 10 ? "PRESENT" : late <= 30 ? "LATE" : "ABSENT";
+}
+
+/** Looks up the student's first session result for this class today in `labTz` (so breaks/re-entries keep it). */
+export async function reentryResult(c: pg.PoolClient, userId: string, scheduleId: string, t: Date, labTz: string): Promise<AttendanceResult | null> {
+  const first = (
+    await c.query<{ result: AttendanceResult }>(
+      `SELECT result FROM attendance_sessions
+       WHERE user_id = $1 AND schedule_id = $2
+         AND time_in >= (($3::timestamptz AT TIME ZONE $4)::date)::timestamp AT TIME ZONE $4
+         AND time_in < ((($3::timestamptz AT TIME ZONE $4)::date + 1)::timestamp AT TIME ZONE $4)
+       ORDER BY time_in LIMIT 1`,
+      [userId, scheduleId, t, labTz],
+    )
+  ).rows[0];
+  return first?.result ?? null;
 }
 
 async function releasePc(c: pg.PoolClient, workstationId: string, events: LiveEvent[]) {

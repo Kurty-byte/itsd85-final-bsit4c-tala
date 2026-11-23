@@ -17,8 +17,8 @@ test("haversine: ~40 m is inside a 50 m fence, ~60 m is outside", () => {
 
 test("round2 keeps two decimals", () => assert.equal(round2(12.34567), 12.35));
 
-test("shortName fits an LCD and handles both name orders", () => {
-  assert.equal(shortName("Velasco, Kurt"), "Velasco, K.");
-  assert.equal(shortName("Kurt Velasco"), "Velasco, K.");
-  assert.equal(shortName("Prince"), "Prince");
+test("shortName fits an LCD using structured l_name and f_name initial", () => {
+  assert.equal(shortName({ l_name: "Velasco", f_name: "Kurt" }), "Velasco, K.");
+  assert.equal(shortName({ l_name: "Dela Cruz", f_name: "Juan" }), "Dela Cruz, J.");
+  assert.equal(shortName({ l_name: "Prince", f_name: "" }), "Prince");
 });
