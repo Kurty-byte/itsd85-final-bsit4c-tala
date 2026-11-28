@@ -44,6 +44,7 @@ test("topics that are not a kiosk tap topic are ignored", async () => {
   assert.equal(await handleTapMessage(attendance, "other/topic", payload({})), null);
 });
 
+const custP = { id: "c1", role: "CUSTODIAN" as const };
 const enrollCalls: unknown[][] = [];
 const enrollDeps = (
   owner: { id: string; f_name: string; l_name: string; full_name: string } | null,
@@ -53,7 +54,7 @@ const enrollDeps = (
   findOwner: async () => owner,
   getUser: async () => null,
   bindRfid: async () => fail("NOT_FOUND", "not mocked"),
-  getArmed: () => (status === "NOT_LISTENING" ? undefined : { mode: "SINGLE" }),
+  getArmed: () => (status === "NOT_LISTENING" ? undefined : { by: custP, mode: "SINGLE" }),
   read: (...args) => (enrollCalls.push(args), status),
   sendCardTapped: () => {},
   slideTimer: () => {},
@@ -99,12 +100,13 @@ test("BULK enroll mode auto-binds atomically, slides timer, and rejects duplicat
     is_active: true,
     must_change_password: false,
     created_at: new Date().toISOString(),
+    sections: [],
   };
   let slid = 0;
   const boundEvents: unknown[] = [];
   const res = await handleEnrollMessage(
     enrollDeps(null, "UID_SENT", {
-      getArmed: () => ({ mode: "BULK", targetUserId: "u2", replace: false }),
+      getArmed: () => ({ by: custP, mode: "BULK", targetUserId: "u2", replace: false }),
       getUser: async () => target,
       bindRfid: async () => ok({ ...target, has_rfid: true }),
       slideTimer: () => { slid++; },
@@ -121,7 +123,7 @@ test("BULK enroll mode auto-binds atomically, slides timer, and rejects duplicat
 
   const dup = await handleEnrollMessage(
     enrollDeps({ id: "u1", f_name: "Ana", l_name: "Reyes", full_name: "Ana Reyes" }, "UID_SENT", {
-      getArmed: () => ({ mode: "BULK", targetUserId: "u2" }),
+      getArmed: () => ({ by: custP, mode: "BULK", targetUserId: "u2" }),
     }),
     "tala/kiosk/lab-1/enroll",
     payload({}),
@@ -130,7 +132,7 @@ test("BULK enroll mode auto-binds atomically, slides timer, and rejects duplicat
 
   const confirm = await handleEnrollMessage(
     enrollDeps(null, "UID_SENT", {
-      getArmed: () => ({ mode: "BULK", targetUserId: "u2", replace: false }),
+      getArmed: () => ({ by: custP, mode: "BULK", targetUserId: "u2", replace: false }),
       getUser: async () => ({ ...target, has_rfid: true }),
     }),
     "tala/kiosk/lab-1/enroll",

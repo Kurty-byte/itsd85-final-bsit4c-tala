@@ -1,4 +1,5 @@
 import { randomBytes } from "node:crypto";
+import { recordAudit } from "../audit/record.js";
 import type { Db } from "../db/pool.js";
 import { isUniqueViolation, tx } from "../db/tx.js";
 import type { Events } from "../shared/events.js";
@@ -22,6 +23,7 @@ export function createWorkstations({ db, events }: { db: Db; events: Events }) {
 
   return {
     async list(f: { lab_id?: string; status?: string; principal: Principal; limit: number; offset: number }) {
+      if (f.principal.role === "ADMIN") return { items: [], total: 0 };
       const where: string[] = [];
       const params: unknown[] = [];
       if (f.lab_id) where.push(`lab_id = $${params.push(f.lab_id)}`);
@@ -51,14 +53,25 @@ export function createWorkstations({ db, events }: { db: Db; events: Events }) {
       return { items: rows.rows.map((r) => publicShape(r, includeFor(r.lab_id))), total: total.rows[0].n };
     },
 
-    async create(input: { lab_id: string; pc_number: number }): Promise<Result<Workstation, Failure>> {
+    async create(who: Principal, input: { lab_id: string; pc_number: number }): Promise<Result<Workstation, Failure>> {
       try {
-        const { rows } = await db.query<Workstation & { qr_token: string }>(
-          "INSERT INTO workstations (lab_id, pc_number, qr_token) VALUES ($1, $2, $3) RETURNING id, lab_id, pc_number, status, qr_token",
-          [input.lab_id, input.pc_number, newToken()],
-        );
-        announce(rows[0]);
-        return ok(publicShape(rows[0], true));
+        const result = await tx(db, async (c) => {
+          const { rows } = await c.query<Workstation & { qr_token: string }>(
+            "INSERT INTO workstations (lab_id, pc_number, qr_token) VALUES ($1, $2, $3) RETURNING id, lab_id, pc_number, status, qr_token",
+            [input.lab_id, input.pc_number, newToken()],
+          );
+          const room = (await c.query<{ room_name: string }>("SELECT room_name FROM laboratories WHERE id = $1", [input.lab_id])).rows[0]?.room_name ?? input.lab_id;
+          await recordAudit(c, who, {
+            action: "WORKSTATION_CREATED",
+            target_type: "workstation",
+            target_id: rows[0].id,
+            target_label: `${room} · PC ${rows[0].pc_number}`,
+            details: { after: { pc_number: rows[0].pc_number, status: rows[0].status } },
+          });
+          return ok(rows[0]);
+        });
+        if (result.ok) announce(result.value);
+        return result.ok ? ok(publicShape(result.value, true)) : result;
       } catch (err) {
         if (isUniqueViolation(err)) return fail("PC_NUMBER_TAKEN", "pc_number already exists in this laboratory");
         if ((err as { code?: string }).code === "23503") return fail("NOT_FOUND", "laboratory not found");
@@ -66,10 +79,15 @@ export function createWorkstations({ db, events }: { db: Db; events: Events }) {
       }
     },
 
-    async update(id: string, patch: WorkstationPatch): Promise<Result<Workstation, Failure>> {
+    async update(who: Principal, id: string, patch: WorkstationPatch): Promise<Result<Workstation, Failure>> {
       try {
         const result = await tx(db, async (c) => {
-          const cur = (await c.query<Workstation>("SELECT id, lab_id, pc_number, status FROM workstations WHERE id = $1 FOR UPDATE", [id])).rows[0];
+          const cur = (
+            await c.query<Workstation & { room_name: string }>(
+              "SELECT w.id, w.lab_id, w.pc_number, w.status, l.room_name FROM workstations w JOIN laboratories l ON l.id = w.lab_id WHERE w.id = $1 FOR UPDATE OF w",
+              [id],
+            )
+          ).rows[0];
           if (!cur) return fail("NOT_FOUND", "workstation not found");
           // Flipping an OCCUPIED PC by hand would strand the student's session on a PC marked free.
           if (patch.status !== undefined && cur.status === "OCCUPIED") return fail("WORKSTATION_IN_USE", "PC is occupied");
@@ -78,12 +96,35 @@ export function createWorkstations({ db, events }: { db: Db; events: Events }) {
           if (patch.status !== undefined) sets.push(`status = $${params.push(patch.status)}`);
           if (patch.pc_number !== undefined) sets.push(`pc_number = $${params.push(patch.pc_number)}`);
           if (patch.regenerate_qr) sets.push(`qr_token = $${params.push(newToken())}`);
-          if (!sets.length) return ok({ ...cur, qr_token: undefined } as Workstation);
+          if (!sets.length) return ok({ id: cur.id, lab_id: cur.lab_id, pc_number: cur.pc_number, status: cur.status } as Workstation);
           const { rows } = await c.query<Workstation & { qr_token: string }>(
             `UPDATE workstations SET ${sets.join(", ")} WHERE id = $${params.push(id)} RETURNING id, lab_id, pc_number, status, qr_token`,
             params,
           );
-          return ok(publicShape(rows[0], true));
+          const after = rows[0];
+          const label = `${cur.room_name} · PC ${after.pc_number}`;
+          if (patch.regenerate_qr && patch.status === undefined && patch.pc_number === undefined) {
+            await recordAudit(c, who, {
+              action: "QR_ROTATED",
+              target_type: "workstation",
+              target_id: id,
+              target_label: label,
+              details: { rotated: 1 },
+            });
+          } else {
+            const beforeObj: Record<string, unknown> = {};
+            const afterObj: Record<string, unknown> = {};
+            if (patch.status !== undefined && cur.status !== after.status) { beforeObj.status = cur.status; afterObj.status = after.status; }
+            if (patch.pc_number !== undefined && cur.pc_number !== after.pc_number) { beforeObj.pc_number = cur.pc_number; afterObj.pc_number = after.pc_number; }
+            await recordAudit(c, who, {
+              action: "WORKSTATION_UPDATED",
+              target_type: "workstation",
+              target_id: id,
+              target_label: label,
+              details: { before: beforeObj, after: afterObj, ...(patch.regenerate_qr ? { rotated: 1 } : {}) },
+            });
+          }
+          return ok(publicShape(after, true));
         });
         if (result.ok) announce(result.value, { qr_rotated: Boolean(patch.regenerate_qr) });
         return result;
@@ -93,22 +134,36 @@ export function createWorkstations({ db, events }: { db: Db; events: Events }) {
       }
     },
 
-    async remove(id: string): Promise<Result<null, Failure>> {
+    async remove(who: Principal, id: string): Promise<Result<null, Failure>> {
       try {
-        const { rows } = await db.query<{ status: string }>("DELETE FROM workstations WHERE id = $1 AND status <> 'OCCUPIED' RETURNING status", [id]);
-        if (rows.length) return ok(null);
-        const exists = await db.query("SELECT 1 FROM workstations WHERE id = $1", [id]);
-        return exists.rowCount ? fail("WORKSTATION_IN_USE", "PC is occupied") : fail("NOT_FOUND", "workstation not found");
+        return await tx(db, async (c) => {
+          const cur = (
+            await c.query<{ status: string; pc_number: number; room_name: string }>(
+              "SELECT w.status, w.pc_number, l.room_name FROM workstations w JOIN laboratories l ON l.id = w.lab_id WHERE w.id = $1 FOR UPDATE OF w",
+              [id],
+            )
+          ).rows[0];
+          if (!cur) return fail("NOT_FOUND", "workstation not found");
+          if (cur.status === "OCCUPIED") return fail("WORKSTATION_IN_USE", "PC is occupied");
+          await c.query("DELETE FROM workstations WHERE id = $1", [id]);
+          await recordAudit(c, who, {
+            action: "WORKSTATION_DELETED",
+            target_type: "workstation",
+            target_id: id,
+            target_label: `${cur.room_name} · PC ${cur.pc_number}`,
+          });
+          return ok(null);
+        });
       } catch (err) {
         if ((err as { code?: string }).code === "23503") return fail("HAS_HISTORY", "PC has attendance history; set it to MAINTENANCE instead");
         throw err;
       }
     },
 
-    async bulkRotateQr(input: { lab_id: string; workstation_ids?: string[] }): Promise<Result<{ items: Workstation[]; rotated: number }, Failure>> {
+    async bulkRotateQr(who: Principal, input: { lab_id: string; workstation_ids?: string[] }): Promise<Result<{ items: Workstation[]; rotated: number }, Failure>> {
       const result = await tx(db, async (c) => {
-        const lab = await c.query("SELECT 1 FROM laboratories WHERE id = $1", [input.lab_id]);
-        if (!lab.rowCount) return fail("NOT_FOUND", "laboratory not found");
+        const lab = (await c.query<{ room_name: string }>("SELECT room_name FROM laboratories WHERE id = $1", [input.lab_id])).rows[0];
+        if (!lab) return fail("NOT_FOUND", "laboratory not found");
 
         let targetIds: string[];
         if (input.workstation_ids !== undefined) {
@@ -141,6 +196,13 @@ export function createWorkstations({ db, events }: { db: Db; events: Events }) {
           [targetIds, tokens],
         );
         const items = rows.sort((a, b) => a.pc_number - b.pc_number).map((r) => publicShape(r, true));
+        await recordAudit(c, who, {
+          action: "QR_ROTATED",
+          target_type: "laboratory",
+          target_id: input.lab_id,
+          target_label: lab.room_name,
+          details: { rotated: items.length },
+        });
         return ok({ items, rotated: items.length });
       });
       if (result.ok) {

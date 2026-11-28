@@ -4,7 +4,8 @@ import type { Services } from "../deps.js";
 import { respond, sendFailure } from "../errors.js";
 import { BulkIds, IdParams, Order, Page, sortKeys, Uuid } from "../schemas.js";
 
-const Role = Type.Union([Type.Literal("STUDENT"), Type.Literal("INSTRUCTOR")]);
+const Role = Type.Union([Type.Literal("STUDENT"), Type.Literal("INSTRUCTOR"), Type.Literal("CUSTODIAN"), Type.Literal("ADMIN")]);
+const ImportRole = Type.Union([Type.Literal("STUDENT"), Type.Literal("INSTRUCTOR")]);
 const Fields = {
   f_name: Type.String({ minLength: 1, maxLength: 80 }),
   m_name: Type.Union([Type.String({ maxLength: 80 }), Type.Null()]),
@@ -50,11 +51,12 @@ const ResolveBody = Type.Object({
 });
 const BulkBody = Type.Object({ action: Type.Union([Type.Literal("activate"), Type.Literal("deactivate"), Type.Literal("delete")]), ids: BulkIds });
 const RfidBody = Type.Object({ rfid_uid: Type.String({ minLength: 1, maxLength: 20 }) });
-const ImportQuery = Type.Object({ role: Type.Optional(Role) });
+const ImportQuery = Type.Object({ role: Type.Optional(ImportRole) });
 
 export const userRoutes: FastifyPluginAsync<{ services: Services }> = async (app, { services: { identity } }) => {
   const users = identity.users;
   const custodian = { preHandler: app.requireRole("CUSTODIAN") };
+  const userManager = { preHandler: app.requireRole("CUSTODIAN", "ADMIN") };
   const staff = { preHandler: app.requireRole("INSTRUCTOR", "CUSTODIAN") };
 
   app.get<{ Querystring: Static<typeof DirectoryQuery> }>("/api/v1/students", { ...staff, schema: { querystring: DirectoryQuery } }, (req) => {
@@ -70,29 +72,29 @@ export const userRoutes: FastifyPluginAsync<{ services: Services }> = async (app
     return respond(reply, await users.resolveStudents(req.body));
   });
 
-  app.get<{ Querystring: Static<typeof ListQuery> }>("/api/v1/users", { ...custodian, schema: { querystring: ListQuery } }, (req) => {
+  app.get<{ Querystring: Static<typeof ListQuery> }>("/api/v1/users", { ...userManager, schema: { querystring: ListQuery } }, (req) => {
     const { student_ids, ...rest } = req.query;
     const ids = student_ids?.split(",").map((s) => s.trim()).filter(Boolean).slice(0, 200);
-    return users.list({ ...rest, ...(ids ? { student_ids: ids } : {}) });
+    return users.list(req.principal, { ...rest, ...(ids ? { student_ids: ids } : {}) });
   });
 
   app.post<{ Body: Static<typeof BulkBody> }>("/api/v1/users/bulk", { ...custodian, schema: { body: BulkBody } }, async (req, reply) => {
-    const r = await users.bulk(req.body.action, req.body.ids);
+    const r = await users.bulk(req.principal, req.body.action, req.body.ids);
     return r.ok ? reply.send({ count: r.value.length }) : sendFailure(reply, r.error);
   });
 
-  app.post<{ Body: Static<typeof CreateBody> }>("/api/v1/users", { ...custodian, schema: { body: CreateBody } }, async (req, reply) =>
-    respond(reply, await users.create(req.body), 201),
+  app.post<{ Body: Static<typeof CreateBody> }>("/api/v1/users", { ...userManager, schema: { body: CreateBody } }, async (req, reply) =>
+    respond(reply, await users.create(req.principal, req.body), 201),
   );
 
   app.patch<{ Params: Static<typeof IdParams>; Body: Static<typeof PatchBody> }>(
     "/api/v1/users/:id",
-    { ...custodian, schema: { params: IdParams, body: PatchBody } },
-    async (req, reply) => respond(reply, await users.update(req.params.id, req.body)),
+    { ...userManager, schema: { params: IdParams, body: PatchBody } },
+    async (req, reply) => respond(reply, await users.update(req.principal, req.params.id, req.body)),
   );
 
-  app.delete<{ Params: Static<typeof IdParams> }>("/api/v1/users/:id", { ...custodian, schema: { params: IdParams } }, async (req, reply) =>
-    respond(reply, await users.remove(req.params.id), 204),
+  app.delete<{ Params: Static<typeof IdParams> }>("/api/v1/users/:id", { ...userManager, schema: { params: IdParams } }, async (req, reply) =>
+    respond(reply, await users.remove(req.principal, req.params.id), 204),
   );
 
   // CSV arrives as text/csv (or JSON { csv, role? }); the 1 MB limit is far above the 500-row cap.
@@ -107,7 +109,7 @@ export const userRoutes: FastifyPluginAsync<{ services: Services }> = async (app
         return sendFailure(reply, { code: "BAD_REQUEST", message: "role must be STUDENT or INSTRUCTOR" });
       }
       if (typeof csv !== "string" || !csv.trim()) return sendFailure(reply, { code: "BAD_REQUEST", message: "send the CSV as text/csv or JSON { csv }" });
-      const r = role === "INSTRUCTOR" ? await identity.importInstructors(csv) : await identity.importStudents(csv);
+      const r = role === "INSTRUCTOR" ? await identity.importInstructors(req.principal, csv) : await identity.importStudents(req.principal, csv);
       if (r.ok) return reply.code(201).send({ created: r.created });
       return sendFailure(reply, { code: "IMPORT_INVALID", message: "import rejected, nothing was created", details: { errors: r.errors } });
     },
@@ -116,19 +118,19 @@ export const userRoutes: FastifyPluginAsync<{ services: Services }> = async (app
   app.post<{ Params: Static<typeof IdParams>; Body: Static<typeof RfidBody> }>(
     "/api/v1/users/:id/rfid",
     { ...custodian, schema: { params: IdParams, body: RfidBody } },
-    async (req, reply) => respond(reply, await users.bindRfid(req.params.id, req.body.rfid_uid)),
+    async (req, reply) => respond(reply, await users.bindRfid(req.principal, req.params.id, req.body.rfid_uid)),
   );
   app.delete<{ Params: Static<typeof IdParams> }>("/api/v1/users/:id/rfid", { ...custodian, schema: { params: IdParams } }, async (req, reply) =>
-    respond(reply, await users.unbindRfid(req.params.id)),
+    respond(reply, await users.unbindRfid(req.principal, req.params.id)),
   );
   app.post<{ Params: Static<typeof IdParams> }>("/api/v1/users/:id/rfid/block", { ...custodian, schema: { params: IdParams } }, async (req, reply) =>
-    respond(reply, await users.setBlocked(req.params.id, true)),
+    respond(reply, await users.setBlocked(req.principal, req.params.id, true)),
   );
   app.delete<{ Params: Static<typeof IdParams> }>("/api/v1/users/:id/rfid/block", { ...custodian, schema: { params: IdParams } }, async (req, reply) =>
-    respond(reply, await users.setBlocked(req.params.id, false)),
+    respond(reply, await users.setBlocked(req.principal, req.params.id, false)),
   );
 
-  app.post<{ Params: Static<typeof IdParams> }>("/api/v1/users/:id/reset-password", { ...custodian, schema: { params: IdParams } }, async (req, reply) =>
-    respond(reply, await users.resetPassword(req.params.id)),
+  app.post<{ Params: Static<typeof IdParams> }>("/api/v1/users/:id/reset-password", { ...userManager, schema: { params: IdParams } }, async (req, reply) =>
+    respond(reply, await users.resetPassword(req.principal, req.params.id)),
   );
 };

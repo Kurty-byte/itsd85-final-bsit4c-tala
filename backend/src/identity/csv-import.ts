@@ -1,7 +1,9 @@
 import { parse } from "csv-parse/sync";
+import { recordAudit } from "../audit/record.js";
 import type { Db } from "../db/pool.js";
 import { tx } from "../db/tx.js";
 import { normalizeHeader } from "../shared/csv-headers.js";
+import type { Principal } from "../shared/principal.js";
 import { hashUid, normalizeUid } from "./rfid.js";
 import { generateTemporaryPassword, hashPassword } from "./passwords.js";
 import { fillGeneratedEmails, instructorEmailLocalBase } from "./student-email.js";
@@ -151,7 +153,7 @@ export type ImportResult =
  * All-or-nothing student import. `row` in errors is the line in the file, header = row 1,
  * so the first data row is row 2 (what a spreadsheet shows).
  */
-export async function importStudents(db: Db, rfidSecret: string, csv: string): Promise<ImportResult> {
+export async function importStudents(who: Principal, db: Db, rfidSecret: string, csv: string): Promise<ImportResult> {
   const parsed = parseStudentCsv(csv);
   if (!parsed.ok) return parsed;
   const rows = parsed.rows;
@@ -198,6 +200,7 @@ export async function importStudents(db: Db, rfidSecret: string, csv: string): P
         }
         created.push({ id: ins[0].id, full_name: ins[0].full_name, student_id: r.student_id, email: r.email!, temporary_password: r.temporary_password });
       }
+      await recordAudit(c, who, { action: "USERS_IMPORTED", details: { role: "STUDENT", count: created.length } });
     });
   } catch (err) {
     // A concurrent insert beat the pre-check: report it as a file error, nothing was imported.
@@ -208,7 +211,7 @@ export async function importStudents(db: Db, rfidSecret: string, csv: string): P
 }
 
 /** All-or-nothing instructor CSV import (`First Name, Middle Name, Last Name, Suffix, Email`; blank Email generated). */
-export async function importInstructors(db: Db, csv: string): Promise<ImportResult> {
+export async function importInstructors(who: Principal, db: Db, csv: string): Promise<ImportResult> {
   let records: Record<string, string>[];
   try {
     records = parse(csv, {
@@ -276,6 +279,7 @@ export async function importInstructors(db: Db, csv: string): Promise<ImportResu
         );
         created.push({ id: ins[0].id, full_name: ins[0].full_name, student_id: null, email: r.email!, temporary_password: r.temporary_password });
       }
+      await recordAudit(c, who, { action: "USERS_IMPORTED", details: { role: "INSTRUCTOR", count: created.length } });
     });
   } catch (err) {
     if ((err as { code?: string }).code === "23505") return { ok: false, errors: [{ row: 1, field: "file", message: "a value conflicts with an account created meanwhile; retry" }] };

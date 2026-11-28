@@ -32,17 +32,17 @@ export const laboratoryRoutes: FastifyPluginAsync<{ services: Services }> = asyn
 
   app.get("/api/v1/laboratories", custodian, () => facilities.laboratories.list());
 
-  // Any signed-in user: the student PWA needs the fence for its distance pre-check before a claim.
-  app.get("/api/v1/laboratories/geofence", { preHandler: app.authenticate }, () => facilities.laboratories.geofences());
+  // Student, instructor, and custodian: the student PWA needs the fence for its distance pre-check before a claim.
+  app.get("/api/v1/laboratories/geofence", { preHandler: app.requireRole("STUDENT", "INSTRUCTOR", "CUSTODIAN") }, () => facilities.laboratories.geofences());
 
   app.post<{ Body: Static<typeof CreateBody> }>("/api/v1/laboratories", { ...custodian, schema: { body: CreateBody } }, async (req, reply) =>
-    respond(reply, await facilities.laboratories.create(req.body), 201),
+    respond(reply, await facilities.laboratories.create(req.principal, req.body), 201),
   );
 
   app.post<{ Body: string | { csv?: string } }>("/api/v1/laboratories/import", custodian, async (req, reply) => {
     const csv = typeof req.body === "string" ? req.body : req.body?.csv;
     if (typeof csv !== "string" || !csv.trim()) return sendFailure(reply, { code: "BAD_REQUEST", message: "send the CSV as text/csv or JSON { csv }" });
-    const r = await facilities.laboratories.importCsv(csv);
+    const r = await facilities.laboratories.importCsv(req.principal, csv);
     if (r.ok) return reply.code(201).send({ created: r.created });
     return sendFailure(reply, { code: "IMPORT_INVALID", message: "import rejected, nothing was created", details: { errors: r.errors } });
   });
@@ -50,10 +50,10 @@ export const laboratoryRoutes: FastifyPluginAsync<{ services: Services }> = asyn
   app.patch<{ Params: Static<typeof IdParams>; Body: Static<typeof PatchBody> }>(
     "/api/v1/laboratories/:id",
     { ...custodian, schema: { params: IdParams, body: PatchBody } },
-    async (req, reply) => respond(reply, await facilities.laboratories.update(req.params.id, req.body)),
+    async (req, reply) => respond(reply, await facilities.laboratories.update(req.principal, req.params.id, req.body)),
   );
 
   app.delete<{ Params: Static<typeof IdParams> }>("/api/v1/laboratories/:id", { ...custodian, schema: { params: IdParams } }, async (req, reply) =>
-    respond(reply, await facilities.laboratories.remove(req.params.id), 204),
+    respond(reply, await facilities.laboratories.remove(req.principal, req.params.id), 204),
   );
 };

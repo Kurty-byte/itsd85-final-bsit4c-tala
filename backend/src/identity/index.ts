@@ -1,4 +1,5 @@
 import type { Db } from "../db/pool.js";
+import type { Principal } from "../shared/principal.js";
 import { createAuth } from "./auth.js";
 import { importInstructors, importStudents } from "./csv-import.js";
 import { createEnrollmentBatches } from "./enrollment-batches.js";
@@ -28,8 +29,8 @@ export function createIdentity(deps: { db: Db; rfidSecret: string }) {
   return {
     ...createAuth(deps.db),
     users: createUsers(deps),
-    importStudents: (csv: string) => importStudents(deps.db, deps.rfidSecret, csv),
-    importInstructors: (csv: string) => importInstructors(deps.db, csv),
+    importStudents: (who: Principal, csv: string) => importStudents(who, deps.db, deps.rfidSecret, csv),
+    importInstructors: (who: Principal, csv: string) => importInstructors(who, deps.db, csv),
     enrollmentBatches: createEnrollmentBatches(deps),
   };
 }

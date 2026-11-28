@@ -34,6 +34,14 @@ describe("listSessions, exportSessions, absences", { skip: dbSkip }, () => {
     assert.equal((await w.attendance.listSessions(custodian(), page)).total, 2);
   });
 
+  test("scoping: an ADMIN receives no sessions (defense in depth)", async () => {
+    await w.tapAt(UIDS.ana, "08:00");
+    const adminP = w.principal(w.ids.admin, "ADMIN");
+    assert.deepEqual(await w.attendance.listSessions(adminP, page), { items: [], total: 0 });
+    assert.deepEqual(await w.attendance.exportSessions(adminP, {}), []);
+    assert.deepEqual(await w.attendance.classesForLiveMap(adminP, "current"), { items: [], total: 0 });
+  });
+
   test("filters: active, schedule, workstation, date range in the lab time zone, and pagination", async () => {
     await w.tapAt(UIDS.ana, "08:00");
     const [a] = await w.sessionsOf(w.ids.ana);

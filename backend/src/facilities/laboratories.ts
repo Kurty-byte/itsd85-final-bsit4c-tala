@@ -1,10 +1,12 @@
 import { parse } from "csv-parse/sync";
+import { recordAudit } from "../audit/record.js";
 import type { Conn, Db } from "../db/pool.js";
 import { isUniqueViolation, tx } from "../db/tx.js";
 import { MAX_IMPORT_ROWS } from "../identity/csv-import.js";
 import type { ImportError } from "../identity/types.js";
 import { normalizeHeader } from "../shared/csv-headers.js";
 import type { KioskPresence } from "../shared/kiosk-presence.js";
+import type { Principal } from "../shared/principal.js";
 import { fail, ok, type Failure, type Result } from "../shared/result.js";
 import type { Laboratory, LaboratoryInput, LaboratoryPatch } from "./types.js";
 
@@ -106,7 +108,7 @@ export function createLaboratories(db: Db, presence?: KioskPresence) {
       return (await db.query<DbLabRow>(`${LIST_SQL} ORDER BY l.room_name`)).rows.map(withPresence);
     },
 
-    async create(input: LaboratoryInput): Promise<Result<Laboratory, Failure>> {
+    async create(who: Principal, input: LaboratoryInput): Promise<Result<Laboratory, Failure>> {
       try {
         return await tx(db, async (c) => {
           await ensureKiosk(c, input.kiosk_id, input.kiosk_name);
@@ -116,14 +118,29 @@ export function createLaboratories(db: Db, presence?: KioskPresence) {
              VALUES ($1, $2, $3, $4, COALESCE($5, 50), COALESCE($6, TRUE)) RETURNING id`,
             [input.kiosk_id ?? null, input.room_name.trim(), input.location_lat, input.location_lng, input.geofence_radius_m ?? null, input.is_active ?? null],
           );
-          return ok((await get(rows[0].id, c))!);
+          const created = (await get(rows[0].id, c))!;
+          await recordAudit(c, who, {
+            action: "LAB_CREATED",
+            target_type: "laboratory",
+            target_id: created.id,
+            target_label: created.room_name,
+            details: {
+              after: {
+                room_name: created.room_name,
+                kiosk_id: created.kiosk_id,
+                geofence_radius_m: created.geofence_radius_m,
+                is_active: created.is_active,
+              },
+            },
+          });
+          return ok(created);
         });
       } catch (err) {
         return dbFailure(err);
       }
     },
 
-    async update(id: string, patch: LaboratoryPatch): Promise<Result<Laboratory, Failure>> {
+    async update(who: Principal, id: string, patch: LaboratoryPatch): Promise<Result<Laboratory, Failure>> {
       const sets: string[] = [];
       const params: unknown[] = [];
       for (const col of EDITABLE) {
@@ -135,10 +152,32 @@ export function createLaboratories(db: Db, presence?: KioskPresence) {
             // Lock first: tx() commits a failure Result, so a missing lab must not have taken the kiosk from another one.
             const exists = await c.query<{ kiosk_id: string | null }>("SELECT kiosk_id FROM laboratories WHERE id = $1 FOR UPDATE", [id]);
             if (!exists.rowCount) return fail("NOT_FOUND", "laboratory not found");
+            const prev = (await get(id, c))!;
             const effectiveKiosk = patch.kiosk_id !== undefined ? patch.kiosk_id : exists.rows[0].kiosk_id;
             await ensureKiosk(c, effectiveKiosk, patch.kiosk_name);
             await takeKiosk(c, patch.kiosk_id, id);
             if (sets.length) await c.query(`UPDATE laboratories SET ${sets.join(", ")} WHERE id = $${params.push(id)}`, params);
+            const after = (await get(id, c))!;
+            const beforeObj: Record<string, unknown> = {};
+            const afterObj: Record<string, unknown> = {};
+            for (const col of EDITABLE) {
+              if (patch[col] !== undefined && prev[col] !== after[col]) {
+                beforeObj[col] = prev[col];
+                afterObj[col] = after[col];
+              }
+            }
+            if (patch.kiosk_name !== undefined && prev.kiosk_name !== after.kiosk_name) {
+              beforeObj.kiosk_name = prev.kiosk_name;
+              afterObj.kiosk_name = after.kiosk_name;
+            }
+            await recordAudit(c, who, {
+              action: "LAB_UPDATED",
+              target_type: "laboratory",
+              target_id: id,
+              target_label: after.room_name,
+              details: { before: beforeObj, after: afterObj },
+            });
+            return ok(after);
           }
           const lab = await get(id, c);
           return lab ? ok(lab) : fail("NOT_FOUND", "laboratory not found");
@@ -149,10 +188,10 @@ export function createLaboratories(db: Db, presence?: KioskPresence) {
     },
 
     /** Workstations cascade with the lab, so schedules and attendance history are checked first. */
-    async remove(id: string): Promise<Result<null, Failure>> {
+    async remove(who: Principal, id: string): Promise<Result<null, Failure>> {
       return tx(db, async (c) => {
-        const lab = await c.query("SELECT 1 FROM laboratories WHERE id = $1 FOR UPDATE", [id]);
-        if (!lab.rowCount) return fail("NOT_FOUND", "laboratory not found");
+        const lab = (await c.query<{ room_name: string }>("SELECT room_name FROM laboratories WHERE id = $1 FOR UPDATE", [id])).rows[0];
+        if (!lab) return fail("NOT_FOUND", "laboratory not found");
         const schedules = await c.query("SELECT 1 FROM class_schedules WHERE lab_id = $1 LIMIT 1", [id]);
         if (schedules.rowCount) return fail("LAB_HAS_SCHEDULES", "laboratory has class schedules; delete them or deactivate the lab instead");
         const history = await c.query("SELECT 1 FROM attendance_sessions s JOIN workstations w ON w.id = s.workstation_id WHERE w.lab_id = $1 LIMIT 1", [id]);
@@ -160,12 +199,18 @@ export function createLaboratories(db: Db, presence?: KioskPresence) {
         const requests = await c.query("SELECT 1 FROM room_use_requests WHERE lab_id = $1 LIMIT 1", [id]);
         if (requests.rowCount) return fail("HAS_HISTORY", "laboratory has room use request history; deactivate it instead");
         await c.query("DELETE FROM laboratories WHERE id = $1", [id]);
+        await recordAudit(c, who, {
+          action: "LAB_DELETED",
+          target_type: "laboratory",
+          target_id: id,
+          target_label: lab.room_name,
+        });
         return ok(null);
       });
     },
 
     /** All-or-nothing CSV import for laboratories. */
-    async importCsv(csv: string): Promise<{ ok: true; created: Laboratory[] } | { ok: false; errors: ImportError[] }> {
+    async importCsv(who: Principal, csv: string): Promise<{ ok: true; created: Laboratory[] } | { ok: false; errors: ImportError[] }> {
       let records: Record<string, string>[];
       try {
         records = parse(csv, {
@@ -250,6 +295,7 @@ export function createLaboratories(db: Db, presence?: KioskPresence) {
             );
             ids.push(ins[0].id);
           }
+          await recordAudit(c, who, { action: "LABS_IMPORTED", details: { count: ids.length } });
           return ids;
         });
         const fetched = (await db.query<DbLabRow>(`${LIST_SQL} WHERE l.id = ANY($1::uuid[])`, [createdIds])).rows;

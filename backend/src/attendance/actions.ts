@@ -1,4 +1,5 @@
 import type pg from "pg";
+import { recordAudit } from "../audit/record.js";
 import { bulk } from "../db/bulk.js";
 import { tx } from "../db/tx.js";
 import type { LiveEvent } from "../shared/events.js";
@@ -112,8 +113,8 @@ export function remoteTimeout(deps: AttendanceDeps, who: Principal, sessionId: s
 /** Owning instructor, or any custodian when `custodianAllowed`. */
 async function loadOwned(c: pg.PoolClient, who: Principal, sessionId: string, custodianAllowed: boolean) {
   const s = (
-    await c.query<{ status: string; instructor_id: string; workstation_id: string | null; lab_id: string; kiosk_id: string | null }>(
-      `SELECT s.status, cs.instructor_id, s.workstation_id, cs.lab_id, l.kiosk_id
+    await c.query<{ status: string; user_id: string; result: Result3; instructor_id: string; workstation_id: string | null; lab_id: string; kiosk_id: string | null }>(
+      `SELECT s.status, s.user_id, s.result, cs.instructor_id, s.workstation_id, cs.lab_id, l.kiosk_id
        ${SESSION_JOIN}
        WHERE s.id = $1 FOR UPDATE OF s`,
       [sessionId],
@@ -375,7 +376,15 @@ async function reviewIn(deps: AttendanceDeps, c: pg.PoolClient, events: LiveEven
   const s = await loadOwned(c, who, sessionId, true);
   if (!s.ok) return s;
   if (s.value.status !== "UNVERIFIED_EXIT") return fail("INVALID_STATE", "only an UNVERIFIED_EXIT can be reviewed");
+  const resultAfter: Result3 = decision === "REJECTED" ? "ABSENT" : s.value.result;
   await c.query("UPDATE attendance_sessions SET review_status = $2::review_state, result = CASE WHEN $2::review_state = 'REJECTED' THEN 'ABSENT'::attendance_result ELSE result END WHERE id = $1", [sessionId, decision]);
+  await recordAudit(c, who, {
+    action: "SESSION_REVIEWED",
+    target_type: "attendance_session",
+    target_id: sessionId,
+    target_label: null,
+    details: { student_id: s.value.user_id, decision, result_after: resultAfter },
+  });
   return ok(await emitView(deps, c, sessionId, events));
 }
 
@@ -384,6 +393,13 @@ async function setResultIn(deps: AttendanceDeps, c: pg.PoolClient, events: LiveE
   const s = await loadOwned(c, who, sessionId, false);
   if (!s.ok) return s;
   await c.query("UPDATE attendance_sessions SET result = $2 WHERE id = $1", [sessionId, result]);
+  await recordAudit(c, who, {
+    action: "RESULT_OVERRIDDEN",
+    target_type: "attendance_session",
+    target_id: sessionId,
+    target_label: null,
+    details: { student_id: s.value.user_id, from: s.value.result, to: result },
+  });
   return ok(await emitView(deps, c, sessionId, events));
 }
 

@@ -40,6 +40,7 @@ const SESSION_SORT: Record<string, string> = {
 };
 
 export async function listSessions(deps: AttendanceDeps, who: Principal, f: SessionFilters) {
+  if (who.role === "ADMIN") return { items: [], total: 0 };
   const { params, where } = sessionWhere(who, f, deps.labTz);
   const items = await deps.db.query<SessionView>(`${SESSION_VIEW} ${where} ${orderBy(SESSION_SORT, f.sort, f.order, "s.time_in DESC, s.id", "s.id")} LIMIT $${params.length + 1} OFFSET $${params.length + 2}`, [...params, f.limit, f.offset]);
   const total = await deps.db.query<{ n: number }>(
@@ -64,6 +65,7 @@ export interface ExportRow {
 
 /** Same scoping and filters as listSessions, no pagination, dates and times in LAB_TZ. */
 export async function exportSessions(deps: AttendanceDeps, who: Principal, f: Omit<SessionFilters, "limit" | "offset">): Promise<ExportRow[]> {
+  if (who.role === "ADMIN") return [];
   const { params, where } = sessionWhere(who, { ...f, limit: 0, offset: 0 }, deps.labTz);
   const { rows } = await deps.db.query<ExportRow>(
     `SELECT u.student_id, u.full_name,
@@ -206,6 +208,7 @@ export type ClassPhase = "OPEN" | "RUNNING" | "GRACE";
  * shortcut: a class that ends before midnight never matches its grace window after 00:00 (same day-bound as tap-in), fine for daytime labs.
  */
 export async function classesForLiveMap(deps: AttendanceDeps, who: Principal, kind: "current" | "upcoming") {
+  if (who.role === "ADMIN") return { items: [], total: 0 };
   const params: unknown[] = [deps.clock.now(), deps.labTz];
   const where = [
     "sem.is_active = TRUE",

@@ -37,7 +37,7 @@ describe("hub kiosk enrollment mode", () => {
     hub.setModeListener((id, m) => modes.push([id, m]));
     const sock = () => {
       const s = new FakeSocket();
-      hub.add(s as unknown as WebSocket, "CUSTODIAN");
+      hub.add(s as unknown as WebSocket, { id: "c1", role: "CUSTODIAN" });
       return s;
     };
     return { hub, clock, modes, sock };
@@ -113,7 +113,7 @@ describe("hub kiosk enrollment mode", () => {
     armed.arm("lab-1", true, { mode: "BULK", target_user_id: "00000000-0000-4000-8000-000000000001" });
     await settle();
     assert.deepEqual(modes.at(-1), ["lab-1", { mode: "ENROLL", untilMs: clock.now().getTime() + 180_000 }]);
-    assert.deepEqual(hub.getArmed("lab-1"), { mode: "BULK", targetUserId: "00000000-0000-4000-8000-000000000001", replace: undefined });
+    assert.deepEqual(hub.getArmed("lab-1"), { by: { id: "c1", role: "CUSTODIAN" }, mode: "BULK", targetUserId: "00000000-0000-4000-8000-000000000001", replace: undefined });
 
     clock.set(new Date(clock.now().getTime() + 30_000));
     hub.slideTimer("lab-1");

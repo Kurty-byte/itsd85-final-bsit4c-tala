@@ -66,6 +66,7 @@ export interface DataTableProps<T> {
   rowLabel?: (row: T) => string;
   empty?: ReactNode;
   rowClassName?: (row: T) => string | undefined;
+  onRowClick?: (row: T) => void;
   /** Client-side page size. */
   pageSize?: number;
   /** No Card around the table, for a table inside another card. */
@@ -99,6 +100,7 @@ export function DataTable<T>({
   rowLabel,
   empty,
   rowClassName,
+  onRowClick,
   pageSize = 10,
   bare,
 }: DataTableProps<T>) {
@@ -270,7 +272,16 @@ export function DataTable<T>({
                 </TableRow>
               ) : (
                 rows.map((row) => (
-                  <TableRow key={row.id} data-state={row.getIsSelected() ? 'selected' : undefined} className={cn('transition-colors hover:bg-surface-low/60 data-[state=selected]:bg-action/5', rowClassName?.(row.original))}>
+                  <TableRow
+                    key={row.id}
+                    data-state={row.getIsSelected() ? 'selected' : undefined}
+                    onClick={onRowClick ? () => onRowClick(row.original) : undefined}
+                    className={cn(
+                      'transition-colors hover:bg-surface-low/60 data-[state=selected]:bg-action/5',
+                      onRowClick && 'cursor-pointer',
+                      rowClassName?.(row.original),
+                    )}
+                  >
                     {row.getVisibleCells().map((cell) => (
                       <TableCell key={cell.id} className={cn('px-4 py-3', cell.column.columnDef.meta?.align === 'right' && 'text-right', cell.column.columnDef.meta?.className)}>
                         {flexRender(cell.column.columnDef.cell, cell.getContext())}

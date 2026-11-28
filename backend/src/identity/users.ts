@@ -1,10 +1,12 @@
 import { parse } from "csv-parse/sync";
 import type pg from "pg";
+import { recordAudit } from "../audit/record.js";
 import { bulk } from "../db/bulk.js";
 import { orderBy } from "../db/order.js";
 import type { Conn, Db } from "../db/pool.js";
 import { isUniqueViolation, tx } from "../db/tx.js";
 import { normalizeHeader } from "../shared/csv-headers.js";
+import type { Principal, Role } from "../shared/principal.js";
 import { fail, ok, type Failure, type Result } from "../shared/result.js";
 import { hashUid, normalizeUid } from "./rfid.js";
 import { generateTemporaryPassword, hashPassword } from "./passwords.js";
@@ -68,17 +70,67 @@ const RESOLVE_ALIASES: Record<string, string> = {
   email_address: "email",
 };
 
+function scopeRolesFor(role: Role): Role[] {
+  if (role === "CUSTODIAN") return ["STUDENT", "INSTRUCTOR"];
+  if (role === "ADMIN") return ["ADMIN", "CUSTODIAN"];
+  return [];
+}
+
+function inScope(who: Principal, targetRole: Role): boolean {
+  return scopeRolesFor(who.role).includes(targetRole);
+}
+
+const STAFF_TRACKED_KEYS = ["f_name", "m_name", "l_name", "suffix", "email", "role", "is_active", "student_id"] as const;
+
+function userUpdateAudit(before: PublicUser, after: PublicUser, patch: UserPatch): { target_label: string | null; details: Record<string, unknown> } {
+  if (after.role === "STUDENT") {
+    const fields: string[] = [];
+    for (const k of STAFF_TRACKED_KEYS) {
+      if (patch[k] !== undefined && before[k] !== after[k]) fields.push(k);
+    }
+    if (patch.rfid_uid !== undefined) fields.push("rfid");
+    if (patch.section_ids !== undefined) fields.push("section_ids");
+    return { target_label: null, details: { fields: fields.sort() } };
+  }
+  const changes: Record<string, [unknown, unknown]> = {};
+  for (const k of STAFF_TRACKED_KEYS) {
+    if (patch[k] !== undefined && before[k] !== after[k]) changes[k] = [before[k], after[k]];
+  }
+  const fields: string[] = [];
+  if (patch.rfid_uid !== undefined) fields.push("rfid");
+  const details: Record<string, unknown> = {};
+  if (Object.keys(changes).length) details.changes = changes;
+  if (fields.length) details.fields = fields.sort();
+  return { target_label: after.full_name, details };
+}
+
 export function createUsers({ db, rfidSecret }: UserDeps) {
   const getUser = async (id: string, conn: Conn = db): Promise<PublicUser | null> =>
     (await conn.query<PublicUser>(`SELECT ${USER_COLUMNS} FROM users WHERE id = $1`, [id])).rows[0] ?? null;
 
-  /** Custodian accounts are not managed through the users API (no self lock-out). */
-  const manageable = async (id: string, conn: Conn = db): R<PublicUser> => {
+  /** Role-scoped management boundary: CUSTODIAN -> STUDENT/INSTRUCTOR; ADMIN -> ADMIN/CUSTODIAN. */
+  const manageable = async (who: Principal, id: string, conn: Conn = db): R<PublicUser> => {
     const user = await getUser(id, conn);
     if (!user) return fail("NOT_FOUND", "user not found");
-    if (user.role === "CUSTODIAN") return fail("FORBIDDEN", "custodian accounts are not managed through this API");
+    if (!inScope(who, user.role)) return fail("FORBIDDEN", "this account is outside your management scope");
     return ok(user);
   };
+
+  /** Serializes concurrent admin deactivations/deletes so at least one active ADMIN always remains. */
+  async function guardAdminRemoval(c: pg.PoolClient, who: Principal, target: PublicUser): R<null> {
+    if (who.id === target.id) {
+      return fail("SELF_LOCKOUT", "you cannot deactivate or delete your own account");
+    }
+    if (target.role === "ADMIN" && target.is_active) {
+      const activeAdmins = await c.query<{ id: string }>(
+        "SELECT id FROM users WHERE role = 'ADMIN' AND is_active ORDER BY id FOR UPDATE",
+      );
+      if (activeAdmins.rows.length <= 1) {
+        return fail("LAST_ADMIN", "at least one active admin must remain");
+      }
+    }
+    return ok(null);
+  }
 
   async function validateSections(c: Conn, sectionIds: string[]): Promise<Result<string[], Failure>> {
     const ids = [...new Set(sectionIds)];
@@ -97,14 +149,29 @@ export function createUsers({ db, rfidSecret }: UserDeps) {
   }
 
   /** Deletes inside the caller's transaction; a foreign-key failure inside a bulk is reported per id. */
-  async function removeIn(c: pg.PoolClient, id: string): R<null> {
-    const target = await manageable(id, c);
+  async function removeIn(c: pg.PoolClient, who: Principal, id: string): R<null> {
+    const target = await manageable(who, id, c);
     if (!target.ok) return target;
+    const guard = await guardAdminRemoval(c, who, target.value);
+    if (!guard.ok) return guard;
+    if (target.value.role === "ADMIN" || target.value.role === "CUSTODIAN") {
+      const hasAudit = await c.query("SELECT 1 FROM audit_logs WHERE actor_id = $1 LIMIT 1", [id]);
+      if (hasAudit.rowCount) {
+        return fail("HAS_HISTORY", "account has audit history; deactivate instead");
+      }
+    }
     await c.query("SAVEPOINT user_delete");
     try {
       await c.query("DELETE FROM class_enrollments WHERE user_id = $1", [id]);
       await c.query("DELETE FROM users WHERE id = $1", [id]);
       await c.query("RELEASE SAVEPOINT user_delete");
+      await recordAudit(c, who, {
+        action: "USER_DELETED",
+        target_type: "user",
+        target_id: id,
+        target_label: target.value.role === "STUDENT" ? null : target.value.full_name,
+        details: { role: target.value.role },
+      });
       return ok(null);
     } catch (err) {
       await c.query("ROLLBACK TO SAVEPOINT user_delete");
@@ -116,9 +183,14 @@ export function createUsers({ db, rfidSecret }: UserDeps) {
   return {
     getUser,
 
-    async list(f: { role?: string; q?: string; student_ids?: string[]; section_id?: string; is_active?: boolean; has_rfid?: boolean; sort?: string; order?: "asc" | "desc"; limit: number; offset: number }) {
+    async list(who: Principal, f: { role?: string; q?: string; student_ids?: string[]; section_id?: string; is_active?: boolean; has_rfid?: boolean; sort?: string; order?: "asc" | "desc"; limit: number; offset: number }) {
+      const allowed = scopeRolesFor(who.role);
+      if (!allowed.length) return { items: [], total: 0 };
+      if (f.role && !allowed.includes(f.role as Role)) return { items: [], total: 0 };
+
       const where: string[] = [];
       const params: unknown[] = [];
+      where.push(`role = ANY($${params.push(allowed)}::user_role[])`);
       if (f.role) where.push(`role = $${params.push(f.role)}`);
       if (f.is_active !== undefined) where.push(`is_active = $${params.push(f.is_active)}`);
       if (f.has_rfid !== undefined) where.push(f.has_rfid ? "rfid_uid_hash IS NOT NULL" : "rfid_uid_hash IS NULL");
@@ -128,7 +200,7 @@ export function createUsers({ db, rfidSecret }: UserDeps) {
         const p = params.push(escapeLike(f.q));
         where.push(`(full_name ILIKE $${p} OR f_name ILIKE $${p} OR m_name ILIKE $${p} OR l_name ILIKE $${p} OR email ILIKE $${p} OR student_id ILIKE $${p})`);
       }
-      const w = where.length ? `WHERE ${where.join(" AND ")}` : "";
+      const w = `WHERE ${where.join(" AND ")}`;
       const items = await db.query<PublicUser>(
         `SELECT ${USER_COLUMNS} FROM users ${w} ${orderBy(USER_SORT, f.sort, f.order, `${NAME_ORDER}, id`, "id")} LIMIT $${params.length + 1} OFFSET $${params.length + 2}`,
         [...params, f.limit, f.offset],
@@ -240,7 +312,10 @@ export function createUsers({ db, rfidSecret }: UserDeps) {
       return ok({ matched, skipped_inactive, failed_not_found });
     },
 
-    async create(input: UserInput): R<{ user: PublicUser; temporary_password: string }> {
+    async create(who: Principal, input: UserInput): R<{ user: PublicUser; temporary_password: string }> {
+      if (!inScope(who, input.role)) {
+        return fail("FORBIDDEN", "this account role is outside your management scope");
+      }
       const uid = input.rfid_uid ? normalizeUid(input.rfid_uid) : null;
       if (input.rfid_uid && !uid) return fail("INVALID_UID", "rfid_uid is not a valid card UID");
       if (uid && input.role !== "STUDENT" && input.role !== "INSTRUCTOR") {
@@ -278,51 +353,78 @@ export function createUsers({ db, rfidSecret }: UserDeps) {
           if (checkedSections?.ok) {
             await writeSections(c, rows[0].id, checkedSections.value);
           }
-          return ok({ user: (await getUser(rows[0].id, c))!, temporary_password: temporary });
+          const created = (await getUser(rows[0].id, c))!;
+          await recordAudit(c, who, {
+            action: "USER_CREATED",
+            target_type: "user",
+            target_id: created.id,
+            target_label: created.role === "STUDENT" ? null : created.full_name,
+            details:
+              created.role === "STUDENT"
+                ? { role: created.role, has_rfid: created.has_rfid, section_count: created.sections.length }
+                : { role: created.role, email: created.email },
+          });
+          return ok({ user: created, temporary_password: temporary });
         });
       } catch (err) {
         return mapUserConflict(err);
       }
     },
 
-    async update(id: string, patch: UserPatch): R<PublicUser> {
-      const target = await manageable(id);
-      if (!target.ok) return target;
-      const role = patch.role ?? target.value.role;
-      if (role !== "STUDENT" && role !== "INSTRUCTOR" && (target.value.has_rfid || patch.rfid_uid)) {
-        return fail("NOT_PERMITTED", "unbind the card before changing to this role");
-      }
-      if (role !== "STUDENT" && ((patch.section_ids && patch.section_ids.length > 0) || (patch.section_ids === undefined && target.value.sections.length > 0))) {
-        return fail("NOT_A_STUDENT", "unbind sections before changing the role away from STUDENT");
-      }
-      const sets: string[] = [];
-      const params: unknown[] = [];
-      const set = (col: string, v: unknown) => sets.push(`${col} = $${params.push(v)}`);
-      if (patch.f_name !== undefined) {
-        const f = patch.f_name.trim();
-        if (!f) return fail("VALIDATION_ERROR", "f_name cannot be empty");
-        set("f_name", f);
-      }
-      if (patch.m_name !== undefined) set("m_name", optTrim(patch.m_name));
-      if (patch.l_name !== undefined) {
-        const l = patch.l_name.trim();
-        if (!l) return fail("VALIDATION_ERROR", "l_name cannot be empty");
-        set("l_name", l);
-      }
-      if (patch.suffix !== undefined) set("suffix", optTrim(patch.suffix));
-      if (patch.email !== undefined) set("email", patch.email.trim().toLowerCase());
-      if (patch.role !== undefined) set("role", patch.role);
-      if (patch.student_id !== undefined) set("student_id", optTrim(patch.student_id));
-      if (patch.is_active !== undefined) set("is_active", patch.is_active);
-      if (patch.rfid_uid !== undefined) {
-        const uid = patch.rfid_uid ? normalizeUid(patch.rfid_uid) : null;
-        if (patch.rfid_uid && !uid) return fail("INVALID_UID", "rfid_uid is not a valid card UID");
-        set("rfid_uid_hash", uid ? await hashUid(uid, rfidSecret) : null);
-        sets.push("rfid_blocked_at = NULL");
-      }
-      if (!sets.length && patch.section_ids === undefined) return ok(target.value);
+    async update(who: Principal, id: string, patch: UserPatch): R<PublicUser> {
       try {
         return await tx(db, async (c) => {
+          const target = await manageable(who, id, c);
+          if (!target.ok) return target;
+          const before = target.value;
+
+          if (patch.role !== undefined) {
+            if (before.role === "ADMIN" || before.role === "CUSTODIAN") {
+              if (patch.role !== before.role) return fail("FORBIDDEN", "staff account roles cannot be changed");
+            } else if (!inScope(who, patch.role)) {
+              return fail("FORBIDDEN", "this account role is outside your management scope");
+            }
+          }
+
+          if (patch.is_active === false && before.is_active) {
+            const guard = await guardAdminRemoval(c, who, before);
+            if (!guard.ok) return guard;
+          }
+
+          const role = patch.role ?? before.role;
+          if (role !== "STUDENT" && role !== "INSTRUCTOR" && (before.has_rfid || patch.rfid_uid)) {
+            return fail("NOT_PERMITTED", "unbind the card before changing to this role");
+          }
+          if (role !== "STUDENT" && ((patch.section_ids && patch.section_ids.length > 0) || (patch.section_ids === undefined && before.sections.length > 0))) {
+            return fail("NOT_A_STUDENT", "unbind sections before changing the role away from STUDENT");
+          }
+          const sets: string[] = [];
+          const params: unknown[] = [];
+          const set = (col: string, v: unknown) => sets.push(`${col} = $${params.push(v)}`);
+          if (patch.f_name !== undefined) {
+            const f = patch.f_name.trim();
+            if (!f) return fail("VALIDATION_ERROR", "f_name cannot be empty");
+            set("f_name", f);
+          }
+          if (patch.m_name !== undefined) set("m_name", optTrim(patch.m_name));
+          if (patch.l_name !== undefined) {
+            const l = patch.l_name.trim();
+            if (!l) return fail("VALIDATION_ERROR", "l_name cannot be empty");
+            set("l_name", l);
+          }
+          if (patch.suffix !== undefined) set("suffix", optTrim(patch.suffix));
+          if (patch.email !== undefined) set("email", patch.email.trim().toLowerCase());
+          if (patch.role !== undefined) set("role", patch.role);
+          if (patch.student_id !== undefined) set("student_id", optTrim(patch.student_id));
+          if (patch.is_active !== undefined) set("is_active", patch.is_active);
+          if (patch.rfid_uid !== undefined) {
+            const uid = patch.rfid_uid ? normalizeUid(patch.rfid_uid) : null;
+            if (patch.rfid_uid && !uid) return fail("INVALID_UID", "rfid_uid is not a valid card UID");
+            set("rfid_uid_hash", uid ? await hashUid(uid, rfidSecret) : null);
+            sets.push("rfid_blocked_at = NULL");
+          }
+          if (!sets.length && patch.section_ids === undefined) return ok(before);
+
           const checkedSections = patch.section_ids !== undefined ? await validateSections(c, patch.section_ids) : null;
           if (checkedSections && !checkedSections.ok) return checkedSections;
           if (sets.length) {
@@ -331,22 +433,51 @@ export function createUsers({ db, rfidSecret }: UserDeps) {
           if (checkedSections?.ok) {
             await writeSections(c, id, checkedSections.value);
           }
-          return ok((await getUser(id, c))!);
+          const after = (await getUser(id, c))!;
+          const onlyActiveToggle =
+            patch.is_active !== undefined &&
+            patch.is_active !== before.is_active &&
+            sets.length === 1 &&
+            patch.section_ids === undefined;
+          const action = onlyActiveToggle
+            ? patch.is_active
+              ? "USER_ACTIVATED"
+              : "USER_DEACTIVATED"
+            : "USER_UPDATED";
+          const { target_label, details } = userUpdateAudit(before, after, patch);
+          await recordAudit(c, who, {
+            action,
+            target_type: "user",
+            target_id: id,
+            target_label,
+            details,
+          });
+          return ok(after);
         });
       } catch (err) {
         return mapUserConflict(err);
       }
     },
 
-    remove: (id: string) => tx(db, (c) => removeIn(c, id)),
+    remove: (who: Principal, id: string) => tx(db, (c) => removeIn(c, who, id)),
 
-    /** All-or-nothing: `activate` / `deactivate` / `delete` for several users (custodian accounts are rejected like in single calls). */
-    bulk: (action: "activate" | "deactivate" | "delete", ids: string[]) =>
+    /** All-or-nothing: `activate` / `deactivate` / `delete` for several users. */
+    bulk: (who: Principal, action: "activate" | "deactivate" | "delete", ids: string[]) =>
       bulk(db, ids, async (c, id) => {
-        if (action === "delete") return removeIn(c, id);
-        const target = await manageable(id, c);
+        if (action === "delete") return removeIn(c, who, id);
+        const target = await manageable(who, id, c);
         if (!target.ok) return target;
+        if (action === "deactivate" && target.value.is_active) {
+          const guard = await guardAdminRemoval(c, who, target.value);
+          if (!guard.ok) return guard;
+        }
         await c.query("UPDATE users SET is_active = $2 WHERE id = $1", [id, action === "activate"]);
+        await recordAudit(c, who, {
+          action: action === "activate" ? "USER_ACTIVATED" : "USER_DEACTIVATED",
+          target_type: "user",
+          target_id: id,
+          target_label: target.value.role === "STUDENT" ? null : target.value.full_name,
+        });
         return ok(null);
       }),
 
@@ -362,50 +493,85 @@ export function createUsers({ db, rfidSecret }: UserDeps) {
       ).rows[0] ?? null;
     },
 
-    async bindRfid(id: string, rawUid: string): R<PublicUser> {
+    async bindRfid(who: Principal, id: string, rawUid: string): R<PublicUser> {
       const uid = normalizeUid(rawUid);
       if (!uid) return fail("INVALID_UID", "rfid_uid is not a valid card UID");
-      const target = await manageable(id);
-      if (!target.ok) return target;
-      if (target.value.role !== "STUDENT" && target.value.role !== "INSTRUCTOR") {
-        return fail("NOT_PERMITTED", "cards can only be bound to students or instructors");
-      }
+      const hash = await hashUid(uid, rfidSecret);
       try {
-        // A fresh card starts unblocked: a lost-card block belongs to the old card.
-        await db.query(
-          "UPDATE users SET rfid_uid_hash = $1, rfid_blocked_at = NULL WHERE id = $2",
-          [await hashUid(uid, rfidSecret), id],
-        );
-        return ok((await getUser(id))!);
+        return await tx(db, async (c) => {
+          const target = await manageable(who, id, c);
+          if (!target.ok) return target;
+          if (target.value.role !== "STUDENT" && target.value.role !== "INSTRUCTOR") {
+            return fail("NOT_PERMITTED", "cards can only be bound to students or instructors");
+          }
+          // A fresh card starts unblocked: a lost-card block belongs to the old card.
+          await c.query("UPDATE users SET rfid_uid_hash = $1, rfid_blocked_at = NULL WHERE id = $2", [hash, id]);
+          await recordAudit(c, who, {
+            action: "RFID_BOUND",
+            target_type: "user",
+            target_id: id,
+            target_label: target.value.role === "STUDENT" ? null : target.value.full_name,
+            details: { fields: ["rfid"] },
+          });
+          return ok((await getUser(id, c))!);
+        });
       } catch (err) {
         return mapUserConflict(err);
       }
     },
 
-    async unbindRfid(id: string): R<PublicUser> {
-      const target = await manageable(id);
-      if (!target.ok) return target;
-      await db.query("UPDATE users SET rfid_uid_hash = NULL, rfid_blocked_at = NULL WHERE id = $1", [id]);
-      return ok((await getUser(id))!);
+    async unbindRfid(who: Principal, id: string): R<PublicUser> {
+      return tx(db, async (c) => {
+        const target = await manageable(who, id, c);
+        if (!target.ok) return target;
+        await c.query("UPDATE users SET rfid_uid_hash = NULL, rfid_blocked_at = NULL WHERE id = $1", [id]);
+        await recordAudit(c, who, {
+          action: "RFID_UNBOUND",
+          target_type: "user",
+          target_id: id,
+          target_label: target.value.role === "STUDENT" ? null : target.value.full_name,
+          details: { fields: ["rfid"] },
+        });
+        return ok((await getUser(id, c))!);
+      });
     },
 
-    async setBlocked(id: string, blocked: boolean): R<PublicUser> {
-      const target = await manageable(id);
-      if (!target.ok) return target;
-      if (!target.value.has_rfid) return fail("NO_CARD", "user has no bound card");
-      await db.query(
-        `UPDATE users SET rfid_blocked_at = ${blocked ? "COALESCE(rfid_blocked_at, NOW())" : "NULL"} WHERE id = $1`,
-        [id],
-      );
-      return ok((await getUser(id))!);
+    async setBlocked(who: Principal, id: string, blocked: boolean): R<PublicUser> {
+      return tx(db, async (c) => {
+        const target = await manageable(who, id, c);
+        if (!target.ok) return target;
+        if (!target.value.has_rfid) return fail("NO_CARD", "user has no bound card");
+        await c.query(
+          `UPDATE users SET rfid_blocked_at = ${blocked ? "COALESCE(rfid_blocked_at, NOW())" : "NULL"} WHERE id = $1`,
+          [id],
+        );
+        await recordAudit(c, who, {
+          action: blocked ? "RFID_BLOCKED" : "RFID_UNBLOCKED",
+          target_type: "user",
+          target_id: id,
+          target_label: target.value.role === "STUDENT" ? null : target.value.full_name,
+          details: { fields: ["rfid"] },
+        });
+        return ok((await getUser(id, c))!);
+      });
     },
 
-    async resetPassword(id: string): R<{ temporary_password: string }> {
-      const target = await manageable(id);
-      if (!target.ok) return target;
+    async resetPassword(who: Principal, id: string): R<{ temporary_password: string }> {
       const temporary = generateTemporaryPassword();
-      await db.query("UPDATE users SET password_hash = $1, must_change_password = TRUE WHERE id = $2", [await hashPassword(temporary), id]);
-      return ok({ temporary_password: temporary });
+      const nextHash = await hashPassword(temporary);
+      return tx(db, async (c) => {
+        const target = await manageable(who, id, c);
+        if (!target.ok) return target;
+        await c.query("UPDATE users SET password_hash = $1, must_change_password = TRUE WHERE id = $2", [nextHash, id]);
+        await recordAudit(c, who, {
+          action: "PASSWORD_RESET",
+          target_type: "user",
+          target_id: id,
+          target_label: target.value.role === "STUDENT" ? null : target.value.full_name,
+          details: { fields: ["password"] },
+        });
+        return ok({ temporary_password: temporary });
+      });
     },
   };
 }

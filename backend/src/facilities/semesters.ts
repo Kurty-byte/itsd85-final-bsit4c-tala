@@ -1,5 +1,7 @@
+import { recordAudit } from "../audit/record.js";
 import type { Conn, Db } from "../db/pool.js";
 import { isUniqueViolation, tx } from "../db/tx.js";
+import type { Principal } from "../shared/principal.js";
 import { fail, ok, type Failure, type Result } from "../shared/result.js";
 import type { Semester } from "./types.js";
 
@@ -27,7 +29,7 @@ export function createSemesters(db: Db) {
      * 3. Clears all student-section bindings (section_members) while keeping section labels.
      * 4. Archives all ACTIVE enrollment_batches.
      */
-    async advance(rawName: string): Promise<
+    async advance(who: Principal, rawName: string): Promise<
       Result<{ semester: Semester; cleared_section_bindings: number; archived_batches: number }, Failure>
     > {
       const name = rawName.trim();
@@ -46,7 +48,7 @@ export function createSemesters(db: Db) {
             );
           }
 
-          await c.query("UPDATE semesters SET is_active = FALSE, ended_at = NOW() WHERE is_active = TRUE");
+          const prev = (await c.query<{ id: string }>("UPDATE semesters SET is_active = FALSE, ended_at = NOW() WHERE is_active = TRUE RETURNING id")).rows[0];
           const { rows } = await c.query<{ id: string }>(
             "INSERT INTO semesters (name, is_active) VALUES ($1, TRUE) RETURNING id",
             [name],
@@ -56,10 +58,23 @@ export function createSemesters(db: Db) {
             "UPDATE enrollment_batches SET status = 'ARCHIVED', updated_at = NOW() WHERE status = 'ACTIVE'",
           );
           const sem = (await c.query<Semester>(`${SEMESTER_SELECT} WHERE s.id = $1`, [rows[0].id])).rows[0];
+          const clearedCount = cleared.rowCount ?? 0;
+          const archivedCount = archived.rowCount ?? 0;
+          await recordAudit(c, who, {
+            action: "SEMESTER_ADVANCED",
+            target_type: "semester",
+            target_id: sem.id,
+            target_label: sem.name,
+            details: {
+              previous_semester_id: prev?.id ?? null,
+              cleared_section_bindings: clearedCount,
+              archived_batches: archivedCount,
+            },
+          });
           return ok({
             semester: sem,
-            cleared_section_bindings: cleared.rowCount ?? 0,
-            archived_batches: archived.rowCount ?? 0,
+            cleared_section_bindings: clearedCount,
+            archived_batches: archivedCount,
           });
         });
       } catch (err) {

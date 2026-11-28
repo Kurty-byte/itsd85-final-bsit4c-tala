@@ -36,20 +36,20 @@ export const classScheduleRoutes: FastifyPluginAsync<{ services: Services }> = a
   });
 
   app.post<{ Body: Static<typeof BulkBody> }>("/api/v1/class-schedules/bulk", { ...custodian, schema: { body: BulkBody } }, async (req, reply) => {
-    const r = await schedules.bulkRemove(req.body.ids);
+    const r = await schedules.bulkRemove(req.principal, req.body.ids);
     return r.ok ? reply.send({ count: r.value.length }) : sendFailure(reply, r.error);
   });
 
   app.post<{ Body: Static<typeof CreateBody> }>("/api/v1/class-schedules", { ...custodian, schema: { body: CreateBody } }, async (req, reply) =>
-    respond(reply, await schedules.create(req.body), 201),
+    respond(reply, await schedules.create(req.principal, req.body), 201),
   );
   app.patch<{ Params: Static<typeof IdParams>; Body: Static<typeof Body> }>(
     "/api/v1/class-schedules/:id",
     { ...custodian, schema: { params: IdParams, body: Body } },
-    async (req, reply) => respond(reply, await schedules.update(req.params.id, req.body)),
+    async (req, reply) => respond(reply, await schedules.update(req.principal, req.params.id, req.body)),
   );
   app.delete<{ Params: Static<typeof IdParams> }>("/api/v1/class-schedules/:id", { ...custodian, schema: { params: IdParams } }, async (req, reply) =>
-    respond(reply, await schedules.remove(req.params.id), 204),
+    respond(reply, await schedules.remove(req.principal, req.params.id), 204),
   );
 
   app.get<{ Params: Static<typeof IdParams> }>("/api/v1/class-schedules/:id/roster", { ...staff, schema: { params: IdParams } }, async (req, reply) =>

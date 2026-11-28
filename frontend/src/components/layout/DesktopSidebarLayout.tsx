@@ -21,6 +21,10 @@ import {
   PanelLeftClose,
   PanelLeftOpen,
   FileText,
+  Activity,
+  ScrollText,
+  UserCog,
+  CalendarRange,
 } from 'lucide-react';
 import { cn } from '../../lib/utils';
 import { AccountSecurityModal } from '@/components/app/account-security-modal';
@@ -72,7 +76,8 @@ export interface NavGroup {
 }
 
 export interface DesktopSidebarLayoutProps {
-  role: 'INSTRUCTOR' | 'CUSTODIAN';
+  role: 'INSTRUCTOR' | 'CUSTODIAN' | 'ADMIN';
+  live?: boolean;
   navItems?: NavItem[];
   navGroups?: NavGroup[];
   sidebarSlot?: React.ReactNode;
@@ -80,7 +85,7 @@ export interface DesktopSidebarLayoutProps {
 }
 
 interface SidebarContentProps {
-  role: 'INSTRUCTOR' | 'CUSTODIAN';
+  role: 'INSTRUCTOR' | 'CUSTODIAN' | 'ADMIN';
   groups: NavGroup[];
   collapsed: boolean;
   sidebarSlot?: React.ReactNode;
@@ -127,7 +132,11 @@ const SidebarBody: React.FC<SidebarContentProps> = ({
         <span
           className={cn(
             'font-display text-xs font-bold uppercase tracking-widest',
-            role === 'INSTRUCTOR' ? 'text-status-amber-text' : 'text-status-teal-text',
+            role === 'ADMIN'
+              ? 'text-navy'
+              : role === 'INSTRUCTOR'
+              ? 'text-status-amber-text'
+              : 'text-status-teal-text',
           )}
         >
           {role} PORTAL
@@ -161,7 +170,7 @@ const SidebarBody: React.FC<SidebarContentProps> = ({
               <NavLink
                 key={item.to}
                 to={item.to}
-                end={item.to === '/instructor' || item.to === '/custodian'}
+                end={item.to === '/instructor' || item.to === '/custodian' || item.to === '/admin'}
                 onClick={onNavigate}
                 aria-label={collapsed ? item.label : undefined}
                 className={({ isActive }) =>
@@ -307,8 +316,33 @@ const SidebarBody: React.FC<SidebarContentProps> = ({
   </>
 );
 
+const LiveStatusBadge: React.FC = () => {
+  const { connected } = useLiveSocket();
+  return (
+    <div className="flex items-center gap-3 shrink-0">
+      <Tip label={connected ? 'Receiving live updates' : 'Connection lost. The seat map may be out of date until it reconnects.'} side="bottom">
+        <Badge
+          variant="outline"
+          role="status"
+          aria-live="polite"
+          className={cn(
+            'flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-mono',
+            connected
+              ? 'bg-status-teal-bg text-status-teal-text border-status-teal-dot/30'
+              : 'bg-status-amber-bg text-status-amber-text border-status-amber-dot/30',
+          )}
+        >
+          <span className={cn('size-2 rounded-full', connected ? 'bg-status-teal-dot animate-pulse' : 'bg-status-amber-dot')} />
+          <span>{connected ? 'LIVE' : 'RECONNECTING'}</span>
+        </Badge>
+      </Tip>
+    </div>
+  );
+};
+
 const SidebarShell: React.FC<DesktopSidebarLayoutProps> = ({
   role,
+  live = true,
   navItems,
   navGroups,
   sidebarSlot,
@@ -316,7 +350,6 @@ const SidebarShell: React.FC<DesktopSidebarLayoutProps> = ({
 }) => {
   const { user: currentUser, logout } = useAuth();
   const { labs, currentLab, setSelectedLabId } = useLab();
-  const { connected } = useLiveSocket();
   const liveClass = useLiveClasses('current', role === 'INSTRUCTOR').data?.items.at(-1);
   const navigate = useNavigate();
   const location = useLocation();
@@ -346,7 +379,7 @@ const SidebarShell: React.FC<DesktopSidebarLayoutProps> = ({
   const groups: NavGroup[] = navGroups ?? (navItems ? [{ items: navItems }] : []);
   const allItems = groups.flatMap((g) => g.items);
   const activeNav = allItems.find((item) =>
-    item.to === '/instructor' || item.to === '/custodian'
+    item.to === '/instructor' || item.to === '/custodian' || item.to === '/admin'
       ? location.pathname === item.to
       : location.pathname.startsWith(item.to),
   );
@@ -487,7 +520,7 @@ const SidebarShell: React.FC<DesktopSidebarLayoutProps> = ({
             ) : (
               <div className="flex items-center gap-2.5 min-w-0">
                 <span className="font-display font-semibold text-sm text-ink truncate">
-                  {activeNav?.label ?? 'Instructor Portal'}
+                  {activeNav?.label ?? (role === 'ADMIN' ? 'Admin Portal' : 'Instructor Portal')}
                 </span>
                 {liveClass && (
                   <Badge
@@ -502,25 +535,8 @@ const SidebarShell: React.FC<DesktopSidebarLayoutProps> = ({
             )}
           </div>
 
-          {/* Real-time Status Badge */}
-          <div className="flex items-center gap-3 shrink-0">
-            <Tip label={connected ? 'Receiving live updates' : 'Connection lost. The seat map may be out of date until it reconnects.'} side="bottom">
-            <Badge
-              variant="outline"
-              role="status"
-              aria-live="polite"
-              className={cn(
-                'flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-mono',
-                connected
-                  ? 'bg-status-teal-bg text-status-teal-text border-status-teal-dot/30'
-                  : 'bg-status-amber-bg text-status-amber-text border-status-amber-dot/30',
-              )}
-            >
-              <span className={cn('size-2 rounded-full', connected ? 'bg-status-teal-dot animate-pulse' : 'bg-status-amber-dot')} />
-              <span>{connected ? 'LIVE' : 'RECONNECTING'}</span>
-            </Badge>
-            </Tip>
-          </div>
+          {/* Real-time Status Badge (omitted when live={false}, e.g. ADMIN) */}
+          {live && <LiveStatusBadge />}
         </header>
 
         {/* Single Scrollable Workspace Canvas */}
@@ -534,12 +550,15 @@ const SidebarShell: React.FC<DesktopSidebarLayoutProps> = ({
   );
 };
 
-// Staff only: the live socket (students cannot connect) is mounted here.
-export const DesktopSidebarLayout: React.FC<DesktopSidebarLayoutProps> = (props) => (
-  <LiveProvider>
-    <SidebarShell {...props} />
-  </LiveProvider>
-);
+// Staff only: the live socket (students and admins cannot connect) is mounted here when live is true.
+export const DesktopSidebarLayout: React.FC<DesktopSidebarLayoutProps> = ({ live = true, ...props }) =>
+  live ? (
+    <LiveProvider>
+      <SidebarShell {...props} live={true} />
+    </LiveProvider>
+  ) : (
+    <SidebarShell {...props} live={false} />
+  );
 
 // Convenience Layout wrapper for Instructor
 export const InstructorLayout: React.FC = () => {
@@ -690,4 +709,26 @@ export const CustodianLayout: React.FC = () => {
   ];
 
   return <DesktopSidebarLayout role="CUSTODIAN" navGroups={navGroups} />;
+};
+
+// Convenience Layout wrapper for Admin (never connects to the live WebSocket)
+export const AdminLayout: React.FC = () => {
+  const navGroups: NavGroup[] = [
+    {
+      label: 'System',
+      items: [
+        { to: '/admin', label: 'System Health', icon: Activity },
+        { to: '/admin/audit', label: 'Audit Log', icon: ScrollText },
+      ],
+    },
+    {
+      label: 'Administration',
+      items: [
+        { to: '/admin/accounts', label: 'Accounts', icon: UserCog },
+        { to: '/admin/semesters', label: 'Semesters', icon: CalendarRange },
+      ],
+    },
+  ];
+
+  return <DesktopSidebarLayout role="ADMIN" live={false} navGroups={navGroups} />;
 };

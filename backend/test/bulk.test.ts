@@ -26,56 +26,61 @@ describe("list sort/filters and all-or-nothing bulk actions", { skip: dbSkip }, 
 
   test("users: is_active filter and whitelisted sort", async () => {
     await db.query("UPDATE users SET is_active = FALSE WHERE id = $1", [w.ids.ben]);
+    const custP = w.principal(w.ids.custodian, "CUSTODIAN");
     const users = w.identity.users;
     const page = { role: "STUDENT", limit: 50, offset: 0 };
-    assert.deepEqual((await users.list({ ...page, is_active: false })).items.map((u) => u.id), [w.ids.ben]);
-    assert.equal((await users.list({ ...page, is_active: true })).total, 2);
-    assert.deepEqual((await users.list({ ...page, sort: "email", order: "desc" })).items.map((u) => u.id), [w.ids.carla, w.ids.ben, w.ids.ana]);
-    assert.deepEqual((await users.list({ ...page, sort: "x; DROP TABLE users" })).items.map((u) => u.id), [w.ids.carla, w.ids.ana, w.ids.ben], "falls back to name order");
+    assert.deepEqual((await users.list(custP, { ...page, is_active: false })).items.map((u) => u.id), [w.ids.ben]);
+    assert.equal((await users.list(custP, { ...page, is_active: true })).total, 2);
+    assert.deepEqual((await users.list(custP, { ...page, sort: "email", order: "desc" })).items.map((u) => u.id), [w.ids.carla, w.ids.ben, w.ids.ana]);
+    assert.deepEqual((await users.list(custP, { ...page, sort: "x; DROP TABLE users" })).items.map((u) => u.id), [w.ids.carla, w.ids.ana, w.ids.ben], "falls back to name order");
   });
 
   test("users bulk: deactivate/activate apply to all; a custodian id rejects the whole batch", async () => {
+    const custP = w.principal(w.ids.custodian, "CUSTODIAN");
     const users = w.identity.users;
-    const r = await users.bulk("deactivate", [w.ids.ana, w.ids.ben]);
+    const r = await users.bulk(custP, "deactivate", [w.ids.ana, w.ids.ben]);
     assert.ok(r.ok && r.value.length === 2);
-    assert.equal((await users.list({ role: "STUDENT", is_active: false, limit: 50, offset: 0 })).total, 2);
-    const bad = failed(await users.bulk("activate", [w.ids.ana, w.ids.custodian]));
+    assert.equal((await users.list(custP, { role: "STUDENT", is_active: false, limit: 50, offset: 0 })).total, 2);
+    const bad = failed(await users.bulk(custP, "activate", [w.ids.ana, w.ids.custodian]));
     assert.equal(bad.code, "BULK_FAILED");
     assert.deepEqual((bad.details!.errors as { id: string; code: string }[]).map((e) => [e.id, e.code]), [[w.ids.custodian, "FORBIDDEN"]]);
-    assert.equal((await users.list({ role: "STUDENT", is_active: true, limit: 50, offset: 0 })).total, 1, "Ana stays inactive: nothing applied");
+    assert.equal((await users.list(custP, { role: "STUDENT", is_active: true, limit: 50, offset: 0 })).total, 1, "Ana stays inactive: nothing applied");
   });
 
   test("users bulk delete: one user with history rolls everything back and every failure is listed", async () => {
+    const custP = w.principal(w.ids.custodian, "CUSTODIAN");
     await w.tapAt(UIDS.ana, "08:00"); // Ana now has attendance history
-    const r = failed(await w.identity.users.bulk("delete", [w.ids.ben, w.ids.ana, w.ids.carla]));
+    const r = failed(await w.identity.users.bulk(custP, "delete", [w.ids.ben, w.ids.ana, w.ids.carla]));
     assert.deepEqual((r.details!.errors as { id: string; code: string }[]).map((e) => [e.id, e.code]), [[w.ids.ana, "HAS_HISTORY"]]);
     assert.ok((await exists("users", w.ids.ben)) && (await exists("users", w.ids.carla)));
-    assert.ok((await w.identity.users.bulk("delete", [w.ids.ben, w.ids.carla])).ok);
+    assert.ok((await w.identity.users.bulk(custP, "delete", [w.ids.ben, w.ids.carla])).ok);
     assert.ok(!(await exists("users", w.ids.ben)));
   });
 
   test("subjects: sort by used-by and bulk delete is all-or-nothing", async () => {
-    const extra = await w.facilities.subjects.create({ code: "AA1", title: "Unused" });
+    const custP = w.principal(w.ids.custodian, "CUSTODIAN");
+    const extra = await w.facilities.subjects.create(custP, { code: "AA1", title: "Unused" });
     assert.ok(extra.ok);
     const list = (o: object) => w.facilities.subjects.list({ limit: 50, offset: 0, ...o });
     assert.deepEqual((await list({ sort: "schedule_count", order: "desc" })).items.map((s) => s.code).at(-1), "AA1");
     assert.equal((await list({ sort: "code", order: "asc" })).items[0].code, "AA1");
-    const r = failed(await w.facilities.subjects.bulkRemove([(extra.value as { id: string }).id, w.ids.cs101Subject]));
+    const r = failed(await w.facilities.subjects.bulkRemove(custP, [(extra.value as { id: string }).id, w.ids.cs101Subject]));
     assert.deepEqual((r.details!.errors as { id: string; code: string }[]).map((e) => [e.id, e.code]), [[w.ids.cs101Subject, "IN_USE"]]);
     assert.ok(await exists("subjects", (extra.value as { id: string }).id), "the unused subject survived the rollback");
-    assert.ok((await w.facilities.subjects.bulkRemove([(extra.value as { id: string }).id])).ok);
+    assert.ok((await w.facilities.subjects.bulkRemove(custP, [(extra.value as { id: string }).id])).ok);
   });
 
   test("schedules: day filter takes several days, sort by subject, bulk delete rejects ones with history", async () => {
+    const custP = w.principal(w.ids.custodian, "CUSTODIAN");
     const list = (o: object) => w.facilities.schedules.list({ limit: 50, offset: 0, ...o });
     assert.equal((await list({ day_of_week: [1, 2] })).total, 2);
     assert.equal((await list({ day_of_week: [2] })).total, 0);
     assert.deepEqual((await list({ sort: "subject", order: "desc" })).items.map((s) => s.subject_code), ["CS102", "CS101"]);
     await w.tapAt(UIDS.ana, "08:00");
-    const r = failed(await w.facilities.schedules.bulkRemove([w.ids.cs101, w.ids.cs102]));
+    const r = failed(await w.facilities.schedules.bulkRemove(custP, [w.ids.cs101, w.ids.cs102]));
     assert.deepEqual((r.details!.errors as { id: string; code: string }[]).map((e) => [e.id, e.code]), [[w.ids.cs101, "HAS_HISTORY"]]);
     assert.ok(await exists("class_schedules", w.ids.cs102));
-    assert.ok((await w.facilities.schedules.bulkRemove([w.ids.cs102])).ok);
+    assert.ok((await w.facilities.schedules.bulkRemove(custP, [w.ids.cs102])).ok);
   });
 
   test("sessions bulk: set_result by the owning instructor applies to all and emits events after commit; a foreign session rejects all", async () => {
