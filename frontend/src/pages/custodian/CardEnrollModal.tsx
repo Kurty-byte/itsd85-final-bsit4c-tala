@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { Tip } from '@/components/app/tip';
 import { errorMessage } from '@/lib/api';
 import { useLab } from '@/lib/lab';
 import { useCardTapped, useLiveSocket } from '@/lib/live';
@@ -11,7 +12,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import { ConfirmDialog } from '@/components/app/confirm-dialog';
+import { ConfirmDialog, useDiscardGuard } from '@/components/app/confirm-dialog';
 import { toast } from 'sonner';
 import type { PublicUser } from '../../types/api';
 import { Check, Keyboard, Radio, Trash2, TriangleAlert, UserCheck, WifiOff } from 'lucide-react';
@@ -27,7 +28,7 @@ const TAP_WINDOW_LEAD_MIN = 15; // a class takes taps from 15 min before it star
 const minutesOf = (hhmm: string) => Number(hhmm.slice(0, 2)) * 60 + Number(hhmm.slice(3, 5));
 
 // Bind, replace or remove a student's RFID card. Remount per student (key) so state starts clean.
-const CardEnrollForm: React.FC<{ student: PublicUser; onClose: () => void }> = ({ student, onClose }) => {
+const CardEnrollForm: React.FC<{ student: PublicUser; onClose: () => void; onRequestClose: () => void; onDirtyChange: (dirty: boolean) => void }> = ({ student, onClose, onRequestClose, onDirtyChange }) => {
   const { selectedLabId } = useLab();
   const kiosksQ = useKiosks();
   const kiosks = kiosksQ.data ?? [];
@@ -44,6 +45,7 @@ const CardEnrollForm: React.FC<{ student: PublicUser; onClose: () => void }> = (
   const [pickedKiosk, setPickedKiosk] = useState<string | null>(null);
   const [armedUntil, setArmedUntil] = useState<number | null>(null);
   const armedKiosk = useRef<string | null>(null);
+  useEffect(() => onDirtyChange(manualUid.trim() !== ''), [manualUid, onDirtyChange]);
 
   const kioskId = pickedKiosk ?? (kiosks.find((k) => k.lab_id === selectedLabId) ?? kiosks[0])?.kiosk_id ?? null;
   const activeKiosk = kiosks.find((k) => k.kiosk_id === kioskId);
@@ -152,6 +154,7 @@ const CardEnrollForm: React.FC<{ student: PublicUser; onClose: () => void }> = (
         <TabsContent value="kiosk" className="space-y-3 pt-3">
           <div>
             <Label htmlFor="enroll-kiosk" className="block text-xs font-medium text-ink-secondary mb-1">Kiosk</Label>
+            <Tip label={listening ? 'Stop enrollment mode to change the kiosk' : undefined} wrap className="w-full">
             <Select value={kioskId ?? ''} onValueChange={(v) => { if (!listening) setPickedKiosk(v); }} disabled={listening || kiosks.length === 0}>
               <SelectTrigger id="enroll-kiosk" className="w-full text-xs h-9 bg-surface border-outline text-ink">
                 <SelectValue placeholder="No kiosks registered yet" />
@@ -166,6 +169,7 @@ const CardEnrollForm: React.FC<{ student: PublicUser; onClose: () => void }> = (
                 </SelectGroup>
               </SelectContent>
             </Select>
+            </Tip>
           </div>
 
           {classRunning && (
@@ -199,9 +203,11 @@ const CardEnrollForm: React.FC<{ student: PublicUser; onClose: () => void }> = (
             {listening ? (
               <Button variant="subtle" size="sm" onClick={stopListening}>Stop</Button>
             ) : (
-              <Button variant="primary" size="sm" onClick={startListening} disabled={!kioskId || !connected}>
-                {armedUntil ? 'Listen again' : 'Start enrollment mode'}
-              </Button>
+              <Tip label={!kioskId ? 'Register a kiosk first' : !connected ? 'Live connection offline. Wait for it to reconnect.' : undefined} wrap>
+                <Button variant="primary" size="sm" onClick={startListening} disabled={!kioskId || !connected}>
+                  {armedUntil ? 'Listen again' : 'Start enrollment mode'}
+                </Button>
+              </Tip>
             )}
           </div>
         </TabsContent>
@@ -223,7 +229,7 @@ const CardEnrollForm: React.FC<{ student: PublicUser; onClose: () => void }> = (
           )}
         </div>
         <div className="flex items-center gap-2">
-          <Button variant="subtle" onClick={onClose}>
+          <Button variant="subtle" onClick={onRequestClose}>
             Cancel
           </Button>
           <Button variant="primary" onClick={handleSave} disabled={!manualUid.trim() || bind.isPending} className="gap-1.5 text-xs">
@@ -246,14 +252,20 @@ const CardEnrollForm: React.FC<{ student: PublicUser; onClose: () => void }> = (
   );
 };
 
-export const CardEnrollModal: React.FC<CardEnrollModalProps> = ({ student, onClose }) => (
-  <Modal
-    isOpen={student !== null}
-    onClose={onClose}
-    title="Student RFID Card"
-    subtitle={student ? `${student.full_name} (${student.student_id ?? 'N/A'})` : ''}
-    maxWidth="max-w-md"
-  >
-    {student && <CardEnrollForm key={student.id} student={student} onClose={onClose} />}
-  </Modal>
-);
+export const CardEnrollModal: React.FC<CardEnrollModalProps> = ({ student, onClose }) => {
+  const [dirty, setDirty] = useState(false);
+  const close = () => { setDirty(false); onClose(); };
+  const guard = useDiscardGuard(dirty, close);
+  return (
+    <Modal
+      isOpen={student !== null}
+      onClose={guard.requestClose}
+      title="Student RFID Card"
+      subtitle={student ? `${student.full_name} (${student.student_id ?? 'N/A'})` : ''}
+      maxWidth="max-w-md"
+    >
+      {guard.dialog}
+      {student && <CardEnrollForm key={student.id} student={student} onClose={close} onRequestClose={guard.requestClose} onDirtyChange={setDirty} />}
+    </Modal>
+  );
+};

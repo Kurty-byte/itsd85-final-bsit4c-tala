@@ -1,4 +1,5 @@
 import React, { useImperativeHandle, useRef, useState } from 'react';
+import { Tip } from '@/components/app/tip';
 import { ApiError, errorMessage } from '@/lib/api';
 import { downloadCsvTemplate } from '@/lib/csv-templates';
 import { useLab } from '@/lib/lab';
@@ -16,7 +17,8 @@ import { DataTable, ImportErrorsTable, RowActions } from '@/components/app/data-
 import type { ColumnDef } from '@tanstack/react-table';
 import type { Laboratory } from '../../types/api';
 import { Badge } from '@/components/ui/badge';
-import { ConfirmDialog } from '@/components/app/confirm-dialog';
+import { ConfirmDialog, useDiscardGuard } from '@/components/app/confirm-dialog';
+import { useDirty } from '@/lib/useDirty';
 import { SetupChecklist } from './SetupChecklist';
 import { LocationPicker } from './LocationPicker';
 import { Spinner } from '@/components/ui/spinner';
@@ -57,20 +59,26 @@ const KioskStatus: React.FC<{ lab: Laboratory; now: number }> = ({ lab, now }) =
         )}
       </div>
       {lab.kiosk_online ? (
+        <Tip label={'Kiosk is connected and taking taps live.'}>
         <Badge variant="secondary" className="bg-status-teal-bg text-status-teal-text gap-1.5">
           <span className="size-1.5 rounded-full bg-status-teal-dot animate-pulse" />
           Online
         </Badge>
+        </Tip>
       ) : (
+        <Tip label={'Kiosk is not connected. Taps are saved on the device and uploaded when it reconnects.'}>
         <Badge variant="secondary" className="bg-status-slate-bg text-status-slate-text gap-1.5">
           <span className="size-1.5 rounded-full bg-status-slate-dot" />
           Offline{lab.kiosk_last_seen_at ? ` · ${ago(lab.kiosk_last_seen_at, now)}` : ''}
         </Badge>
+        </Tip>
       )}
       {typeof lab.kiosk_offline_queue_count === 'number' && lab.kiosk_offline_queue_count > 0 && (
+        <Tip label={'Taps saved on the kiosk while offline, waiting to upload.'}>
         <Badge variant="secondary" className="bg-status-amber-bg text-status-amber-text font-mono">
           {lab.kiosk_offline_queue_count} queued
         </Badge>
+        </Tip>
       )}
     </div>
   );
@@ -182,6 +190,8 @@ export const LaboratoriesPanel: React.FC<{
     setForm({ id: lab.id, room_name: lab.room_name, kiosk_id: lab.kiosk_id ?? '', lat: '', lng: '' });
   };
   const closeForm = () => { setFormError(null); setForm(null); setMoveFrom(null); };
+  const formGuard = useDiscardGuard(useDirty(form !== null, form), closeForm);
+  const importGuard = useDiscardGuard(importText !== '', closeImport);
 
   const useMyLocation = () => {
     if (!('geolocation' in navigator)) { toast.error('This browser cannot provide a location.'); return; }
@@ -319,11 +329,12 @@ export const LaboratoriesPanel: React.FC<{
 
       <Modal
         isOpen={form !== null}
-        onClose={closeForm}
+        onClose={formGuard.requestClose}
         title={adding ? 'Add Laboratory' : 'Edit Laboratory'}
         subtitle={adding ? 'Name the room, then pin where it is.' : 'Map pin and geofence are edited under Geofence Calibration.'}
         maxWidth={adding ? 'sm:max-w-3xl' : 'sm:max-w-md'}
       >
+        {formGuard.dialog}
         {form && (
           <form onSubmit={handleSubmit} className="space-y-4 max-h-[75vh] overflow-y-auto -m-1 p-1">
             <div className={adding ? 'grid gap-5 md:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]' : ''}>
@@ -396,7 +407,7 @@ export const LaboratoriesPanel: React.FC<{
                 {adding && !canSave ? 'Room name and a valid location are required.' : ''}
               </p>
               <div className="flex gap-2">
-                <Button type="button" variant="subtle" size="sm" onClick={closeForm}>
+                <Button type="button" variant="subtle" size="sm" onClick={formGuard.requestClose}>
                   Cancel
                 </Button>
                 <Button type="submit" variant="primary" size="sm" disabled={saving || !canSave} className="gap-1.5">
@@ -411,11 +422,12 @@ export const LaboratoriesPanel: React.FC<{
 
       <Modal
         isOpen={importOpen}
-        onClose={closeImport}
+        onClose={importGuard.requestClose}
         title="Import laboratories from CSV"
         subtitle="Columns: Room Name, Latitude, Longitude, and optional Geofence Radius (m), Kiosk ID, Kiosk Name, Active. Nothing is imported unless every row is valid."
         maxWidth="sm:max-w-2xl"
       >
+        {importGuard.dialog}
         <div className="space-y-4">
           <div className="flex items-center gap-2">
             <input ref={fileRef} type="file" accept=".csv,text/csv" className="hidden" onChange={(e) => handleImportFile(e.target.files?.[0])} />
@@ -447,7 +459,7 @@ export const LaboratoriesPanel: React.FC<{
             </div>
           )}
           <div className="flex justify-end gap-2 pt-1">
-            <Button type="button" variant="subtle" size="sm" onClick={closeImport}>Cancel</Button>
+            <Button type="button" variant="subtle" size="sm" onClick={importGuard.requestClose}>Cancel</Button>
             <Button type="button" variant="primary" size="sm" onClick={handleImport} disabled={!importText || importLabs.isPending}>
               {importLabs.isPending && <Spinner />}
               Import laboratories

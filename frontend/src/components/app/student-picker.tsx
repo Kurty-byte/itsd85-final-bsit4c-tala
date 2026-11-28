@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { Tip } from '@/components/app/tip';
 import { useQuery } from '@tanstack/react-query';
 import { Button } from '@/components/ui/button';
 import { Textarea } from '@/components/ui/textarea';
@@ -242,17 +243,18 @@ export const StudentPicker: React.FC<Props> = ({ value, onChange, canSearch = tr
                   <span className="font-medium text-ink">{u.full_name}</span> <span className="font-mono text-ink-muted">{u.student_id}</span>
                 </span>
                 {canSearch && (
+                  <Tip label={keepOne && members.length === 1 ? 'A class needs at least one student' : 'Remove from list'} wrap={keepOne && members.length === 1}>
                   <Button
                     type="button"
                     variant="ghost"
                     size="icon-sm"
                     aria-label={`Remove ${u.full_name}`}
-                    title={keepOne && members.length === 1 ? 'A class needs at least one student' : undefined}
                     disabled={blocked || (keepOne && members.length === 1)}
                     onClick={() => onChange(value.filter((m) => m.id !== u.id))}
                   >
                     <X className="size-3.5" />
                   </Button>
+                  </Tip>
                 )}
               </li>
             ))}

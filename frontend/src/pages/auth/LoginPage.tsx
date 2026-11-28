@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { Tip } from '@/components/app/tip';
 import { Navigate } from 'react-router';
 import { useAuth } from '../../lib/auth';
 import { errorMessage } from '../../lib/api';
@@ -127,14 +128,16 @@ export const LoginPage: React.FC = () => {
                       className="text-base sm:text-sm text-ink placeholder:text-ink-muted"
                     />
                     <InputGroupAddon align="inline-end">
-                      <InputGroupButton
-                        size="icon-sm"
-                        aria-label={showNewPasswords ? 'Hide passwords' : 'Show passwords'}
-                        onClick={() => setShowNewPasswords((v) => !v)}
-                        className="text-ink-muted hover:text-ink"
-                      >
-                        {showNewPasswords ? <EyeOff className="size-4" /> : <Eye className="size-4" />}
-                      </InputGroupButton>
+                      <Tip label={showNewPasswords ? 'Hide passwords' : 'Show passwords'}>
+                        <InputGroupButton
+                          size="icon-sm"
+                          aria-label={showNewPasswords ? 'Hide passwords' : 'Show passwords'}
+                          onClick={() => setShowNewPasswords((v) => !v)}
+                          className="text-ink-muted hover:text-ink"
+                        >
+                          {showNewPasswords ? <EyeOff className="size-4" /> : <Eye className="size-4" />}
+                        </InputGroupButton>
+                      </Tip>
                     </InputGroupAddon>
                   </InputGroup>
                 </Field>
@@ -210,14 +213,16 @@ export const LoginPage: React.FC = () => {
                     autoComplete="current-password"
                   />
                   <InputGroupAddon align="inline-end">
-                    <InputGroupButton
-                      size="icon-sm"
-                      aria-label={showPassword ? 'Hide password' : 'Show password'}
-                      onClick={() => setShowPassword((v) => !v)}
-                      className="text-ink-muted hover:text-ink"
-                    >
-                      {showPassword ? <EyeOff className="size-4" /> : <Eye className="size-4" />}
-                    </InputGroupButton>
+                    <Tip label={showPassword ? 'Hide password' : 'Show password'}>
+                      <InputGroupButton
+                        size="icon-sm"
+                        aria-label={showPassword ? 'Hide password' : 'Show password'}
+                        onClick={() => setShowPassword((v) => !v)}
+                        className="text-ink-muted hover:text-ink"
+                      >
+                        {showPassword ? <EyeOff className="size-4" /> : <Eye className="size-4" />}
+                      </InputGroupButton>
+                    </Tip>
                   </InputGroupAddon>
                 </InputGroup>
               </Field>

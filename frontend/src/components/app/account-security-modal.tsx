@@ -1,5 +1,7 @@
 import React, { useState } from 'react';
 import { Modal } from '@/components/app/modal';
+import { Tip } from '@/components/app/tip';
+import { useDiscardGuard } from '@/components/app/confirm-dialog';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Field, FieldLabel } from '@/components/ui/field';
@@ -44,6 +46,7 @@ export const AccountSecurityModal: React.FC<AccountSecurityModalProps> = ({ open
     resetForm();
     onClose();
   };
+  const guard = useDiscardGuard(!!(currentPassword || newPassword || confirmPassword), handleClose);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -90,11 +93,12 @@ export const AccountSecurityModal: React.FC<AccountSecurityModalProps> = ({ open
   return (
     <Modal
       isOpen={open}
-      onClose={handleClose}
+      onClose={() => !busy && guard.requestClose()}
       title="Account & Security"
       subtitle="View your verified account details and update your password."
       maxWidth="sm:max-w-md"
     >
+      {guard.dialog}
       <div className="space-y-5 text-xs">
         {/* Read-only profile summary */}
         <section className="space-y-2.5">
@@ -175,14 +179,16 @@ export const AccountSecurityModal: React.FC<AccountSecurityModalProps> = ({ open
                   className="text-xs text-ink"
                 />
                 <InputGroupAddon align="inline-end">
-                  <InputGroupButton
-                    size="icon-sm"
-                    aria-label={showPasswords ? 'Hide passwords' : 'Show passwords'}
-                    onClick={() => setShowPasswords((v) => !v)}
-                    className="text-ink-muted hover:text-ink"
-                  >
-                    {showPasswords ? <EyeOff className="size-3.5" /> : <Eye className="size-3.5" />}
-                  </InputGroupButton>
+                  <Tip label={showPasswords ? 'Hide passwords' : 'Show passwords'}>
+                    <InputGroupButton
+                      size="icon-sm"
+                      aria-label={showPasswords ? 'Hide passwords' : 'Show passwords'}
+                      onClick={() => setShowPasswords((v) => !v)}
+                      className="text-ink-muted hover:text-ink"
+                    >
+                      {showPasswords ? <EyeOff className="size-3.5" /> : <Eye className="size-3.5" />}
+                    </InputGroupButton>
+                  </Tip>
                 </InputGroupAddon>
               </InputGroup>
             </Field>
@@ -238,7 +244,7 @@ export const AccountSecurityModal: React.FC<AccountSecurityModalProps> = ({ open
                 type="button"
                 variant="subtle"
                 size="sm"
-                onClick={handleClose}
+                onClick={guard.requestClose}
                 disabled={busy}
                 className={user.role === 'STUDENT' ? 'w-full h-10' : 'w-full sm:w-auto'}
               >

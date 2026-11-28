@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { PageHeader } from '@/components/app/page-header';
+import { Tip } from '@/components/app/tip';
 import { StatusBadge } from '@/components/app/status-badge';
 import { SlideOverDrawer } from '@/components/app/slide-over-drawer';
 import { ConfirmDialog } from '@/components/app/confirm-dialog';
@@ -462,15 +463,16 @@ const WorkstationCard: React.FC<{
         <span className="font-mono font-bold text-xs text-ink">PC-{workstation.pc_number.toString().padStart(2, '0')}</span>
         <div className="flex items-center gap-1.5">
           {workstation.qr_token && (
+            <Tip label="Show QR code">
             <button
               type="button"
-              title={`Show QR for PC-${workstation.pc_number.toString().padStart(2, '0')}`}
               aria-label={`Show QR for PC-${workstation.pc_number.toString().padStart(2, '0')}`}
               onClick={onShowQr}
               className="inline-flex items-center justify-center min-w-7 min-h-7 p-1.5 rounded-md border border-outline/70 bg-surface-low text-ink-secondary hover:text-ink hover:bg-surface cursor-pointer focus-visible:outline-2 focus-visible:outline-action"
             >
               <QrCode className="w-3.5 h-3.5" />
             </button>
+            </Tip>
           )}
           <StatusBadge status={workstation.status} size="sm" />
         </div>
@@ -483,7 +485,7 @@ const WorkstationCard: React.FC<{
       >
         {activeSession ? (
           <div className="space-y-0.5">
-            <div className="text-xs font-semibold text-ink truncate leading-tight">{activeSession.full_name}</div>
+            <Tip label={activeSession.full_name}><div className="text-xs font-semibold text-ink truncate leading-tight">{activeSession.full_name}</div></Tip>
             <div className="text-xs font-mono text-ink-muted flex items-center gap-1.5">
               {activeSession.student_id || 'Enrolled'}
               <StatusBadge status={activeSession.result} size="sm" />

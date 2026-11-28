@@ -125,10 +125,8 @@ export const StudentMobileLayout: React.FC = () => {
                 )
               }
             >
-              <div className="w-10 h-10 -mt-5 rounded-full bg-navy text-white flex items-center justify-center shadow-md border-2 border-surface hover:bg-navy-container transition-transform active:scale-95">
-                <QrCode className="w-5 h-5 text-action" />
-              </div>
-              <span className="text-xs leading-tight mt-0.5 font-medium whitespace-nowrap">Scan PC</span>
+              <QrCode className="w-5 h-5 mb-0.5" />
+              <span className="text-xs leading-tight whitespace-nowrap">Scan PC</span>
             </NavLink>
 
             {/* Tab 3: Room Use Requests */}

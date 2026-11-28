@@ -22,7 +22,9 @@ import { InputGroup, InputGroupAddon, InputGroupInput } from '@/components/ui/in
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from '@/components/ui/empty';
 import { Badge } from '@/components/ui/badge';
 import { Spinner } from '@/components/ui/spinner';
-import { ConfirmDialog } from '@/components/app/confirm-dialog';
+import { ConfirmDialog, useDiscardGuard } from '@/components/app/confirm-dialog';
+import { useDirty } from '@/lib/useDirty';
+import { Tip } from '@/components/app/tip';
 import { copyText } from '@/lib/copy';
 import { toast } from 'sonner';
 import type { PublicUser } from '../../types/api';
@@ -200,6 +202,8 @@ export const CustodianPeoplePage: React.FC = () => {
     setImportFileName('');
     setImportErrors([]);
   };
+  const formGuard = useDiscardGuard(useDirty(form !== null, form), () => setForm(null));
+  const importGuard = useDiscardGuard(importText !== '', closeImport);
   const handleFile = async (file: File | undefined) => {
     if (!file) return;
     setImportFileName(file.name);
@@ -453,11 +457,12 @@ export const CustodianPeoplePage: React.FC = () => {
       {/* Add / edit */}
       <Modal
         isOpen={form !== null}
-        onClose={() => setForm(null)}
+        onClose={formGuard.requestClose}
         title={form ? `${form.id ? 'Edit' : 'Add'} ${form.role === 'STUDENT' ? 'Student' : 'Instructor'}` : ''}
         subtitle={form?.id ? 'The RFID card is managed from the Card button.' : 'A one-time temporary password is shown after saving.'}
         maxWidth="sm:max-w-md"
       >
+        {formGuard.dialog}
         {form && (
           <form onSubmit={handleSubmit} className="space-y-3.5">
             <div className="grid grid-cols-2 gap-3">
@@ -534,7 +539,7 @@ export const CustodianPeoplePage: React.FC = () => {
               </Alert>
             )}
             <div className="flex justify-end gap-2 pt-1">
-              <Button type="button" variant="subtle" size="sm" onClick={() => setForm(null)}>Cancel</Button>
+              <Button type="button" variant="subtle" size="sm" onClick={formGuard.requestClose}>Cancel</Button>
               <Button type="submit" variant="primary" size="sm" disabled={createUser.isPending || updateUser.isPending}>{form.id ? 'Save changes' : 'Create account'}</Button>
             </div>
           </form>
@@ -609,9 +614,10 @@ export const CustodianPeoplePage: React.FC = () => {
             <div className="max-h-64 overflow-y-auto rounded-lg border border-hairline divide-y divide-hairline">
               {credentials.map((c) => (
                 <div key={c.email} className="flex items-center justify-between gap-3 px-3 py-2 text-xs">
-                  <span className="font-mono text-ink-secondary truncate">{c.email}</span>
+                  <Tip label={c.email}><span className="font-mono text-ink-secondary truncate">{c.email}</span></Tip>
                   <span className="flex items-center gap-1">
                     <span className="font-mono font-semibold text-ink">{c.temporary_password}</span>
+                    <Tip label="Copy password">
                     <Button
                       type="button"
                       variant="ghost"
@@ -621,6 +627,7 @@ export const CustodianPeoplePage: React.FC = () => {
                     >
                       <Copy className="size-3.5" />
                     </Button>
+                    </Tip>
                   </span>
                 </div>
               ))}
@@ -657,15 +664,16 @@ export const CustodianPeoplePage: React.FC = () => {
       {/* CSV import */}
       <Modal
         isOpen={importOpen}
-        onClose={closeImport}
+        onClose={importGuard.requestClose}
         title={role === 'STUDENT' ? 'Import students from CSV' : 'Import instructors from CSV'}
         subtitle={
           role === 'STUDENT'
-            ? 'Columns: First Name, Middle Name, Last Name, Suffix, Email, Student ID, and optional Section & RFID UID. Nothing is imported unless every row is valid.'
-            : 'Columns: First Name, Middle Name, Last Name, Suffix, Email. Nothing is imported unless every row is valid.'
+            ? 'Columns: First Name, Middle Name, Last Name, Suffix, Email, Student ID, and optional Section & RFID UID. Leave Email blank to generate s.lastname.initials@tala.cisc.edu. Nothing is imported unless every row is valid.'
+            : 'Columns: First Name, Middle Name, Last Name, Suffix, Email. Leave Email blank to generate f.firstname.lastname@tala.cisc.edu. Nothing is imported unless every row is valid.'
         }
         maxWidth="sm:max-w-2xl"
       >
+        {importGuard.dialog}
         <div className="space-y-4">
           <div className="flex items-center gap-2">
             <input ref={fileRef} type="file" accept=".csv,text/csv" className="hidden" onChange={(e) => handleFile(e.target.files?.[0])} />
@@ -689,7 +697,7 @@ export const CustodianPeoplePage: React.FC = () => {
           {importText && (
             <CsvPreview
               csv={importText}
-              requiredColumns={role === 'STUDENT' ? ['f_name', 'l_name', 'email', 'student_id'] : ['f_name', 'l_name', 'email']}
+              requiredColumns={role === 'STUDENT' ? ['f_name', 'l_name', 'student_id'] : ['f_name', 'l_name']}
             />
           )}
 
@@ -703,7 +711,7 @@ export const CustodianPeoplePage: React.FC = () => {
           )}
 
           <div className="flex justify-end gap-2 pt-1">
-            <Button type="button" variant="subtle" size="sm" onClick={closeImport}>Cancel</Button>
+            <Button type="button" variant="subtle" size="sm" onClick={importGuard.requestClose}>Cancel</Button>
             <Button
               type="button"
               variant="primary"

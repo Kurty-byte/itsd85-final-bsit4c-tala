@@ -1,4 +1,5 @@
 import React, { useImperativeHandle, useRef, useState } from 'react';
+import { Tip } from '@/components/app/tip';
 import { api, errorMessage } from '@/lib/api';
 import { useLab } from '@/lib/lab';
 import {
@@ -28,7 +29,8 @@ import {
   SelectValue,
 } from '@/components/ui/select';
 import { DataTable, RowActions, useBulkFeedback, useServerTable } from '@/components/app/data-table';
-import { ConfirmDialog } from '@/components/app/confirm-dialog';
+import { ConfirmDialog, useDiscardGuard } from '@/components/app/confirm-dialog';
+import { useDirty } from '@/lib/useDirty';
 import type { ColumnDef } from '@tanstack/react-table';
 import { Modal } from '@/components/app/modal';
 import { RosterDrawer } from '@/components/app/roster-drawer';
@@ -184,6 +186,9 @@ const SchedulesView: React.FC<{ lab: { id: string; room_name: string }; onGoTab:
   const [rosterTarget, setRosterTarget] = useState<Schedule | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<Schedule | null>(null);
   const [deleteError, setDeleteError] = useState<string | null>(null);
+  const formGuard = useDiscardGuard(useDirty(form !== null, [form, students]), () => setForm(null));
+  const closeAdvance = () => { setAdvanceOpen(false); setNewSemName(''); setConfirmPhrase(''); };
+  const advanceGuard = useDiscardGuard(useDirty(advanceOpen, [newSemName, confirmPhrase]), closeAdvance);
 
   const openAdd = () => {
     setFormError(null);
@@ -272,7 +277,7 @@ const SchedulesView: React.FC<{ lab: { id: string; room_name: string }; onGoTab:
           <span className="ml-2 font-normal text-ink-muted">{sched.subject_title}</span>
           <span className="ml-2 font-normal text-ink-secondary">{sched.section}</span>
           {sched.roster_size === 0 && (
-            <Badge variant="secondary" className="ml-2 bg-status-red-bg text-status-red-text" title="Nobody can tap in to this class until students are added">Roster empty</Badge>
+            <Tip label="Nobody can tap in to this class until students are added"><Badge variant="secondary" className="ml-2 bg-status-red-bg text-status-red-text">Roster empty</Badge></Tip>
           )}
         </>
       ),
@@ -425,10 +430,11 @@ const SchedulesView: React.FC<{ lab: { id: string; room_name: string }; onGoTab:
 
       <Modal
         isOpen={form !== null}
-        onClose={() => setForm(null)}
+        onClose={formGuard.requestClose}
         title={form?.id ? 'Edit Schedule' : 'Add Schedule'}
         subtitle={`${currentLab.room_name}. Taps only count inside a schedule's day and time.`}
       >
+        {formGuard.dialog}
         {form && (
           <form onSubmit={handleSubmitForm} className="space-y-3.5">
             <Field className="gap-1">
@@ -540,7 +546,7 @@ const SchedulesView: React.FC<{ lab: { id: string; room_name: string }; onGoTab:
             )}
 
             <div className="flex justify-end gap-2 pt-1">
-              <Button type="button" variant="subtle" size="sm" onClick={() => setForm(null)}>
+              <Button type="button" variant="subtle" size="sm" onClick={formGuard.requestClose}>
                 Cancel
               </Button>
               <Button type="submit" variant="primary" size="sm" disabled={createSchedule.isPending || updateSchedule.isPending || !form.input.subject_id || !form.input.section_id || (!form.id && students.length === 0)}>
@@ -577,11 +583,12 @@ const SchedulesView: React.FC<{ lab: { id: string; room_name: string }; onGoTab:
       </Modal>
       <Modal
         isOpen={advanceOpen}
-        onClose={() => setAdvanceOpen(false)}
+        onClose={advanceGuard.requestClose}
         title="Advance to Next Semester"
         subtitle="Starts a clean term. This cannot be undone."
         maxWidth="sm:max-w-md"
       >
+        {advanceGuard.dialog}
         <form onSubmit={handleAdvanceSemester} className="space-y-4 text-xs">
           <Alert className="py-2.5 px-3 bg-status-amber-bg/50 border-status-amber-dot/30">
             <AlertDescription className="text-xs text-status-amber-text space-y-1">
@@ -613,7 +620,7 @@ const SchedulesView: React.FC<{ lab: { id: string; room_name: string }; onGoTab:
           )}
 
           <div className="flex justify-end gap-2 pt-1">
-            <Button type="button" variant="subtle" size="sm" onClick={() => setAdvanceOpen(false)}>Cancel</Button>
+            <Button type="button" variant="subtle" size="sm" onClick={advanceGuard.requestClose}>Cancel</Button>
             <Button
               type="submit"
               variant="danger"

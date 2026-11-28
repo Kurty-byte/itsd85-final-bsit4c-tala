@@ -32,7 +32,9 @@ import {
   EmptyDescription,
 } from '../../components/ui/empty';
 import { Spinner } from '@/components/ui/spinner';
-import { ConfirmDialog } from '@/components/app/confirm-dialog';
+import { ConfirmDialog, useDiscardGuard } from '@/components/app/confirm-dialog';
+import { useDirty } from '@/lib/useDirty';
+import { Tip } from '@/components/app/tip';
 import { GridSkeleton, CardListSkeleton } from '@/components/app/skeletons';
 import { copyText } from '@/lib/copy';
 import { toast } from 'sonner';
@@ -105,6 +107,7 @@ const WorkstationsView: React.FC<{ lab: { id: string; room_name: string } }> = (
   const [pcFormError, setPcFormError] = useState<string | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<Workstation | null>(null);
   const [deleteError, setDeleteError] = useState<string | null>(null);
+  const pcGuard = useDiscardGuard(useDirty(pcForm !== null, pcForm?.value), () => setPcForm(null));
 
   const openAddForm = () => {
     const next = labWorkstations.reduce((max, w) => Math.max(max, w.pc_number), 0) + 1;
@@ -217,6 +220,7 @@ const WorkstationsView: React.FC<{ lab: { id: string; room_name: string } }> = (
         description="Manage terminal maintenance states, rotate security QR tokens, and print laboratory sticker sheets."
         actions={
           <div className="flex flex-wrap items-center gap-2">
+            <Tip label={labWorkstations.length === 0 ? 'Add a workstation first' : undefined} wrap>
             <Button
               variant="subtle"
               disabled={labWorkstations.length === 0}
@@ -232,6 +236,7 @@ const WorkstationsView: React.FC<{ lab: { id: string; room_name: string } }> = (
               <RotateCw className="w-3.5 h-3.5" />
               Rotate QR
             </Button>
+            </Tip>
             <Button
               variant="primary"
               onClick={() => {
@@ -341,6 +346,7 @@ const WorkstationsView: React.FC<{ lab: { id: string; room_name: string } }> = (
                 <div className="flex items-center gap-1">
                   <StatusBadge status={ws.status} size="sm" />
                   <DropdownMenu>
+                    <Tip label="Manage PC">
                     <DropdownMenuTrigger
                       render={
                         <Button
@@ -353,6 +359,7 @@ const WorkstationsView: React.FC<{ lab: { id: string; room_name: string } }> = (
                     >
                       <MoreHorizontal className="w-4 h-4" />
                     </DropdownMenuTrigger>
+                    </Tip>
                     <DropdownMenuContent align="end">
                       <DropdownMenuItem onClick={() => openRenumberForm(ws)}>
                         <Pencil className="w-3.5 h-3.5" />
@@ -650,11 +657,12 @@ const WorkstationsView: React.FC<{ lab: { id: string; room_name: string } }> = (
       {/* Printable Static QR Sticker Sheet Modal (qrcode.react) */}
       <Modal
         isOpen={pcForm !== null}
-        onClose={() => setPcForm(null)}
+        onClose={pcGuard.requestClose}
         title={pcForm?.ws ? `Change number for PC-${String(pcForm.ws.pc_number).padStart(2, '0')}` : 'Add Workstation'}
         subtitle={pcForm?.ws ? 'The QR sticker stays valid. Only the label changes.' : 'A new QR token is generated for this PC.'}
         maxWidth="sm:max-w-sm"
       >
+        {pcGuard.dialog}
         <form onSubmit={handleSubmitPcForm} className="space-y-4">
           <Field className="gap-1">
             <FieldLabel htmlFor="pc-number" className="text-xs font-medium text-ink-secondary">
@@ -677,7 +685,7 @@ const WorkstationsView: React.FC<{ lab: { id: string; room_name: string } }> = (
             </Alert>
           )}
           <div className="flex justify-end gap-2">
-            <Button type="button" variant="subtle" size="sm" onClick={() => setPcForm(null)}>
+            <Button type="button" variant="subtle" size="sm" onClick={pcGuard.requestClose}>
               Cancel
             </Button>
             <Button type="submit" variant="primary" size="sm" disabled={createWs.isPending || updateWs.isPending}>
@@ -776,6 +784,7 @@ const WorkstationsView: React.FC<{ lab: { id: string; room_name: string } }> = (
                   </div>
                 </div>
 
+                <Tip label={targetWorkstations.length === 0 ? 'Select at least one PC' : undefined} wrap>
                 <Button
                   variant="primary"
                   size="sm"
@@ -793,6 +802,7 @@ const WorkstationsView: React.FC<{ lab: { id: string; room_name: string } }> = (
                   <Download className="w-3.5 h-3.5" />
                   Download PDF ({targetWorkstations.length})
                 </Button>
+                </Tip>
               </div>
 
               {pdfMode === 'selected' && (

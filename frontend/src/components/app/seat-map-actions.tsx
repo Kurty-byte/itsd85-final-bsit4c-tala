@@ -2,6 +2,8 @@ import React, { useState } from 'react';
 import { errorMessage } from '@/lib/api';
 import { useManualCheckIn, useManualCheckout, useManualSeat, useReassignPc, useRoster } from '@/lib/queries';
 import { Modal } from '@/components/app/modal';
+import { useDiscardGuard } from '@/components/app/confirm-dialog';
+import { useDirty } from '@/lib/useDirty';
 import { Button } from '@/components/ui/button';
 import { Label } from '@/components/ui/label';
 import { Switch } from '@/components/ui/switch';
@@ -47,6 +49,7 @@ export const ManualCheckInModal: React.FC<ManualCheckInModalProps> = ({
     setPcId(defaultWorkstationId ?? 'NONE');
     onClose();
   };
+  const guard = useDiscardGuard(useDirty(open, [studentId, pcId]), handleClose);
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -67,11 +70,12 @@ export const ManualCheckInModal: React.FC<ManualCheckInModalProps> = ({
   return (
     <Modal
       isOpen={open}
-      onClose={handleClose}
+      onClose={guard.requestClose}
       title="Manual Check-In"
       subtitle={`${schedule.subject_code}${schedule.section ? ` · ${schedule.section}` : ''} · Audited fallback for forgotten card`}
       maxWidth="sm:max-w-md"
     >
+      {guard.dialog}
       <form onSubmit={handleSubmit} className="space-y-4 text-xs">
         <div className="space-y-1.5">
           <Label htmlFor="manual-student" className="text-xs font-medium text-ink-secondary">Roster Student</Label>
@@ -120,7 +124,7 @@ export const ManualCheckInModal: React.FC<ManualCheckInModalProps> = ({
         )}
 
         <div className="flex justify-end gap-2 pt-2 border-t border-hairline">
-          <Button type="button" variant="subtle" size="sm" onClick={handleClose}>Cancel</Button>
+          <Button type="button" variant="subtle" size="sm" onClick={guard.requestClose}>Cancel</Button>
           <Button type="submit" variant="primary" size="sm" disabled={!studentId || checkIn.isPending} className="gap-1.5">
             {checkIn.isPending ? <Spinner className="size-3.5" /> : <UserPlus className="size-3.5" />}
             Check In Student

@@ -6,6 +6,7 @@ import { useNow } from '@/lib/useNow';
 import { cn, noteLabel } from '@/lib/utils';
 import { useLabs, useLiveClasses, useReviewSession, useSessions, useUpdateWorkstation, useWorkstations } from '@/lib/queries';
 import { PageHeader } from '@/components/app/page-header';
+import { Tip } from '@/components/app/tip';
 import { StatusBadge } from '@/components/app/status-badge';
 import { SlideOverDrawer } from '@/components/app/slide-over-drawer';
 import { ConfirmDialog } from '@/components/app/confirm-dialog';
@@ -426,15 +427,16 @@ const CustodianPcCard: React.FC<{
       <span className="font-mono font-bold text-xs text-ink">PC-{String(ws.pc_number).padStart(2, '0')}</span>
       <div className="flex items-center gap-1.5">
         {ws.qr_token && (
+          <Tip label="Show QR code">
           <button
             type="button"
-            title={`Show QR for PC-${String(ws.pc_number).padStart(2, '0')}`}
             aria-label={`Show QR for PC-${String(ws.pc_number).padStart(2, '0')}`}
             onClick={onShowQr}
             className="inline-flex items-center justify-center min-w-7 min-h-7 p-1.5 rounded-md border border-outline/70 bg-surface-low text-ink-secondary hover:text-ink hover:bg-surface cursor-pointer focus-visible:outline-2 focus-visible:outline-action"
           >
             <QrCode className="w-3.5 h-3.5" />
           </button>
+          </Tip>
         )}
         <StatusBadge status={ws.status} size="sm" />
       </div>
@@ -447,7 +449,7 @@ const CustodianPcCard: React.FC<{
     >
       {session ? (
         <div>
-          <div className="text-xs font-semibold text-ink truncate">{session.full_name}</div>
+          <Tip label={session.full_name}><div className="text-xs font-semibold text-ink truncate">{session.full_name}</div></Tip>
           <div className="text-[11px] font-mono text-ink-muted flex items-center gap-1.5">
             {session.student_id || 'Student'} <StatusBadge status={session.result} size="sm" />
           </div>

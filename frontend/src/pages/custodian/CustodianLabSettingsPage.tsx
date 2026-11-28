@@ -1,4 +1,5 @@
 import React, { useRef, useState } from 'react';
+import { Tip } from '@/components/app/tip';
 import { MapContainer, TileLayer, Marker, Circle, useMap } from 'react-leaflet';
 import L from 'leaflet';
 import { errorMessage } from '@/lib/api';
@@ -104,6 +105,7 @@ const LabEditor: React.FC<LabEditorProps> = ({ lab, onSave, saving }) => {
         </div>
 
         <div className="flex items-center gap-2 self-start sm:self-auto">
+          <Tip label={!latValid || !lngValid ? 'Enter a valid latitude and longitude' : undefined} wrap>
           <Button
             variant="primary"
             onClick={handleSaveGeofence}
@@ -113,6 +115,7 @@ const LabEditor: React.FC<LabEditorProps> = ({ lab, onSave, saving }) => {
             {saving ? <Spinner className="size-3.5" /> : <Shield className="w-3.5 h-3.5" />}
             Save Geofence Settings
           </Button>
+          </Tip>
         </div>
       </div>
 

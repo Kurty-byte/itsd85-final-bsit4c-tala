@@ -4,6 +4,8 @@ import { errorMessage } from '@/lib/api';
 import { useCreateRoomUseRequest, useRoomUseOptions } from '@/lib/queries';
 import type { Role } from '@/types/api';
 import { Modal } from './modal';
+import { useDiscardGuard } from './confirm-dialog';
+import { useDirty } from '@/lib/useDirty';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -35,6 +37,17 @@ export const RoomUseRequestModal: React.FC<Props> = ({ open, onClose, role }) =>
     time?: string;
     purpose?: string;
   }>({});
+
+  // Lab/endorser are auto-filled after open, so only the typed fields count as input.
+  const dirty = useDirty(open, [requestDate, startTime, endTime, purpose]);
+  const discard = () => {
+    setRequestDate(new Date().toISOString().slice(0, 10));
+    setStartTime('13:00');
+    setEndTime('15:00');
+    setPurpose('');
+    onClose();
+  };
+  const guard = useDiscardGuard(dirty, discard);
 
   const labItems = useMemo(
     () => (options.data?.labs ?? []).map((l) => ({ value: l.id, label: l.room_name })),
@@ -94,7 +107,7 @@ export const RoomUseRequestModal: React.FC<Props> = ({ open, onClose, role }) =>
   return (
     <Modal
       isOpen={open}
-      onClose={onClose}
+      onClose={guard.requestClose}
       title="New Room Use Request"
       subtitle={
         role === 'STUDENT'
@@ -103,6 +116,7 @@ export const RoomUseRequestModal: React.FC<Props> = ({ open, onClose, role }) =>
       }
       maxWidth="sm:max-w-md"
     >
+      {guard.dialog}
       <form onSubmit={handleSubmit} className="space-y-3.5" noValidate>
         {apiError && (
           <Alert variant="destructive" className="py-2.5 px-3">
@@ -182,7 +196,7 @@ export const RoomUseRequestModal: React.FC<Props> = ({ open, onClose, role }) =>
         </Field>
 
         <div className="flex justify-end gap-2 pt-2">
-          <Button type="button" variant="outline" size="sm" onClick={onClose}>Cancel</Button>
+          <Button type="button" variant="outline" size="sm" onClick={guard.requestClose}>Cancel</Button>
           <Button type="submit" variant="primary" size="sm" disabled={create.isPending}>
             {create.isPending ? 'Submitting...' : 'Submit Request'}
           </Button>

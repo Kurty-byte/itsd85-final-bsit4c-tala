@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { Tip } from '@/components/app/tip';
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router';
 import { useAuth } from '../../lib/auth';
 import { useLab } from '../../lib/lab';
@@ -503,11 +504,11 @@ const SidebarShell: React.FC<DesktopSidebarLayoutProps> = ({
 
           {/* Real-time Status Badge */}
           <div className="flex items-center gap-3 shrink-0">
+            <Tip label={connected ? 'Receiving live updates' : 'Connection lost. The seat map may be out of date until it reconnects.'} side="bottom">
             <Badge
               variant="outline"
               role="status"
               aria-live="polite"
-              title={connected ? 'Receiving live updates' : 'Connection lost. The seat map may be out of date until it reconnects.'}
               className={cn(
                 'flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-mono',
                 connected
@@ -518,6 +519,7 @@ const SidebarShell: React.FC<DesktopSidebarLayoutProps> = ({
               <span className={cn('size-2 rounded-full', connected ? 'bg-status-teal-dot animate-pulse' : 'bg-status-amber-dot')} />
               <span>{connected ? 'LIVE' : 'RECONNECTING'}</span>
             </Badge>
+            </Tip>
           </div>
         </header>
 

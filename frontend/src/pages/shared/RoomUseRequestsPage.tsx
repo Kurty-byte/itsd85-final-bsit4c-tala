@@ -1,4 +1,5 @@
 import React, { useMemo, useState } from 'react';
+import { Tip } from '@/components/app/tip';
 import type { ColumnDef } from '@tanstack/react-table';
 import {
   AlertCircle,
@@ -20,7 +21,7 @@ import {
   useRoomUseRequests,
 } from '@/lib/queries';
 import type { RoomRequestStatus, RoomUseRequest } from '@/types/api';
-import { ConfirmDialog } from '@/components/app/confirm-dialog';
+import { ConfirmDialog, useDiscardGuard } from '@/components/app/confirm-dialog';
 import { DataTable, RowActions, useServerTable } from '@/components/app/data-table';
 import { PageHeader } from '@/components/app/page-header';
 import { RoomPermissionSlipModal } from '@/components/app/room-permission-slip-modal';
@@ -97,6 +98,7 @@ export const RoomUseRequestsPage: React.FC = () => {
   const [actionModal, setActionModal] = useState<ActionModalState | null>(null);
   const [remark, setRemark] = useState('');
   const [remarkError, setRemarkError] = useState<string | null>(null);
+  const actionGuard = useDiscardGuard(actionModal !== null && remark !== '', () => setActionModal(null));
 
   const st = useServerTable({ pageSize: 10 });
 
@@ -323,7 +325,7 @@ export const RoomUseRequestsPage: React.FC = () => {
 
       <Modal
         isOpen={actionModal !== null}
-        onClose={() => setActionModal(null)}
+        onClose={actionGuard.requestClose}
         title={
           actionModal?.kind === 'endorse'
             ? actionModal.decision === 'ENDORSE'
@@ -340,6 +342,7 @@ export const RoomUseRequestsPage: React.FC = () => {
         }
         maxWidth="sm:max-w-md"
       >
+        {actionGuard.dialog}
         <form onSubmit={handleActionSubmit} className="space-y-3" noValidate>
           <Field className="gap-1">
             <FieldLabel htmlFor="rur-action-remark" className="text-xs font-medium text-ink-secondary">
@@ -357,7 +360,7 @@ export const RoomUseRequestsPage: React.FC = () => {
             {remarkError && <FieldError>{remarkError}</FieldError>}
           </Field>
           <div className="flex justify-end gap-2">
-            <Button type="button" variant="outline" size="sm" onClick={() => setActionModal(null)}>Cancel</Button>
+            <Button type="button" variant="outline" size="sm" onClick={actionGuard.requestClose}>Cancel</Button>
             <Button type="submit" variant="primary" size="sm" disabled={endorseMut.isPending || reviewMut.isPending}>
               {endorseMut.isPending || reviewMut.isPending ? 'Saving...' : 'Confirm'}
             </Button>
@@ -408,7 +411,7 @@ export const RoomUseRequestsPage: React.FC = () => {
               <Card key={r.id} className="border border-hairline hover:border-outline transition-colors p-3.5 shadow-xs space-y-2">
                 <div className="flex items-start justify-between gap-2">
                   <div className="min-w-0">
-                    <div className="font-semibold text-sm text-ink truncate">{r.room_name}</div>
+                    <Tip label={r.room_name}><div className="font-semibold text-sm text-ink truncate">{r.room_name}</div></Tip>
                     {r.permission_code && (
                       <div className="font-mono text-[11px] text-ink-muted">{r.permission_code}</div>
                     )}
@@ -473,7 +476,7 @@ export const RoomUseRequestsPage: React.FC = () => {
 
   // Staff Desktop View (Instructor & Custodian — matches DataTable + Tabs pattern)
   return (
-    <div className="space-y-6">
+    <div className="space-y-6 max-w-7xl mx-auto font-sans">
       <PageHeader
         title="Room Use Requests"
         description={
@@ -483,8 +486,8 @@ export const RoomUseRequestsPage: React.FC = () => {
         }
         actions={
           role === 'INSTRUCTOR' ? (
-            <Button variant="primary" size="sm" onClick={() => setCreateOpen(true)} className="gap-1.5 text-xs">
-              <Plus className="size-3.5" />
+            <Button variant="primary" onClick={() => setCreateOpen(true)} className="text-xs gap-2">
+              <Plus className="w-3.5 h-3.5" />
               New Request
             </Button>
           ) : undefined

@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { Tip } from '@/components/app/tip';
 import { errorMessage } from '@/lib/api';
 import { useCreateKiosk, useDeleteKiosk, useKiosks, useRenameKiosk } from '@/lib/queries';
 import { useNow } from '@/lib/useNow';
@@ -8,7 +9,8 @@ import { Field, FieldLabel } from '@/components/ui/field';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Badge } from '@/components/ui/badge';
 import { Modal } from '@/components/app/modal';
-import { ConfirmDialog } from '@/components/app/confirm-dialog';
+import { ConfirmDialog, useDiscardGuard } from '@/components/app/confirm-dialog';
+import { useDirty } from '@/lib/useDirty';
 import { DataTable, RowActions } from '@/components/app/data-table';
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from '@/components/ui/empty';
 import { Spinner } from '@/components/ui/spinner';
@@ -44,6 +46,9 @@ export const KiosksPanel: React.FC = () => {
   const [deleteTarget, setDeleteTarget] = useState<Kiosk | null>(null);
 
   const kiosks = kiosksQ.data ?? [];
+  const closeAdd = () => { setAddOpen(false); setNewId(''); setNewName(''); };
+  const addGuard = useDiscardGuard(useDirty(addOpen, [newId, newName]), closeAdd);
+  const renameGuard = useDiscardGuard(useDirty(renameTarget !== null, renameTarget), () => setRenameTarget(null));
 
   const handleCreate = (e: React.FormEvent) => {
     e.preventDefault();
@@ -110,20 +115,26 @@ export const KiosksPanel: React.FC = () => {
       cell: ({ row: { original: k } }) => (
         <div className="flex flex-wrap items-center gap-2">
           {k.online ? (
+            <Tip label={'Kiosk is connected and taking taps live.'}>
             <Badge variant="secondary" className="bg-status-teal-bg text-status-teal-text gap-1.5">
               <span className="size-1.5 rounded-full bg-status-teal-dot animate-pulse" />
               Online
             </Badge>
+            </Tip>
           ) : (
+            <Tip label={'Kiosk is not connected. Taps are saved on the device and uploaded when it reconnects.'}>
             <Badge variant="secondary" className="bg-status-slate-bg text-status-slate-text gap-1.5">
               <span className="size-1.5 rounded-full bg-status-slate-dot" />
               Offline{k.last_seen_at ? ` · ${ago(k.last_seen_at, now)}` : ''}
             </Badge>
+            </Tip>
           )}
           {typeof k.offline_queue_count === 'number' && k.offline_queue_count > 0 && (
+            <Tip label={'Taps saved on the kiosk while offline, waiting to upload.'}>
             <Badge variant="secondary" className="bg-status-amber-bg text-status-amber-text font-mono">
               {k.offline_queue_count} queued
             </Badge>
+            </Tip>
           )}
         </div>
       ),
@@ -186,7 +197,8 @@ export const KiosksPanel: React.FC = () => {
         }
       />
 
-      <Modal isOpen={addOpen} onClose={() => setAddOpen(false)} title="Register Kiosk" subtitle="Hardware Kiosk ID must match the ESP32 DEVICE_ID." maxWidth="sm:max-w-sm">
+      <Modal isOpen={addOpen} onClose={addGuard.requestClose} title="Register Kiosk" subtitle="Hardware Kiosk ID must match the ESP32 DEVICE_ID." maxWidth="sm:max-w-sm">
+        {addGuard.dialog}
         <form onSubmit={handleCreate} className="space-y-3.5">
           <Field className="gap-1">
             <FieldLabel htmlFor="kiosk-add-id" className="text-xs font-medium text-ink-secondary">Hardware Kiosk ID</FieldLabel>
@@ -198,7 +210,7 @@ export const KiosksPanel: React.FC = () => {
           </Field>
           {addError && <Alert variant="destructive" className="py-2 px-3"><AlertDescription className="text-xs">{addError}</AlertDescription></Alert>}
           <div className="flex justify-end gap-2 pt-1">
-            <Button type="button" variant="subtle" size="sm" onClick={() => setAddOpen(false)}>Cancel</Button>
+            <Button type="button" variant="subtle" size="sm" onClick={addGuard.requestClose}>Cancel</Button>
             <Button type="submit" variant="primary" size="sm" disabled={!newId.trim() || createKiosk.isPending}>
               {createKiosk.isPending && <Spinner className="w-3.5 h-3.5 mr-1" />}
               Register
@@ -207,7 +219,8 @@ export const KiosksPanel: React.FC = () => {
         </form>
       </Modal>
 
-      <Modal isOpen={renameTarget !== null} onClose={() => setRenameTarget(null)} title="Rename Kiosk" subtitle={renameTarget ? `Hardware ID: ${renameTarget.kiosk_id}` : ''} maxWidth="sm:max-w-sm">
+      <Modal isOpen={renameTarget !== null} onClose={renameGuard.requestClose} title="Rename Kiosk" subtitle={renameTarget ? `Hardware ID: ${renameTarget.kiosk_id}` : ''} maxWidth="sm:max-w-sm">
+        {renameGuard.dialog}
         {renameTarget && (
           <form onSubmit={handleRename} className="space-y-3.5">
             <Field className="gap-1">
@@ -216,7 +229,7 @@ export const KiosksPanel: React.FC = () => {
             </Field>
             {renameError && <Alert variant="destructive" className="py-2 px-3"><AlertDescription className="text-xs">{renameError}</AlertDescription></Alert>}
             <div className="flex justify-end gap-2 pt-1">
-              <Button type="button" variant="subtle" size="sm" onClick={() => setRenameTarget(null)}>Cancel</Button>
+              <Button type="button" variant="subtle" size="sm" onClick={renameGuard.requestClose}>Cancel</Button>
               <Button type="submit" variant="primary" size="sm" disabled={!renameTarget.name.trim() || renameKiosk.isPending}>
                 Save Name
               </Button>

@@ -12,7 +12,8 @@ import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from '@/components/u
 import { Spinner } from '@/components/ui/spinner';
 import { Modal } from '@/components/app/modal';
 import { CsvPreview } from '@/components/app/csv-preview';
-import { ConfirmDialog } from '@/components/app/confirm-dialog';
+import { ConfirmDialog, useDiscardGuard } from '@/components/app/confirm-dialog';
+import { useDirty } from '@/lib/useDirty';
 import { DataTable, ImportErrorsTable, RowActions, useBulkFeedback, useServerTable } from '@/components/app/data-table';
 import type { ColumnDef } from '@tanstack/react-table';
 import { toast } from 'sonner';
@@ -101,6 +102,8 @@ export const CatalogPanel: React.FC<{ config: CatalogConfig; ref?: React.Ref<Cat
   };
 
   const closeImport = () => { setImportOpen(false); setImportText(''); setImportFileName(''); setImportErrors([]); };
+  const formGuard = useDiscardGuard(useDirty(form !== null, form?.values), () => setForm(null));
+  const importGuard = useDiscardGuard(importText !== '', closeImport);
   const handleFile = async (file: File | undefined) => {
     if (!file) return;
     setImportFileName(file.name);
@@ -197,7 +200,8 @@ export const CatalogPanel: React.FC<{ config: CatalogConfig; ref?: React.Ref<Cat
       />
       {feedback.dialog}
 
-      <Modal isOpen={form !== null} onClose={() => setForm(null)} title={`${form?.id ? 'Edit' : 'Add'} ${noun}`}>
+      <Modal isOpen={form !== null} onClose={formGuard.requestClose} title={`${form?.id ? 'Edit' : 'Add'} ${noun}`}>
+        {formGuard.dialog}
         {form && (
           <form onSubmit={submit} className="space-y-3.5">
             {fields.map((f, i) => (
@@ -217,7 +221,7 @@ export const CatalogPanel: React.FC<{ config: CatalogConfig; ref?: React.Ref<Cat
             ))}
             {formError && <Alert variant="destructive" className="py-2 px-3"><AlertDescription className="text-xs">{formError}</AlertDescription></Alert>}
             <div className="flex justify-end gap-2 pt-1">
-              <Button type="button" variant="subtle" size="sm" onClick={() => setForm(null)}>Cancel</Button>
+              <Button type="button" variant="subtle" size="sm" onClick={formGuard.requestClose}>Cancel</Button>
               <Button type="submit" variant="primary" size="sm" disabled={create.isPending || update.isPending || fields.some((f) => !form.values[f.key].trim())}>
                 {form.id ? 'Save changes' : `Add ${noun}`}
               </Button>
@@ -241,7 +245,8 @@ export const CatalogPanel: React.FC<{ config: CatalogConfig; ref?: React.Ref<Cat
         onConfirm={confirmDelete}
       />
 
-      <Modal isOpen={importOpen} onClose={closeImport} title={`Import ${noun}s from CSV`} subtitle={`Columns: ${csvHelp}. Nothing is imported unless every row is valid.`} maxWidth="sm:max-w-2xl">
+      <Modal isOpen={importOpen} onClose={importGuard.requestClose} title={`Import ${noun}s from CSV`} subtitle={`Columns: ${csvHelp}. Nothing is imported unless every row is valid.`} maxWidth="sm:max-w-2xl">
+        {importGuard.dialog}
         <div className="space-y-4">
           <div className="flex items-center gap-2">
             <input ref={fileRef} type="file" accept=".csv,text/csv" className="hidden" onChange={(e) => handleFile(e.target.files?.[0])} />
@@ -269,7 +274,7 @@ export const CatalogPanel: React.FC<{ config: CatalogConfig; ref?: React.Ref<Cat
             </div>
           )}
           <div className="flex justify-end gap-2 pt-1">
-            <Button type="button" variant="subtle" size="sm" onClick={closeImport}>Cancel</Button>
+            <Button type="button" variant="subtle" size="sm" onClick={importGuard.requestClose}>Cancel</Button>
             <Button type="button" variant="primary" size="sm" onClick={handleImport} disabled={!importText || importCsv.isPending}>
               {importCsv.isPending && <Spinner />}
               Import {noun}s
