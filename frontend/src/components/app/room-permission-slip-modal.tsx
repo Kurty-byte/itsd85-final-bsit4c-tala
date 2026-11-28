@@ -1,8 +1,11 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { AlertCircle, Download, Printer, ShieldCheck } from 'lucide-react';
 import { errorMessage } from '@/lib/api';
 import { useRoomUseRequest } from '@/lib/queries';
-import { generateRoomPermissionPdf } from '@/lib/room-permission-pdf';
+import type { SheetPaper } from '@/lib/attendance-sheet-pdf';
+import { canIssueSlip, downloadRoomPermissionPdf, printRoomPermissionPdf } from '@/lib/room-permission-pdf';
+import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import { toast } from 'sonner';
 import { Modal } from './modal';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Badge } from '@/components/ui/badge';
@@ -30,6 +33,8 @@ const fmt = (iso: string | null) =>
 export const RoomPermissionSlipModal: React.FC<Props> = ({ requestId, onClose }) => {
   const detail = useRoomUseRequest(requestId ?? undefined);
   const req = detail.data;
+  const [paper, setPaper] = useState<SheetPaper>('long');
+  const issuable = req ? canIssueSlip(req) : false;
 
   return (
     <Modal
@@ -103,12 +108,47 @@ export const RoomPermissionSlipModal: React.FC<Props> = ({ requestId, onClose })
             )}
           </div>
 
-          <div className="flex justify-end gap-2 pt-2">
-            <Button type="button" variant="outline" size="sm" onClick={() => window.print()} className="gap-1.5">
+          {!issuable && (
+            <Alert className="py-2.5 px-3">
+              <AlertCircle className="size-4 shrink-0" />
+              <AlertDescription className="text-xs">Only an approved request has a valid permission slip to print or download.</AlertDescription>
+            </Alert>
+          )}
+
+          <div className="flex flex-wrap items-center justify-end gap-2 pt-2">
+            <Select
+              value={paper}
+              items={[
+                { value: 'long', label: 'Long (8.5 × 13 in)' },
+                { value: 'letter', label: 'Letter (8.5 × 11 in)' },
+              ]}
+              onValueChange={(v) => setPaper(v as SheetPaper)}
+              disabled={!issuable}
+            >
+              <SelectTrigger aria-label="Permission slip paper size" className="w-40 h-8 font-mono text-xs mr-auto">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectGroup>
+                  <SelectItem value="long">Long (8.5 × 13 in)</SelectItem>
+                  <SelectItem value="letter">Letter (8.5 × 11 in)</SelectItem>
+                </SelectGroup>
+              </SelectContent>
+            </Select>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={!issuable}
+              onClick={() => {
+                if (!printRoomPermissionPdf(req, paper)) toast.error('Your browser blocked the print window. Allow pop-ups for this site, or use Download PDF.');
+              }}
+              className="gap-1.5"
+            >
               <Printer className="size-3.5" />
               Print
             </Button>
-            <Button type="button" variant="primary" size="sm" onClick={() => generateRoomPermissionPdf(req)} className="gap-1.5">
+            <Button type="button" variant="primary" size="sm" disabled={!issuable} onClick={() => downloadRoomPermissionPdf(req, paper)} className="gap-1.5">
               <Download className="size-3.5" />
               Download PDF
             </Button>
