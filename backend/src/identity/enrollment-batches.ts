@@ -1,5 +1,7 @@
+import { recordAudit } from "../audit/record.js";
 import type { Conn, Db } from "../db/pool.js";
 import { tx } from "../db/tx.js";
+import type { Principal } from "../shared/principal.js";
 import { fail, ok, type Failure, type Result } from "../shared/result.js";
 import { parseStudentCsv, resolveSectionNames } from "./csv-import.js";
 import { generateTemporaryPassword, hashPassword } from "./passwords.js";
@@ -64,7 +66,7 @@ export function createEnrollmentBatches({ db, rfidSecret }: { db: Db; rfidSecret
       return d ? ok(d) : fail("NOT_FOUND", "enrollment batch not found");
     },
 
-    async update(id: string, patch: { name?: string; status?: EnrollmentBatchStatus }): Promise<Result<EnrollmentBatchSummary, Failure>> {
+    async update(who: Principal, id: string, patch: { name?: string; status?: EnrollmentBatchStatus }): Promise<Result<EnrollmentBatchSummary, Failure>> {
       const sets: string[] = [];
       const params: unknown[] = [];
       if (patch.name !== undefined) {
@@ -73,27 +75,48 @@ export function createEnrollmentBatches({ db, rfidSecret }: { db: Db; rfidSecret
         sets.push(`name = $${params.push(trimmed)}`);
       }
       if (patch.status !== undefined) sets.push(`status = $${params.push(patch.status)}`);
-      if (!sets.length) {
-        const current = await getSummary(id);
-        return current ? ok(current) : fail("NOT_FOUND", "enrollment batch not found");
-      }
-      sets.push("updated_at = NOW()");
-      const { rowCount } = await db.query(`UPDATE enrollment_batches SET ${sets.join(", ")} WHERE id = $${params.push(id)}`, params);
-      if (!rowCount) return fail("NOT_FOUND", "enrollment batch not found");
-      return ok((await getSummary(id))!);
+      return tx(db, async (c) => {
+        const prev = (await c.query<{ name: string; status: EnrollmentBatchStatus }>("SELECT name, status FROM enrollment_batches WHERE id = $1 FOR UPDATE", [id])).rows[0];
+        if (!prev) return fail("NOT_FOUND", "enrollment batch not found");
+        if (!sets.length) return ok((await getSummary(id, c))!);
+        sets.push("updated_at = NOW()");
+        await c.query(`UPDATE enrollment_batches SET ${sets.join(", ")} WHERE id = $${params.push(id)}`, params);
+        const after = (await getSummary(id, c))!;
+        const beforeObj: Record<string, unknown> = {};
+        const afterObj: Record<string, unknown> = {};
+        if (patch.name !== undefined && prev.name !== after.name) { beforeObj.name = prev.name; afterObj.name = after.name; }
+        if (patch.status !== undefined && prev.status !== after.status) { beforeObj.status = prev.status; afterObj.status = after.status; }
+        await recordAudit(c, who, {
+          action: "BATCH_UPDATED",
+          target_type: "enrollment_batch",
+          target_id: id,
+          target_label: after.name,
+          details: { before: beforeObj, after: afterObj },
+        });
+        return ok(after);
+      });
     },
 
-    async remove(id: string): Promise<Result<null, Failure>> {
-      const { rowCount } = await db.query("DELETE FROM enrollment_batches WHERE id = $1", [id]);
-      return rowCount ? ok(null) : fail("NOT_FOUND", "enrollment batch not found");
+    async remove(who: Principal, id: string): Promise<Result<null, Failure>> {
+      return tx(db, async (c) => {
+        const prev = (await c.query<{ name: string }>("DELETE FROM enrollment_batches WHERE id = $1 RETURNING name", [id])).rows[0];
+        if (!prev) return fail("NOT_FOUND", "enrollment batch not found");
+        await recordAudit(c, who, {
+          action: "BATCH_DELETED",
+          target_type: "enrollment_batch",
+          target_id: id,
+          target_label: prev.name,
+        });
+        return ok(null);
+      });
     },
 
-    async enrollSchedules(id: string, rawScheduleIds: string[]): Promise<Result<EnrollSchedulesResult, Failure>> {
+    async enrollSchedules(who: Principal, id: string, rawScheduleIds: string[]): Promise<Result<EnrollSchedulesResult, Failure>> {
       const scheduleIds = [...new Set(rawScheduleIds)];
       if (!scheduleIds.length) return fail("VALIDATION_ERROR", "at least one schedule_id is required");
       return tx(db, async (c) => {
-        const batch = await c.query("SELECT 1 FROM enrollment_batches WHERE id = $1", [id]);
-        if (!batch.rowCount) return fail("NOT_FOUND", "enrollment batch not found");
+        const batch = (await c.query<{ name: string }>("SELECT name FROM enrollment_batches WHERE id = $1", [id])).rows[0];
+        if (!batch) return fail("NOT_FOUND", "enrollment batch not found");
         const found = await c.query<{ id: string; is_active: boolean }>(
           "SELECT cs.id, sem.is_active FROM class_schedules cs JOIN semesters sem ON sem.id = cs.semester_id WHERE cs.id = ANY($1::uuid[])",
           [scheduleIds],
@@ -145,6 +168,13 @@ export function createEnrollmentBatches({ db, rfidSecret }: { db: Db; rfidSecret
           );
         }
         await c.query("UPDATE enrollment_batches SET updated_at = NOW() WHERE id = $1", [id]);
+        await recordAudit(c, who, {
+          action: "BATCH_SCHEDULES_ENROLLED",
+          target_type: "enrollment_batch",
+          target_id: id,
+          target_label: batch.name,
+          details: { enrolled_count: toInsert.length, schedule_ids: scheduleIds },
+        });
 
         return ok({
           enrolled_count: toInsert.length,
@@ -162,7 +192,7 @@ export function createEnrollmentBatches({ db, rfidSecret }: { db: Db; rfidSecret
      * any CSV Section values are added additively to section_members without removing other bindings.
      */
     async create(
-      actorId: string,
+      who: Principal,
       input: { csv: string; name?: string; scheduleIds?: string[] },
     ): Promise<Result<EnrollmentBatchCreateResult, Failure>> {
       const parsed = parseStudentCsv(input.csv);
@@ -260,7 +290,7 @@ export function createEnrollmentBatches({ db, rfidSecret }: { db: Db; rfidSecret
         return await tx(db, async (c) => {
           const { rows: bRows } = await c.query<{ id: string }>(
             "INSERT INTO enrollment_batches (name, created_by) VALUES ($1, $2) RETURNING id",
-            [batchName, actorId],
+            [batchName, who.id],
           );
           const batchId = bRows[0].id;
 
@@ -327,6 +357,13 @@ export function createEnrollmentBatches({ db, rfidSecret }: { db: Db; rfidSecret
           }
 
           const detail = (await getDetail(batchId, c))!;
+          await recordAudit(c, who, {
+            action: "BATCH_CREATED",
+            target_type: "enrollment_batch",
+            target_id: batchId,
+            target_label: detail.batch.name,
+            details: { total: resolved.length, created_count: created.length, schedule_ids: scheduleIds },
+          });
           return ok({
             batch: detail.batch,
             items: detail.items,

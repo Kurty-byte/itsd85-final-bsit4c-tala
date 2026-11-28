@@ -37,6 +37,7 @@ export async function makeWorld(db: pg.Pool, startAt = "08:00") {
       )
     ).rows[0].id;
 
+  const admin = await user("Ada", "Min", "admin@t.test", "ADMIN", null);
   const custodian = await user("Cust", "Odian", "cust@t.test", "CUSTODIAN", null);
   const instructor = await user("Prof.", "Gil", "gil@t.test", "INSTRUCTOR", UIDS.prof);
   const otherInstructor = await user("Prof.", "Hana", "hana@t.test", "INSTRUCTOR", null);
@@ -70,7 +71,7 @@ export async function makeWorld(db: pg.Pool, startAt = "08:00") {
   const cs101 = await schedule(cs101Subject, "08:00", "10:00");
   const cs102 = await schedule(cs102Subject, "10:00", "12:00", otherInstructor);
 
-  const principal = (id: string, role: "STUDENT" | "INSTRUCTOR" | "CUSTODIAN") => ({ id, role });
+  const principal = (id: string, role: "STUDENT" | "INSTRUCTOR" | "CUSTODIAN" | "ADMIN") => ({ id, role });
   /** A live tap at `hhmm`: the server clock moves there first, so the tap is not clock-skewed. */
   const tapAt = async (uid: string, hhmm: string, date = MONDAY) => {
     clock.set(at(hhmm, date));
@@ -80,7 +81,7 @@ export async function makeWorld(db: pg.Pool, startAt = "08:00") {
 
   return {
     db, clock, events, attendance, identity, facilities, deps,
-    ids: { custodian, instructor, otherInstructor, ana, ben, carla, lab, semesterId, cs101, cs102, cs101Subject, cs102Subject, sectionId },
+    ids: { admin, custodian, instructor, otherInstructor, ana, ben, carla, lab, semesterId, cs101, cs102, cs101Subject, cs102Subject, sectionId },
     pcs, principal, tapAt, sessionsOf,
     liveTap: tapAt,
   };

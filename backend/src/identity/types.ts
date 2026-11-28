@@ -29,7 +29,7 @@ export interface UserInput {
   l_name: string;
   suffix?: string | null;
   email: string;
-  role: "STUDENT" | "INSTRUCTOR";
+  role: Role;
   student_id?: string | null;
   rfid_uid?: string | null;
   section_ids?: string[];
