@@ -66,4 +66,8 @@ export const classScheduleRoutes: FastifyPluginAsync<{ services: Services }> = a
     { ...staff, schema: { params: IdParams, querystring: AbsenceQuery } },
     async (req, reply) => respond(reply, await attendance.absences(req.principal, req.params.id, req.query.date)),
   );
+
+  app.get<{ Params: Static<typeof IdParams> }>("/api/v1/class-schedules/:id/attendance-sheet", { ...staff, schema: { params: IdParams } }, async (req, reply) =>
+    respond(reply, await attendance.attendanceSheet(req.principal, req.params.id)),
+  );
 };

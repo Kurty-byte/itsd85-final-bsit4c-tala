@@ -122,6 +122,81 @@ export async function absences(deps: AttendanceDeps, who: Principal, scheduleId:
   return ok({ date: day.day, absent: rows });
 }
 
+export type SheetMark = "P" | "L" | "A";
+export interface AttendanceSheet {
+  schedule: {
+    subject_code: string;
+    subject_title: string;
+    section_name: string;
+    semester_name: string;
+    instructor_name: string;
+    room_name: string;
+    day_of_week: number;
+    start_time: string;
+    end_time: string;
+  };
+  /** YYYY-MM-DD in LAB_TZ, ascending: the days this class has at least one session. */
+  dates: string[];
+  students: {
+    user_id: string;
+    student_id: string | null;
+    f_name: string;
+    m_name: string | null;
+    l_name: string;
+    suffix: string | null;
+    /** One key per entry of `dates`; best result that day, `A` when there is no session. */
+    marks: Record<string, SheetMark>;
+  }[];
+}
+
+/** Class attendance sheet (form CMU-F-1-ACA-002a): roster x meeting days. Works for archived semesters. */
+export async function attendanceSheet(deps: AttendanceDeps, who: Principal, scheduleId: string): Promise<Result<AttendanceSheet, Failure>> {
+  const sched = (
+    await deps.db.query<AttendanceSheet["schedule"] & { instructor_id: string }>(
+      `SELECT cs.instructor_id, sub.code AS subject_code, sub.title AS subject_title, sec.name AS section_name,
+              sem.name AS semester_name, ins.full_name AS instructor_name, lab.room_name,
+              cs.day_of_week, cs.start_time::text AS start_time, cs.end_time::text AS end_time
+       FROM class_schedules cs
+       JOIN subjects sub ON sub.id = cs.subject_id
+       JOIN sections sec ON sec.id = cs.section_id
+       JOIN semesters sem ON sem.id = cs.semester_id
+       JOIN users ins ON ins.id = cs.instructor_id
+       JOIN laboratories lab ON lab.id = cs.lab_id
+       WHERE cs.id = $1`,
+      [scheduleId],
+    )
+  ).rows[0];
+  if (!sched) return fail("NOT_FOUND", "schedule not found");
+  if (!(who.role === "CUSTODIAN" || (who.role === "INSTRUCTOR" && sched.instructor_id === who.id))) return fail("FORBIDDEN", "not your class");
+  const { instructor_id: _, ...schedule } = sched;
+
+  const [students, days] = await Promise.all([
+    deps.db.query<Omit<AttendanceSheet["students"][number], "marks">>(
+      `SELECT u.id AS user_id, u.student_id, u.f_name, u.m_name, u.l_name, u.suffix
+       FROM class_enrollments e JOIN users u ON u.id = e.user_id
+       WHERE e.schedule_id = $1
+       ORDER BY lower(u.l_name), lower(u.f_name), lower(coalesce(u.m_name, '')), u.id`,
+      [scheduleId],
+    ),
+    // Best result per student per local day: PRESENT > LATE > ABSENT.
+    deps.db.query<{ user_id: string; day: string; mark: SheetMark }>(
+      `SELECT s.user_id, (s.time_in AT TIME ZONE $2)::date::text AS day,
+              (ARRAY['P','L','A'])[min(CASE s.result WHEN 'PRESENT' THEN 1 WHEN 'LATE' THEN 2 ELSE 3 END)] AS mark
+       FROM attendance_sessions s
+       WHERE s.schedule_id = $1
+       GROUP BY 1, 2`,
+      [scheduleId, deps.labTz],
+    ),
+  ]);
+  const dates = [...new Set(days.rows.map((d) => d.day))].sort();
+  const best = new Map(days.rows.map((d) => [`${d.user_id}|${d.day}`, d.mark]));
+  return ok({
+    schedule,
+    dates,
+    students: students.rows.map((u) => ({ ...u, marks: Object.fromEntries(dates.map((d) => [d, best.get(`${u.user_id}|${d}`) ?? "A"])) })),
+  });
+}
+
 export type ClassPhase = "OPEN" | "RUNNING" | "GRACE";
 
 /**

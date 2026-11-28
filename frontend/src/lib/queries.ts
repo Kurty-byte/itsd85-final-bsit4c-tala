@@ -1,6 +1,6 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type {
-  AbsenceReport, AttendanceResult, EnrollmentBatchCreateResponse, EnrollmentBatchDetail, EnrollmentBatchStatus, EnrollmentBatchSummary,
+  AbsenceReport, AttendanceResult, AttendanceSheet, EnrollmentBatchCreateResponse, EnrollmentBatchDetail, EnrollmentBatchStatus, EnrollmentBatchSummary,
   EnrollSchedulesResult, Kiosk, Laboratory, LabGeofence, Page, PcStatus, PublicUser, ResolveStudentsResult,
   RoomRequestStatus, RoomUseCreateInput, RoomUseOptions, RoomUseRequest,
   RosterStudent, Schedule, Section, Semester, SessionView, Subject, Workstation,
@@ -241,6 +241,10 @@ export function useLabs(enabled = true) {
 
 export function useGeofences(enabled = true) {
   return useQuery({ queryKey: keys.geofences, queryFn: () => api<LabGeofence[]>('GET', '/api/v1/laboratories/geofence'), enabled });
+}
+
+export function fetchAttendanceSheet(scheduleId: string): Promise<AttendanceSheet> {
+  return api<AttendanceSheet>('GET', `/api/v1/class-schedules/${scheduleId}/attendance-sheet`);
 }
 
 export async function exportSessionsCsv(filters: Omit<SessionFilters, 'limit' | 'offset'>): Promise<Blob> {

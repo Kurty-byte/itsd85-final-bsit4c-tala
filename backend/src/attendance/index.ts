@@ -6,7 +6,7 @@ import { tick } from "./tick.js";
 import type { AttendanceDeps, SessionFilters } from "./types.js";
 
 export type * from "./types.js";
-export type { AbsenceReport, ClassPhase, ExportRow } from "./queries.js";
+export type { AbsenceReport, AttendanceSheet, ClassPhase, ExportRow, SheetMark } from "./queries.js";
 export type Attendance = ReturnType<typeof createAttendance>;
 
 export function createAttendance(deps: AttendanceDeps) {
@@ -28,6 +28,7 @@ export function createAttendance(deps: AttendanceDeps) {
     exportSessions: (who: Principal, f: Omit<SessionFilters, "limit" | "offset">) => queries.exportSessions(deps, who, f),
     classesForLiveMap: (who: Principal, kind: "current" | "upcoming") => queries.classesForLiveMap(deps, who, kind),
     absences: (who: Principal, scheduleId: string, date?: string) => queries.absences(deps, who, scheduleId, date),
+    attendanceSheet: (who: Principal, scheduleId: string) => queries.attendanceSheet(deps, who, scheduleId),
   };
 }
 

@@ -72,9 +72,9 @@ export async function makeWorld(db: pg.Pool, startAt = "08:00") {
 
   const principal = (id: string, role: "STUDENT" | "INSTRUCTOR" | "CUSTODIAN") => ({ id, role });
   /** A live tap at `hhmm`: the server clock moves there first, so the tap is not clock-skewed. */
-  const tapAt = async (uid: string, hhmm: string) => {
-    clock.set(at(hhmm));
-    return attendance.tap({ kioskId: "lab-1", rawUid: uid, recordedAtMs: ms(hhmm) });
+  const tapAt = async (uid: string, hhmm: string, date = MONDAY) => {
+    clock.set(at(hhmm, date));
+    return attendance.tap({ kioskId: "lab-1", rawUid: uid, recordedAtMs: ms(hhmm, date) });
   };
   const sessionsOf = async (userId: string) => (await db.query("SELECT * FROM attendance_sessions WHERE user_id = $1 ORDER BY time_in", [userId])).rows;
 

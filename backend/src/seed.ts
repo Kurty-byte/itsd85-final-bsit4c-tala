@@ -55,6 +55,14 @@ const STUDENT_NAMES: [string, string | null, string, string?][] = [
   ["Renzo", "Ancajas", "Lumayag"],
   ["Mariel", "Tiu", "Escobar"],
   ["Gerald", "Inocencio", "Amper"],
+  // 28+: BSIT-2A, a 46-student class so the attendance sheet PDF spills onto a second page of names.
+  ...Array.from({ length: 46 }, (_, i): [string, string | null, string, string?] => {
+    const first = ["Aaron", "Bea", "Cyrus", "Danica", "Ethan", "Faith", "Gian", "Hazel", "Ivan", "Jasmine", "Kyle", "Leah", "Miguel"];
+    const last = ["Abarquez", "Bacalso", "Dela Peña", "Delos Santos", "Enriquez", "Fernandez", "Garces", "Hinampas", "Ilagan", "Jumawan", "Lacson", "Macalisang", "Nuñez", "Obsioma", "San Juan", "Torralba", "Umali"];
+    const middle = [null, "Alcala", "Bautista", "Cabrera", "Dimaculangan", "Espinosa", "Flores"];
+    const suffix = [undefined, undefined, undefined, undefined, undefined, "Jr.", undefined, undefined, undefined, undefined, "II"];
+    return [first[i % 13], middle[i % 7], last[i % 17], suffix[i % 11]]; // 13 and 17 coprime: unique (first, last) pairs
+  }),
 ];
 const NO_CARD = new Set([21, 22, 23]);
 const uidOf = (i: number) => `04${(0xa1b2c3 + i).toString(16).toUpperCase()}`; // 0-2 match the documented smoke cards
@@ -64,8 +72,8 @@ const STUDENTS: Person[] = STUDENT_NAMES.map(([f, m, l, suffix], i) => ({
   f, m, l, suffix,
   email: i < 3 ? `student${i + 1}@tala.test` : `${slug(f)}.${slug(l)}@tala.test`,
   role: "STUDENT",
-  studentId: i < 3 ? `2024-000${i + 1}` : `${i < 17 ? 2023 : 2022}-${String(1000 + i * 13).padStart(4, "0")}`,
-  uid: NO_CARD.has(i) ? null : uidOf(i),
+  studentId: i < 3 ? `2024-000${i + 1}` : `${i >= 28 ? 2025 : i < 17 ? 2023 : 2022}-${String(1000 + i * 13).padStart(4, "0")}`,
+  uid: NO_CARD.has(i) || (i >= 28 && i % 10 === 9) ? null : uidOf(i),
   blocked: i === 26,
   active: i !== 27,
   mustChange: i === 23,
@@ -112,6 +120,7 @@ const SUBJECTS: [string, string][] = [
   ["CS 211", "Data Structures and Algorithms"],
   ["CS 101", "Introduction to Computing"],
   ["IT 201", "Object-Oriented Programming"],
+  ["IT 222", "Integrative Programming and Technologies"],
   ["GE 101", "Understanding the Self"], // used by no schedule: deletable
 ];
 
@@ -123,6 +132,7 @@ const SECTIONS: Record<string, number[]> = {
   "BSIT-3B": [2, ...range(10, 16)],
   "BSCS-2A": [12, ...range(17, 23)],
   "BSIT-4A": range(24, 27),
+  "BSIT-2A": range(28, 73),
   "BSIS-1A": [],
 };
 
@@ -165,6 +175,8 @@ function buildSchedules(n: Now): Sched[] {
     { key: "DBMS", sem: "ACTIVE", subject: "IT 301", section: "BSIT-3A", lab: L25, instr: GIL, dow: d(2), start: 480, end: 660, roster: [0, 1, ...range(3, 9)] },
     { key: "WEB", sem: "ACTIVE", subject: "IT 311", section: "BSIT-3A", lab: L25, instr: DELA_CRUZ, dow: d(4), start: 780, end: 960, roster: [0, 1, ...range(3, 9)] },
     { key: "CAP", sem: "ACTIVE", subject: "IT 411", section: "BSIT-4A", lab: L26, instr: GIL, dow: d(3), start: 780, end: 960, roster: [24, 25, 26, 12] },
+    // Large class for the attendance sheet demo: 47 students (one irregular) over a full term of weekly meetings.
+    { key: "IPT", sem: "ACTIVE", subject: "IT 222", section: "BSIT-2A", lab: L25, instr: GIL, dow: d(1), start: 450, end: 630, roster: [...range(28, 73), 12] },
     { key: "A-CS101", sem: "ARCHIVED", subject: "CS 101", section: "BSCS-2A", lab: L25, instr: GIL, dow: d(1), start: 480, end: 660, roster: range(17, 23) },
     { key: "A-IT201", sem: "ARCHIVED", subject: "IT 201", section: "BSIT-3A", lab: L26, instr: DELA_CRUZ, dow: d(5), start: 780, end: 960, roster: [0, 1, ...range(3, 9)] },
   ];
@@ -217,7 +229,12 @@ function historySessions(scheds: Sched[], n: Now, weeks: number[]): Sess[] {
     s.roster.forEach((j, ri) => {
       for (const w of weeks) {
         const day = addDays(n.day, -(((n.dow - s.dow + 6) % 7) + 1) - 7 * (w - 1));
-        const p = (j * 7 + w * 3 + si) % 10;
+        // p: 0-5 present, 6-7 late, 8 absent tap, 9 no session. Per-student profiles give the attendance sheet distinct rows.
+        let p = (j * 7 + w * 3 + si) % 10;
+        const kind = j % 9;
+        if (kind === 0) p %= 6; // never misses
+        else if (kind === 1 && p < 5) p = 6; // habitually late
+        else if (kind === 4 && w <= 4) p = 9; // stopped coming the last 4 meetings
         if (p === 9) continue; // never tapped: shows up in the absence report only
         const pc = 1 + ((j * 5 + si) % pcCount(s.lab));
         const base = { sched: s.key, student: j, day, pc };
@@ -352,8 +369,9 @@ export async function seed(db: Db, opts: { rfidSecret: string; labTz: string; no
     const current = scheds.filter((s) => s.sem === "ACTIVE");
     const all: Sess[] = [
       ...liveSessions(now),
-      ...historySessions(current, now, [1, 2, 3]),
-      ...historySessions(scheds.filter((s) => s.sem === "ARCHIVED"), now, [17, 18, 19]),
+      // Weekly history fills the term (sheet: 5 dates per page). Week 6 is a holiday: no class, so no column on the sheet.
+      ...historySessions(current, now, range(1, 13).filter((w) => w !== 6)),
+      ...historySessions(scheds.filter((s) => s.sem === "ARCHIVED"), now, range(16, 30)),
     ];
     for (const [k, s] of all.entries()) {
       const lab = labOf(s.sched);

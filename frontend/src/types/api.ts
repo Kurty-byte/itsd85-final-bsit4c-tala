@@ -166,6 +166,32 @@ export interface AbsenceReport {
   absent: Absence[];
 }
 
+export type SheetMark = 'P' | 'L' | 'A';
+export interface AttendanceSheet {
+  schedule: {
+    subject_code: string;
+    subject_title: string;
+    section_name: string;
+    semester_name: string;
+    instructor_name: string;
+    room_name: string;
+    day_of_week: number;
+    start_time: string;
+    end_time: string;
+  };
+  /** YYYY-MM-DD (lab time zone), the days the class met. */
+  dates: string[];
+  students: {
+    user_id: string;
+    student_id: string | null;
+    f_name: string;
+    m_name: string | null;
+    l_name: string;
+    suffix: string | null;
+    marks: Record<string, SheetMark>;
+  }[];
+}
+
 export type EnrollmentBatchStatus = 'ACTIVE' | 'ARCHIVED';
 
 export interface EnrollmentBatchSummary {
