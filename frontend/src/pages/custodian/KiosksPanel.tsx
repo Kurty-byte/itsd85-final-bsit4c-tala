@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useImperativeHandle } from 'react';
 import { Tip } from '@/components/app/tip';
 import { errorMessage } from '@/lib/api';
 import { useCreateKiosk, useDeleteKiosk, useKiosks, useRenameKiosk } from '@/lib/queries';
@@ -17,7 +17,7 @@ import { Spinner } from '@/components/ui/spinner';
 import type { ColumnDef } from '@tanstack/react-table';
 import type { Kiosk } from '@/types/api';
 import { toast } from 'sonner';
-import { Pencil, Plus, Radio, Trash2 } from 'lucide-react';
+import { Pencil, Radio, Trash2 } from 'lucide-react';
 
 const INPUT_CLS = 'w-full h-8 px-2.5 text-xs bg-surface border-outline rounded-lg text-ink';
 
@@ -29,7 +29,12 @@ function ago(iso: string, now: number): string {
   return h < 24 ? `${h} h ago` : new Date(iso).toLocaleDateString();
 }
 
-export const KiosksPanel: React.FC = () => {
+export interface KiosksPanelHandle {
+  /** Opens the Register Kiosk form (the page header's button calls this). */
+  openAdd: () => void;
+}
+
+export const KiosksPanel: React.FC<{ ref?: React.Ref<KiosksPanelHandle> }> = ({ ref }) => {
   const kiosksQ = useKiosks();
   const createKiosk = useCreateKiosk();
   const renameKiosk = useRenameKiosk();
@@ -46,6 +51,7 @@ export const KiosksPanel: React.FC = () => {
   const [deleteTarget, setDeleteTarget] = useState<Kiosk | null>(null);
 
   const kiosks = kiosksQ.data ?? [];
+  useImperativeHandle(ref, () => ({ openAdd: () => { setAddError(null); setAddOpen(true); } }));
   const closeAdd = () => { setAddOpen(false); setNewId(''); setNewName(''); };
   const addGuard = useDiscardGuard(useDirty(addOpen, [newId, newName]), closeAdd);
   const renameGuard = useDiscardGuard(useDirty(renameTarget !== null, renameTarget), () => setRenameTarget(null));
@@ -159,17 +165,11 @@ export const KiosksPanel: React.FC = () => {
 
   return (
     <div className="space-y-4">
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <div>
-          <h2 className="font-display font-semibold text-base text-ink">Registered ESP32 Kiosks</h2>
-          <p className="text-[13px] text-ink-muted mt-0.5">
-            Devices auto-register on their first MQTT heartbeat. Rename kiosks here without reflashing firmware; unassigned kiosks can still run Card Enrollment mode.
-          </p>
-        </div>
-        <Button variant="primary" size="sm" onClick={() => { setAddError(null); setAddOpen(true); }} className="text-xs gap-1.5 self-start sm:self-auto">
-          <Plus className="w-3.5 h-3.5" />
-          Register Kiosk
-        </Button>
+      <div>
+        <h2 className="font-display font-semibold text-base text-ink">Registered ESP32 Kiosks</h2>
+        <p className="text-[13px] text-ink-muted mt-0.5">
+          Devices auto-register on their first MQTT heartbeat. Rename kiosks here without reflashing firmware; unassigned kiosks can still run Card Enrollment mode.
+        </p>
       </div>
 
       {kiosksQ.isError && (

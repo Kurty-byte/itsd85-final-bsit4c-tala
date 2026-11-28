@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useImperativeHandle, useRef, useState } from 'react';
 import { Tip } from '@/components/app/tip';
 import { MapContainer, TileLayer, Marker, Circle, useMap } from 'react-leaflet';
 import L from 'leaflet';
@@ -15,7 +15,7 @@ import { Alert, AlertDescription } from '../../components/ui/alert';
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs';
 import { PageHeader } from '@/components/app/page-header';
 import { LaboratoriesPanel, type LaboratoriesPanelHandle } from './LaboratoriesPanel';
-import { KiosksPanel } from './KiosksPanel';
+import { KiosksPanel, type KiosksPanelHandle } from './KiosksPanel';
 import { PageSkeleton } from '@/components/app/skeletons';
 import { toast } from 'sonner';
 import type { Laboratory } from '../../types/api';
@@ -52,13 +52,20 @@ function MapViewUpdater({ center }: { center: [number, number] }) {
   return null;
 }
 
-interface LabEditorProps {
-  lab: Laboratory;
-  saving: boolean;
-  onSave: (labId: string, lat: number, lng: number, radiusM: number) => void;
+interface LabEditorHandle {
+  /** Saves the edited coordinates and radius (the page header's button calls this). */
+  save: () => void;
 }
 
-const LabEditor: React.FC<LabEditorProps> = ({ lab, onSave, saving }) => {
+interface LabEditorProps {
+  lab: Laboratory;
+  onSave: (labId: string, lat: number, lng: number, radiusM: number) => void;
+  /** Tells the page header whether the coordinates are valid enough to save. */
+  onValidChange: (valid: boolean) => void;
+  ref?: React.Ref<LabEditorHandle>;
+}
+
+const LabEditor: React.FC<LabEditorProps> = ({ lab, onSave, onValidChange, ref }) => {
   const [lat, setLat] = useState<number>(lab.location_lat);
   const [lng, setLng] = useState<number>(lab.location_lng);
   const [latText, setLatText] = useState(String(lab.location_lat));
@@ -87,36 +94,18 @@ const LabEditor: React.FC<LabEditorProps> = ({ lab, onSave, saving }) => {
     );
   };
 
-  const handleSaveGeofence = () => {
-    onSave(lab.id, lat, lng, radiusM);
-  };
+  useImperativeHandle(ref, () => ({ save: () => onSave(lab.id, lat, lng, radiusM) }));
+  useEffect(() => onValidChange(latValid && lngValid), [latValid, lngValid, onValidChange]);
 
   return (
     <div className="space-y-5">
-      {/* Sub-Header Bar */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <div>
-          <h2 className="font-display font-semibold text-base text-ink">
-            Geofence Calibration · {lab.room_name}
-          </h2>
-          <p className="text-[13px] text-ink-muted mt-0.5">
-            Calibrate laboratory physical anchor coordinates and set the geofence radius (30–150 m).
-          </p>
-        </div>
-
-        <div className="flex items-center gap-2 self-start sm:self-auto">
-          <Tip label={!latValid || !lngValid ? 'Enter a valid latitude and longitude' : undefined} wrap>
-          <Button
-            variant="primary"
-            onClick={handleSaveGeofence}
-            disabled={saving || !latValid || !lngValid}
-            className="text-xs gap-2 shadow-xs cursor-pointer"
-          >
-            {saving ? <Spinner className="size-3.5" /> : <Shield className="w-3.5 h-3.5" />}
-            Save Geofence Settings
-          </Button>
-          </Tip>
-        </div>
+      <div>
+        <h2 className="font-display font-semibold text-base text-ink">
+          Geofence Calibration · {lab.room_name}
+        </h2>
+        <p className="text-[13px] text-ink-muted mt-0.5">
+          Calibrate laboratory physical anchor coordinates and set the geofence radius (30–150 m).
+        </p>
       </div>
 
       {/* Grid: Left Column Map (7 cols) + Right Column Controls (5 cols) */}
@@ -272,6 +261,9 @@ export const CustodianLabSettingsPage: React.FC = () => {
   const updateLab = useUpdateLab();
   const [tab, setTab] = useState<'labs' | 'kiosks' | 'geofence'>('labs');
   const labsPanel = useRef<LaboratoriesPanelHandle>(null);
+  const kiosksPanel = useRef<KiosksPanelHandle>(null);
+  const labEditor = useRef<LabEditorHandle>(null);
+  const [geofenceValid, setGeofenceValid] = useState(true);
   const lab = labs.data?.find((l) => l.id === currentLab?.id) ?? labs.data?.[0];
 
   const handleSave = (id: string, lat: number, lng: number, radiusM: number) =>
@@ -302,7 +294,7 @@ export const CustodianLabSettingsPage: React.FC = () => {
         title="Laboratories & Geofence"
         description="Add laboratories, assign door kiosks, and calibrate each room's GPS geofence perimeter."
         actions={
-          tab === 'labs' && (
+          (tab === 'labs' && (
             <>
               <Button variant="subtle" onClick={() => labsPanel.current?.openImport()} className="text-xs gap-2">
                 <Upload className="w-3.5 h-3.5" />
@@ -313,7 +305,26 @@ export const CustodianLabSettingsPage: React.FC = () => {
                 Add laboratory
               </Button>
             </>
-          )
+          )) ||
+          (tab === 'kiosks' && (
+            <Button variant="primary" onClick={() => kiosksPanel.current?.openAdd()} className="text-xs gap-2">
+              <Plus className="w-3.5 h-3.5" />
+              Register Kiosk
+            </Button>
+          )) ||
+          (tab === 'geofence' && lab && (
+            <Tip label={!geofenceValid ? 'Enter a valid latitude and longitude' : undefined} wrap>
+              <Button
+                variant="primary"
+                onClick={() => labEditor.current?.save()}
+                disabled={updateLab.isPending || !geofenceValid}
+                className="text-xs gap-2 shadow-xs cursor-pointer"
+              >
+                {updateLab.isPending ? <Spinner className="size-3.5" /> : <Shield className="w-3.5 h-3.5" />}
+                Save Geofence Settings
+              </Button>
+            </Tip>
+          ))
         }
       />
 
@@ -338,16 +349,17 @@ export const CustodianLabSettingsPage: React.FC = () => {
         </TabsContent>
 
         <TabsContent value="kiosks" className="mt-4">
-          <KiosksPanel />
+          <KiosksPanel ref={kiosksPanel} />
         </TabsContent>
 
         <TabsContent value="geofence" className="mt-4">
           {lab && (
             <LabEditor
               key={`${lab.id}:${lab.location_lat}:${lab.location_lng}:${lab.geofence_radius_m}`}
+              ref={labEditor}
               lab={lab}
-              saving={updateLab.isPending}
               onSave={handleSave}
+              onValidChange={setGeofenceValid}
             />
           )}
         </TabsContent>
