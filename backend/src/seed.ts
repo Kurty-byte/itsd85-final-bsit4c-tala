@@ -10,7 +10,7 @@ import { hashUid } from "./identity/rfid.js";
 
 export const DEV_PASSWORD = "tala1234";
 
-type Role = "CUSTODIAN" | "INSTRUCTOR" | "STUDENT";
+type Role = "ADMIN" | "CUSTODIAN" | "INSTRUCTOR" | "STUDENT";
 interface Person {
   f: string;
   m: string | null;
@@ -80,6 +80,7 @@ const STUDENTS: Person[] = STUDENT_NAMES.map(([f, m, l, suffix], i) => ({
 }));
 
 const STAFF: Person[] = [
+  { f: "System", m: null, l: "Admin", email: "admin@tala.test", role: "ADMIN" },
   { f: "Lab", m: null, l: "Custodian", email: "custodian@tala.test", role: "CUSTODIAN" },
   { f: "Rosalinda", m: "Macaraeg", l: "Uy", email: "custodian2@tala.test", role: "CUSTODIAN" },
   { f: "Prof.", m: null, l: "Gil", email: "instructor@tala.test", role: "INSTRUCTOR" },
@@ -495,6 +496,6 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.a
   const [n] = (await db.query<{ users: number; sessions: number; schedules: number }>(
     "SELECT (SELECT count(*) FROM users)::int AS users, (SELECT count(*) FROM attendance_sessions)::int AS sessions, (SELECT count(*) FROM class_schedules)::int AS schedules",
   )).rows;
-  console.log(`seeded ${n.users} users, ${n.schedules} schedules, ${n.sessions} sessions. logins: custodian@/instructor@/student1@tala.test (also instructor2-4@, custodian2@), password ${DEV_PASSWORD}; card 04A1B2C3 -> student1 (free for a smoke tap on kiosk-lab25)`);
+  console.log(`seeded ${n.users} users, ${n.schedules} schedules, ${n.sessions} sessions. logins: admin@/custodian@/instructor@/student1@tala.test (also instructor2-4@, custodian2@), password ${DEV_PASSWORD}; card 04A1B2C3 -> student1 (free for a smoke tap on kiosk-lab25)`);
   await db.end();
 }
