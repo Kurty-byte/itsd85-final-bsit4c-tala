@@ -4,6 +4,7 @@ import { fail, ok, type Failure, type Result } from "../shared/result.js";
 import { parseStudentCsv, resolveSectionNames } from "./csv-import.js";
 import { generateTemporaryPassword, hashPassword } from "./passwords.js";
 import { hashUid } from "./rfid.js";
+import { fillGeneratedEmails } from "./student-email.js";
 import type {
   EnrollmentBatchCreateResult,
   EnrollmentBatchDetail,
@@ -207,7 +208,7 @@ export function createEnrollmentBatches({ db, rfidSecret }: { db: Db; rfidSecret
 
       rows.forEach((r, i) => {
         const hash = hashes[i];
-        const emailMatch = byEmail.get(r.email);
+        const emailMatch = r.email ? byEmail.get(r.email) : undefined;
         const sidMatch = byStudentId.get(r.student_id);
         const cardOwner = hash ? byCard.get(hash) : undefined;
         const sectionIds = r.sections.map((s) => sectionMap.get(s.toLowerCase())).filter((x): x is string => Boolean(x));
@@ -238,6 +239,8 @@ export function createEnrollmentBatches({ db, rfidSecret }: { db: Db; rfidSecret
           resolved.push({ kind: "CREATE", row: r, hash, sectionIds });
         }
       });
+      // Blank Email cells only matter for new accounts: matched rows keep the existing email.
+      await fillGeneratedEmails(db, resolved.flatMap((e) => (e.kind === "CREATE" ? [e.row] : [])), errors);
 
       if (errors.length) {
         return fail("IMPORT_INVALID", "enrollment batch CSV rejected", { errors: errors.sort((a, b) => a.row - b.row) });
@@ -285,7 +288,7 @@ export function createEnrollmentBatches({ db, rfidSecret }: { db: Db; rfidSecret
                 id: userId,
                 full_name: ins[0].full_name,
                 student_id: item.row.student_id,
-                email: item.row.email,
+                email: item.row.email!, // set by fillGeneratedEmails for every CREATE row
                 temporary_password: creds.temp,
               });
             } else {

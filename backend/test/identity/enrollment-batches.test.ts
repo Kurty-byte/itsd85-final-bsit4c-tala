@@ -97,4 +97,14 @@ describe("enrollment batches (FR-15)", { skip: dbSkip }, () => {
     // Student account still exists.
     assert.ok((await w.identity.users.getUser(created.value.created[0].id)) !== null);
   });
+
+  test("blank Email matches by Student ID, else creates with a generated unique email", async () => {
+    await db.query("UPDATE users SET email = 's.reyes.a@tala.cisc.edu' WHERE id = $1", [w.ids.carla]); // occupy Ana Reyes' base
+    const csv = "First Name,Last Name,Email,Student ID\nAna,Reyes,,S-1\nAndre,Reyes,,S-90\nKurt Vincent,Velasco,,S-91\n";
+    const r = await w.identity.enrollmentBatches.create(w.ids.custodian, { csv });
+    assert.ok(r.ok, r.ok ? "" : JSON.stringify(r.error));
+    assert.deepEqual(r.value.created.map((c) => c.email), ["s.reyes.a2@tala.cisc.edu", "s.velasco.kv@tala.cisc.edu"]);
+    const ana = (await db.query("SELECT email FROM users WHERE id = $1", [w.ids.ana])).rows[0];
+    assert.equal(ana.email, "ana@t.test");
+  });
 });

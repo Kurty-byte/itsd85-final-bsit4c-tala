@@ -205,5 +205,45 @@ describe("identity: auth, users, RFID, CSV import", { skip: dbSkip }, () => {
       const empty = await w.identity.importStudents(header);
       assert.ok(!empty.ok);
     });
+
+    describe("generated emails", () => {
+      const hdr = "First Name,Middle Name,Last Name,Suffix,Email,Student ID\n";
+
+      test("blank Email cells get generated, unique emails; filled ones are kept", async () => {
+        const first = await w.identity.importStudents(`${hdr}Juan,,Cruz,,,S-30\n`);
+        assert.ok(first.ok);
+        assert.equal(first.created[0].email, "s.cruz.j@tala.cisc.edu");
+        const r = await w.identity.importStudents(
+          `${hdr}Jose,,Cruz,,s.cruz.j2@tala.cisc.edu,S-31\nJuana,,Cruz,,,S-32\nKurt Vincent,Mendoza,Velasco,,,S-33\nLea,,Lim,Jr.,lea@t.test,S-34\n`,
+        );
+        assert.ok(r.ok, r.ok ? "" : JSON.stringify(r.errors));
+        assert.deepEqual(
+          r.created.map((c) => c.email),
+          ["s.cruz.j2@tala.cisc.edu", "s.cruz.j3@tala.cisc.edu", "s.velasco.kv@tala.cisc.edu", "lea@t.test"],
+        );
+        assert.equal((await w.identity.login("s.velasco.kv@tala.cisc.edu", r.created[2].temporary_password)).ok, true);
+      });
+
+      test("an un-generatable name with blank Email is a row error and nothing is created", async () => {
+        const r = await w.identity.importStudents(`${hdr}李,,王,,,S-40\nAna,,Reyes,,,S-41\n`);
+        assert.ok(!r.ok && r.errors.some((e) => e.row === 2 && e.field === "email"));
+        assert.equal(await count(), 6);
+      });
+
+      test("a file without an Email column is accepted", async () => {
+        const r = await w.identity.importStudents("First Name,Last Name,Student ID\nLea,Lim,S-50\n");
+        assert.ok(r.ok);
+        assert.equal(r.created[0].email, "s.lim.l@tala.cisc.edu");
+      });
+
+      test("instructor blank Email becomes f.<first>.<last>@tala.cisc.edu, numbered on collision", async () => {
+        const r = await w.identity.importInstructors("First Name,Last Name,Email\nMaria,Santos,\nMaria,Santos,\nLea,Lim,lea.lim@t.test\n");
+        assert.ok(r.ok, r.ok ? "" : JSON.stringify(r.errors));
+        assert.deepEqual(r.created.map((c) => c.email), ["f.maria.santos@tala.cisc.edu", "f.maria.santos2@tala.cisc.edu", "lea.lim@t.test"]);
+        const noCol = await w.identity.importInstructors("First Name,Last Name\nMaria,Santos\n");
+        assert.ok(noCol.ok);
+        assert.equal(noCol.created[0].email, "f.maria.santos3@tala.cisc.edu");
+      });
+    });
   });
 });

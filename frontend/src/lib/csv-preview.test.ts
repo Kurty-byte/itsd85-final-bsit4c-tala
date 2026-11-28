@@ -2,6 +2,15 @@ import { describe, expect, it } from 'vitest';
 import { parseCsvPreview } from './csv-preview';
 
 describe('parseCsvPreview', () => {
+  it('ignores * markers and (...) hints in template headers', () => {
+    const res = parseCsvPreview(
+      'First Name *,Middle Name (optional),Last Name *,Student ID *\nJuan,,Dela Cruz,1\n',
+      ['f_name', 'l_name', 'student_id'],
+    );
+    expect(res.normalizedHeaders).toEqual(['f_name', 'm_name', 'l_name', 'student_id']);
+    expect(res.missingRequired).toEqual([]);
+  });
+
   it('parses plain-English headers, quoted commas, and row counts', () => {
     const csv = [
       'Room Name,Latitude,Longitude,Kiosk Name',

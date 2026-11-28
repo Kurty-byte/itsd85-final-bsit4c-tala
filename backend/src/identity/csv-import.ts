@@ -4,12 +4,13 @@ import { tx } from "../db/tx.js";
 import { normalizeHeader } from "../shared/csv-headers.js";
 import { hashUid, normalizeUid } from "./rfid.js";
 import { generateTemporaryPassword, hashPassword } from "./passwords.js";
+import { fillGeneratedEmails, instructorEmailLocalBase } from "./student-email.js";
 import type { ImportError } from "./types.js";
 
 export const MAX_IMPORT_ROWS = 500;
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-const REQUIRED_STUDENT = ["f_name", "l_name", "email", "student_id"];
-const REQUIRED_INSTRUCTOR = ["f_name", "l_name", "email"];
+const REQUIRED_STUDENT = ["f_name", "l_name", "student_id"];
+const REQUIRED_INSTRUCTOR = ["f_name", "l_name"];
 
 export const USER_HEADER_ALIASES: Record<string, string> = {
   first_name: "f_name",
@@ -24,7 +25,8 @@ export interface ParsedStudentRow {
   m_name: string | null;
   l_name: string;
   suffix: string | null;
-  email: string;
+  /** null when the cell is blank: a `s.<last>.<initials>@tala.cisc.edu` address is generated on create. */
+  email: string | null;
   student_id: string;
   uid: string | null;
   sections: string[];
@@ -36,7 +38,7 @@ export interface ParsedInstructorRow {
   m_name: string | null;
   l_name: string;
   suffix: string | null;
-  email: string;
+  email: string | null;
 }
 
 export type ParseCsvResult =
@@ -89,7 +91,7 @@ export function parseStudentCsv(csv: string): ParseCsvResult {
     const m_name = (r.m_name ?? "").trim() || null;
     const l_name = (r.l_name ?? "").trim();
     const suffix = (r.suffix ?? "").trim() || null;
-    const email = (r.email ?? "").trim().toLowerCase();
+    const email = (r.email ?? "").trim().toLowerCase() || null;
     const student_id = (r.student_id ?? "").trim();
     const rawUid = (r.rfid_uid ?? "").trim();
     const uid = rawUid ? normalizeUid(rawUid) : null;
@@ -98,7 +100,7 @@ export function parseStudentCsv(csv: string): ParseCsvResult {
     if (m_name && m_name.length > 80) err("m_name", "at most 80 characters");
     if (!l_name || l_name.length > 80) err("l_name", "required, at most 80 characters");
     if (suffix && suffix.length > 20) err("suffix", "at most 20 characters");
-    if (!EMAIL.test(email) || email.length > 255) err("email", "not a valid email");
+    if (email !== null && (!EMAIL.test(email) || email.length > 255)) err("email", "not a valid email");
     if (!student_id || student_id.length > 50) err("student_id", "required, at most 50 characters");
     if (rawUid && !uid) err("rfid_uid", "not a valid card UID");
     return { row, f_name, m_name, l_name, suffix, email, student_id, uid, sections };
@@ -156,6 +158,7 @@ export async function importStudents(db: Db, rfidSecret: string, csv: string): P
 
   const errors: ImportError[] = [...parsed.errors];
   const sectionMap = await resolveSectionNames(db, rows, errors);
+  await fillGeneratedEmails(db, rows, errors);
 
   // Hash UIDs once; compare against the database in one round trip, not per row.
   const hashes = await Promise.all(rows.map((r) => (r.uid ? hashUid(r.uid, rfidSecret) : Promise.resolve(null))));
@@ -167,7 +170,7 @@ export async function importStudents(db: Db, rfidSecret: string, csv: string): P
   const ids = new Set(existing.rows.map((r) => r.student_id));
   const cards = new Set(existing.rows.map((r) => r.rfid_uid_hash));
   rows.forEach((r, i) => {
-    if (emails.has(r.email)) errors.push({ row: r.row, field: "email", message: "email already in use" });
+    if (r.email && emails.has(r.email)) errors.push({ row: r.row, field: "email", message: "email already in use" });
     if (ids.has(r.student_id)) errors.push({ row: r.row, field: "student_id", message: "student_id already in use" });
     if (hashes[i] && cards.has(hashes[i])) errors.push({ row: r.row, field: "rfid_uid", message: "card is already bound to another user" });
   });
@@ -193,7 +196,7 @@ export async function importStudents(db: Db, rfidSecret: string, csv: string): P
         if (r.sectionIds.length) {
           await c.query("INSERT INTO section_members (section_id, user_id) SELECT unnest($1::uuid[]), $2::uuid ON CONFLICT DO NOTHING", [r.sectionIds, ins[0].id]);
         }
-        created.push({ id: ins[0].id, full_name: ins[0].full_name, student_id: r.student_id, email: r.email, temporary_password: r.temporary_password });
+        created.push({ id: ins[0].id, full_name: ins[0].full_name, student_id: r.student_id, email: r.email!, temporary_password: r.temporary_password });
       }
     });
   } catch (err) {
@@ -204,7 +207,7 @@ export async function importStudents(db: Db, rfidSecret: string, csv: string): P
   return { ok: true, created };
 }
 
-/** All-or-nothing instructor CSV import (`First Name, Middle Name, Last Name, Suffix, Email`). */
+/** All-or-nothing instructor CSV import (`First Name, Middle Name, Last Name, Suffix, Email`; blank Email generated). */
 export async function importInstructors(db: Db, csv: string): Promise<ImportResult> {
   let records: Record<string, string>[];
   try {
@@ -231,12 +234,12 @@ export async function importInstructors(db: Db, csv: string): Promise<ImportResu
     const m_name = (r.m_name ?? "").trim() || null;
     const l_name = (r.l_name ?? "").trim();
     const suffix = (r.suffix ?? "").trim() || null;
-    const email = (r.email ?? "").trim().toLowerCase();
+    const email = (r.email ?? "").trim().toLowerCase() || null;
     if (!f_name || f_name.length > 80) err("f_name", "required, at most 80 characters");
     if (m_name && m_name.length > 80) err("m_name", "at most 80 characters");
     if (!l_name || l_name.length > 80) err("l_name", "required, at most 80 characters");
     if (suffix && suffix.length > 20) err("suffix", "at most 20 characters");
-    if (!EMAIL.test(email) || email.length > 255) err("email", "not a valid email");
+    if (email !== null && (!EMAIL.test(email) || email.length > 255)) err("email", "not a valid email");
     return { row, f_name, m_name, l_name, suffix, email };
   });
 
@@ -247,10 +250,11 @@ export async function importInstructors(db: Db, csv: string): Promise<ImportResu
     if (prev) errors.push({ row: r.row, field: "email", message: `duplicate of row ${prev} in this file` });
     else seenEmails.set(r.email, r.row);
   }
+  await fillGeneratedEmails(db, rows, errors, instructorEmailLocalBase);
   const existing = await db.query<{ email: string }>("SELECT email FROM users WHERE email = ANY($1)", [rows.map((r) => r.email)]);
   const taken = new Set(existing.rows.map((x) => x.email));
   for (const r of rows) {
-    if (taken.has(r.email)) errors.push({ row: r.row, field: "email", message: "email already in use" });
+    if (r.email && taken.has(r.email)) errors.push({ row: r.row, field: "email", message: "email already in use" });
   }
   if (errors.length) return { ok: false, errors: errors.sort((a, b) => a.row - b.row) };
 
@@ -270,7 +274,7 @@ export async function importInstructors(db: Db, csv: string): Promise<ImportResu
            RETURNING id, full_name`,
           [r.f_name, r.m_name, r.l_name, r.suffix, r.email, r.password_hash],
         );
-        created.push({ id: ins[0].id, full_name: ins[0].full_name, student_id: null, email: r.email, temporary_password: r.temporary_password });
+        created.push({ id: ins[0].id, full_name: ins[0].full_name, student_id: null, email: r.email!, temporary_password: r.temporary_password });
       }
     });
   } catch (err) {

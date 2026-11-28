@@ -47,7 +47,8 @@ const HEADER_ALIASES: Record<string, string> = {
 };
 
 export function normalizeCsvHeader(raw: string): string {
-  const key = raw.trim().toLowerCase().replace(/[^a-z0-9_]/g, '');
+  // Same rule as backend normalizeHeader: ignore `*` markers and `(...)`/`[...]` fill-in hints.
+  const key = raw.replace(/\([^)]*\)|\[[^\]]*\]|\*/g, '').trim().toLowerCase().replace(/[^a-z0-9_]/g, '');
   const compact = key.replace(/_/g, '');
   return HEADER_ALIASES[key] ?? HEADER_ALIASES[compact] ?? key;
 }
