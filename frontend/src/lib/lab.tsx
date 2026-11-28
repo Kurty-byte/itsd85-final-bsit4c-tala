@@ -20,7 +20,7 @@ const readStored = () => {
 
 export function LabProvider({ children }: { children: ReactNode }) {
   const { user } = useAuth();
-  const { data } = useGeofences(Boolean(user) && !user?.must_change_password);
+  const { data } = useGeofences(Boolean(user) && !user?.must_change_password && user?.role !== 'ADMIN');
   const [stored, setStored] = useState(readStored);
 
   const labs = useMemo(() => data ?? [], [data]);

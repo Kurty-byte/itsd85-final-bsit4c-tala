@@ -1,9 +1,10 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type {
-  AbsenceReport, AttendanceResult, AttendanceSheet, EnrollmentBatchCreateResponse, EnrollmentBatchDetail, EnrollmentBatchStatus, EnrollmentBatchSummary,
+  AbsenceReport, AttendanceResult, AttendanceSheet, AuditAction, AuditActor, AuditLogRow, AuditTargetType,
+  EnrollmentBatchCreateResponse, EnrollmentBatchDetail, EnrollmentBatchStatus, EnrollmentBatchSummary,
   EnrollSchedulesResult, Kiosk, Laboratory, LabGeofence, Page, PcStatus, PublicUser, ResolveStudentsResult,
-  RoomRequestStatus, RoomUseCreateInput, RoomUseOptions, RoomUseRequest,
-  RosterStudent, Schedule, Section, Semester, SessionView, Subject, Workstation,
+  Role, RoomRequestStatus, RoomUseCreateInput, RoomUseOptions, RoomUseRequest,
+  RosterStudent, Schedule, Section, Semester, SessionView, Subject, SystemStatus, Workstation,
   ReviewState, SessionStatus,
 } from '@/types/api';
 import { api, apiBlob } from './api';
@@ -42,7 +43,7 @@ export interface SessionFilters {
 }
 export interface WorkstationFilters { lab_id?: string; status?: PcStatus; limit?: number; offset?: number }
 export interface ScheduleFilters extends Sorted { lab_id?: string; instructor_id?: string; semester_id?: string; day_of_week?: number | number[]; limit?: number; offset?: number }
-export interface UserFilters extends Sorted { role?: 'STUDENT' | 'INSTRUCTOR'; q?: string; student_ids?: string[]; section_id?: string; is_active?: boolean; has_rfid?: boolean; limit?: number; offset?: number }
+export interface UserFilters extends Sorted { role?: Role; q?: string; student_ids?: string[]; section_id?: string; is_active?: boolean; has_rfid?: boolean; limit?: number; offset?: number }
 export interface CatalogFilters extends Sorted { q?: string; limit?: number; offset?: number }
 export interface ScheduleInput {
   lab_id: string;
@@ -61,7 +62,7 @@ export interface UserInput {
   l_name: string;
   suffix?: string | null;
   email: string;
-  role: 'STUDENT' | 'INSTRUCTOR';
+  role: Role;
   student_id?: string | null;
   rfid_uid?: string | null;
   section_ids?: string[];
@@ -525,3 +526,58 @@ export const useCancelRoomUseRequest = () =>
     (id: string) => api<RoomUseRequest>('POST', `/api/v1/room-use-requests/${id}/cancel`),
     keys.roomRequests,
   );
+
+export interface AuditFilters {
+  actor_id?: string;
+  action?: AuditAction[];
+  target_type?: AuditTargetType;
+  target_id?: string;
+  from?: string;
+  to?: string;
+  limit?: number;
+  offset?: number;
+}
+
+export const auditLogsQueryString = (filters: AuditFilters = {}, extra: Record<string, string | undefined> = {}) =>
+  qs({
+    actor_id: filters.actor_id,
+    action: filters.action,
+    target_type: filters.target_type,
+    target_id: filters.target_id,
+    from: filters.from,
+    to: filters.to,
+    limit: filters.limit,
+    offset: filters.offset,
+    ...extra,
+  });
+
+export function fetchAuditLogs(filters: AuditFilters = {}) {
+  return api<Page<AuditLogRow>>('GET', `/api/v1/admin/audit-logs${auditLogsQueryString(filters)}`);
+}
+
+export function useAuditLogs(filters: AuditFilters = {}) {
+  return useQuery({
+    queryKey: ['admin', 'audit-logs', filters],
+    queryFn: () => fetchAuditLogs(filters),
+    placeholderData: keepPreviousData,
+  });
+}
+
+export function useAuditActors() {
+  return useQuery({
+    queryKey: ['admin', 'audit-logs', 'actors'],
+    queryFn: () => api<{ items: AuditActor[] }>('GET', '/api/v1/admin/audit-logs/actors'),
+  });
+}
+
+export function useSystemStatus() {
+  return useQuery({
+    queryKey: ['admin', 'system'],
+    queryFn: () => api<SystemStatus>('GET', '/api/v1/admin/system'),
+    refetchInterval: 15_000,
+  });
+}
+
+export async function downloadAuditCsv(filters: Omit<AuditFilters, 'limit' | 'offset'>): Promise<Blob> {
+  return apiBlob(`/api/v1/admin/audit-logs${auditLogsQueryString(filters, { export: 'csv' })}`);
+}

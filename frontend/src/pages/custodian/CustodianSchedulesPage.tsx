@@ -3,7 +3,6 @@ import { Tip } from '@/components/app/tip';
 import { api, errorMessage } from '@/lib/api';
 import { useLab } from '@/lib/lab';
 import {
-  useAdvanceSemester,
   useBulkSchedules,
   useCreateSchedule,
   useDeleteSchedule,
@@ -47,7 +46,7 @@ import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from '@/
 import { useNavigate } from 'react-router';
 import { toast } from 'sonner';
 import type { Page, RosterStudent, Schedule } from '../../types/api';
-import { Building2, CalendarRange, Clock, User, Plus, Pencil, Trash2, Upload, Users } from 'lucide-react';
+import { Building2, Clock, User, Plus, Pencil, Trash2, Upload, Users } from 'lucide-react';
 
 type FormInput = Omit<ScheduleInput, 'lab_id'>;
 const dayNames = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
@@ -148,12 +147,6 @@ const SchedulesView: React.FC<{ lab: { id: string; room_name: string }; onGoTab:
   const effectiveSemesterId = selectedSemesterId || activeSemesterId;
   const viewingActive = !effectiveSemesterId || effectiveSemesterId === activeSemesterId;
 
-  const advanceSemester = useAdvanceSemester();
-  const [advanceOpen, setAdvanceOpen] = useState(false);
-  const [newSemName, setNewSemName] = useState('');
-  const [confirmPhrase, setConfirmPhrase] = useState('');
-  const [advanceError, setAdvanceError] = useState<string | null>(null);
-
   const schedulesQuery = useSchedules({ lab_id: currentLab.id, semester_id: effectiveSemesterId || undefined, day_of_week: days, ...st.params });
   const bulkDelete = useBulkSchedules();
   const subjectOptions = (useSubjects({ limit: 200 }).data?.items ?? []).map((x) => ({ value: x.id, label: `${x.code} · ${x.title}` }));
@@ -187,8 +180,6 @@ const SchedulesView: React.FC<{ lab: { id: string; room_name: string }; onGoTab:
   const [deleteTarget, setDeleteTarget] = useState<Schedule | null>(null);
   const [deleteError, setDeleteError] = useState<string | null>(null);
   const formGuard = useDiscardGuard(useDirty(form !== null, [form, students]), () => setForm(null));
-  const closeAdvance = () => { setAdvanceOpen(false); setNewSemName(''); setConfirmPhrase(''); };
-  const advanceGuard = useDiscardGuard(useDirty(advanceOpen, [newSemName, confirmPhrase]), closeAdvance);
 
   const openAdd = () => {
     setFormError(null);
@@ -231,21 +222,6 @@ const SchedulesView: React.FC<{ lab: { id: string; room_name: string }; onGoTab:
     }
   };
 
-  const handleAdvanceSemester = (e: React.FormEvent) => {
-    e.preventDefault();
-    setAdvanceError(null);
-    advanceSemester.mutate(newSemName.trim(), {
-      onSuccess: (r) => {
-        toast.success(`Started "${r.semester.name}" (${r.cleared_section_bindings} section binding(s) cleared, ${r.archived_batches} batch(es) archived)`);
-        setSelectedSemesterId(r.semester.id);
-        setAdvanceOpen(false);
-        setNewSemName('');
-        setConfirmPhrase('');
-        st.reset();
-      },
-      onError: (err) => setAdvanceError(errorMessage(err)),
-    });
-  };
   const handleSubmitForm = (e: React.FormEvent) => {
     e.preventDefault();
     if (!form) return;
@@ -367,10 +343,6 @@ const SchedulesView: React.FC<{ lab: { id: string; room_name: string }; onGoTab:
               </SelectContent>
             </Select>
           )}
-          <Button type="button" variant="subtle" size="sm" onClick={() => { setAdvanceError(null); setAdvanceOpen(true); }} className="text-xs gap-1.5">
-            <CalendarRange className="w-3.5 h-3.5" />
-            Next Semester
-          </Button>
         </div>
       </div>
 
@@ -580,58 +552,6 @@ const SchedulesView: React.FC<{ lab: { id: string; room_name: string }; onGoTab:
             </Button>
           </div>
         </div>
-      </Modal>
-      <Modal
-        isOpen={advanceOpen}
-        onClose={advanceGuard.requestClose}
-        title="Advance to Next Semester"
-        subtitle="Starts a clean term. This cannot be undone."
-        maxWidth="sm:max-w-md"
-      >
-        {advanceGuard.dialog}
-        <form onSubmit={handleAdvanceSemester} className="space-y-4 text-xs">
-          <Alert className="py-2.5 px-3 bg-status-amber-bg/50 border-status-amber-dot/30">
-            <AlertDescription className="text-xs text-status-amber-text space-y-1">
-              <div>Moving to a new semester will:</div>
-              <ul className="list-disc pl-4 space-y-0.5">
-                <li>Archive all current schedules (read-only; attendance history is preserved).</li>
-                <li>Unbind all students from their sections (section labels stay intact).</li>
-                <li>Archive all active bulk enrollment batches.</li>
-              </ul>
-            </AlertDescription>
-          </Alert>
-
-          <Field className="gap-1">
-            <FieldLabel htmlFor="new-sem-name" className="text-xs font-medium text-ink-secondary">New Semester Name</FieldLabel>
-            <Input id="new-sem-name" autoFocus required maxLength={100} placeholder="e.g. AY 2026-2027 · 2nd Semester" value={newSemName} onChange={(e) => setNewSemName(e.target.value)} className="h-8 text-xs" />
-          </Field>
-
-          <Field className="gap-1">
-            <FieldLabel htmlFor="confirm-sem-phrase" className="text-xs font-medium text-ink-secondary">
-              Type <span className="font-mono font-bold text-ink">RESET SEMESTER</span> to confirm
-            </FieldLabel>
-            <Input id="confirm-sem-phrase" required placeholder="RESET SEMESTER" value={confirmPhrase} onChange={(e) => setConfirmPhrase(e.target.value)} className="h-8 text-xs font-mono" />
-          </Field>
-
-          {advanceError && (
-            <Alert variant="destructive" className="py-2 px-3">
-              <AlertDescription className="text-xs">{advanceError}</AlertDescription>
-            </Alert>
-          )}
-
-          <div className="flex justify-end gap-2 pt-1">
-            <Button type="button" variant="subtle" size="sm" onClick={advanceGuard.requestClose}>Cancel</Button>
-            <Button
-              type="submit"
-              variant="danger"
-              size="sm"
-              disabled={!newSemName.trim() || confirmPhrase.trim() !== 'RESET SEMESTER' || advanceSemester.isPending}
-            >
-              {advanceSemester.isPending && <Spinner className="w-3.5 h-3.5 mr-1" />}
-              Advance Semester
-            </Button>
-          </div>
-        </form>
       </Modal>
     </div>
   );

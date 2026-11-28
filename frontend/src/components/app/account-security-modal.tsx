@@ -19,6 +19,7 @@ interface AccountSecurityModalProps {
 }
 
 const ROLE_LABEL = {
+  ADMIN: 'Admin',
   CUSTODIAN: 'Custodian',
   INSTRUCTOR: 'Instructor',
   STUDENT: 'Student',

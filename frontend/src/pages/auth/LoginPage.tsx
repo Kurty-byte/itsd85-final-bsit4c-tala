@@ -19,15 +19,16 @@ import {
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Badge } from '@/components/ui/badge';
 import { Spinner } from '@/components/ui/spinner';
-import { ShieldCheck, UserCheck, Radio, AlertCircle, Eye, EyeOff } from 'lucide-react';
+import { ShieldCheck, UserCheck, UserCog, Radio, AlertCircle, Eye, EyeOff } from 'lucide-react';
 
-const HOME: Record<Role, string> = { STUDENT: '/student', INSTRUCTOR: '/instructor', CUSTODIAN: '/custodian' };
+const HOME: Record<Role, string> = { STUDENT: '/student', INSTRUCTOR: '/instructor', CUSTODIAN: '/custodian', ADMIN: '/admin' };
 
 const DEMO_PASSWORD = 'tala1234';
 const DEMO_EMAIL: Record<Role, string> = {
   STUDENT: 'student1@tala.test',
   INSTRUCTOR: 'instructor@tala.test',
   CUSTODIAN: 'custodian@tala.test',
+  ADMIN: 'admin@tala.test',
 };
 
 export const LoginPage: React.FC = () => {
@@ -251,7 +252,7 @@ export const LoginPage: React.FC = () => {
             <span className="font-mono text-xs text-action">1-Click Sign-in</span>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
             {/* Student */}
             <button
               type="button"
@@ -314,6 +315,26 @@ export const LoginPage: React.FC = () => {
               </div>
               <div className="font-semibold text-xs text-ink truncate">Lab Custodian</div>
               <div className="text-xs font-mono text-ink-muted">Laboratory Custodian</div>
+            </button>
+
+            {/* Admin */}
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => handleDemoLogin('ADMIN')}
+              className="p-3 text-left bg-surface hover:bg-surface-low border border-outline hover:border-action rounded-xl transition-all duration-150 cursor-pointer shadow-xs group disabled:opacity-60 disabled:pointer-events-none"
+            >
+              <div className="flex items-center justify-between mb-1.5">
+                <Badge
+                  variant="outline"
+                  className="text-xs font-mono font-medium px-1.5 py-0 h-4 bg-navy-tint text-navy border-navy/25"
+                >
+                  ADMIN
+                </Badge>
+                <UserCog className="size-3.5 text-ink-muted group-hover:text-action transition-colors" />
+              </div>
+              <div className="font-semibold text-xs text-ink truncate">System Admin</div>
+              <div className="text-xs font-mono text-ink-muted">System Administrator</div>
             </button>
           </div>
         </div>}

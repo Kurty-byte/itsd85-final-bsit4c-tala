@@ -10,7 +10,7 @@ const COLLEGE = 'COLLEGE OF INFORMATION SCIENCES AND COMPUTING';
 const PAGE_H: Record<SheetPaper, number> = { long: 936, letter: 792 };
 const NAVY: [number, number, number] = [0x0f, 0x2a, 0x4a];
 const SHADE: [number, number, number] = [0xe7, 0xe6, 0xe6];
-const ROLE: Record<Role, string> = { STUDENT: 'Student', INSTRUCTOR: 'Instructor', CUSTODIAN: 'Custodian' };
+const ROLE: Record<Role, string> = { STUDENT: 'Student', INSTRUCTOR: 'Instructor', CUSTODIAN: 'Custodian', ADMIN: 'Admin' };
 
 const fmtDateTime = (iso: string | null) =>
   iso

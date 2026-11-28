@@ -1,5 +1,5 @@
 // Backend wire types (snake_case, ISO timestamps). Source of truth: backend/src/*/types.ts.
-export type Role = 'STUDENT' | 'INSTRUCTOR' | 'CUSTODIAN';
+export type Role = 'STUDENT' | 'INSTRUCTOR' | 'CUSTODIAN' | 'ADMIN';
 export type PcStatus = 'AVAILABLE' | 'OCCUPIED' | 'MAINTENANCE';
 export type SessionStatus = 'PENDING_SEAT' | 'OCCUPIED' | 'AWAITING_TIMEOUT' | 'COMPLETED' | 'UNVERIFIED_EXIT' | 'EXPIRED';
 export type AttendanceResult = 'PRESENT' | 'LATE' | 'ABSENT';
@@ -338,4 +338,112 @@ export interface RoomUseCreateInput {
   end_time: string;
   purpose: string;
   endorser_id?: string | null;
+}
+
+export type AuditTargetType =
+  | 'user'
+  | 'kiosk'
+  | 'laboratory'
+  | 'workstation'
+  | 'semester'
+  | 'schedule'
+  | 'subject'
+  | 'section'
+  | 'enrollment_batch'
+  | 'room_use_request'
+  | 'attendance_session';
+
+export const AUDIT_ACTIONS = [
+  'LOGIN_SUCCEEDED',
+  'LOGIN_FAILED',
+  'PASSWORD_CHANGED',
+  'PASSWORD_RESET',
+  'USER_CREATED',
+  'USER_UPDATED',
+  'USER_ACTIVATED',
+  'USER_DEACTIVATED',
+  'USER_DELETED',
+  'USERS_IMPORTED',
+  'RFID_BOUND',
+  'RFID_UNBOUND',
+  'RFID_BLOCKED',
+  'RFID_UNBLOCKED',
+  'BATCH_CREATED',
+  'BATCH_UPDATED',
+  'BATCH_DELETED',
+  'BATCH_SCHEDULES_ENROLLED',
+  'KIOSK_CREATED',
+  'KIOSK_RENAMED',
+  'KIOSK_DELETED',
+  'LAB_CREATED',
+  'LAB_UPDATED',
+  'LAB_DELETED',
+  'LABS_IMPORTED',
+  'WORKSTATION_CREATED',
+  'WORKSTATION_UPDATED',
+  'WORKSTATION_DELETED',
+  'QR_ROTATED',
+  'SEMESTER_ADVANCED',
+  'SCHEDULE_CREATED',
+  'SCHEDULE_UPDATED',
+  'SCHEDULE_DELETED',
+  'ROSTER_REPLACED',
+  'SUBJECT_CREATED',
+  'SUBJECT_UPDATED',
+  'SUBJECT_DELETED',
+  'SUBJECTS_IMPORTED',
+  'SECTION_CREATED',
+  'SECTION_UPDATED',
+  'SECTION_DELETED',
+  'SECTIONS_IMPORTED',
+  'SECTION_MEMBERS_REPLACED',
+  'ROOM_REQUEST_CREATED',
+  'ROOM_REQUEST_ENDORSED',
+  'ROOM_REQUEST_REVIEWED',
+  'ROOM_REQUEST_CANCELLED',
+  'SESSION_REVIEWED',
+  'RESULT_OVERRIDDEN',
+] as const;
+
+export type AuditAction = (typeof AUDIT_ACTIONS)[number];
+
+export interface AuditLogRow {
+  id: string;
+  occurred_at: string;
+  actor_id: string | null;
+  actor_role: Role | null;
+  actor_name: string | null;
+  actor_email: string | null;
+  action: AuditAction;
+  target_type: AuditTargetType | null;
+  target_id: string | null;
+  target_label: string | null;
+  details: Record<string, unknown>;
+}
+
+export interface AuditActor {
+  actor_id: string;
+  full_name: string;
+  role: Role;
+}
+
+export interface SystemKiosk {
+  kiosk_id: string;
+  name: string;
+  room_name: string | null;
+  online: boolean;
+  offline_queue_count: number | null;
+  last_seen_at: string | null;
+}
+
+export interface SystemStatus {
+  commit: string;
+  node_env: string;
+  started_at: string;
+  uptime_s: number;
+  db: { up: boolean; latency_ms: number | null };
+  mqtt: { connected: boolean };
+  ticker: { last_run_at: string | null; stale: boolean };
+  websocket: { clients: number };
+  kiosks: SystemKiosk[];
 }

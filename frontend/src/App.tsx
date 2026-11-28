@@ -14,7 +14,11 @@ import { StudentScanPage } from './pages/student/StudentScanPage';
 import { StudentHistoryPage } from './pages/student/StudentHistoryPage';
 
 // Instructor Views
-import { InstructorLayout, CustodianLayout } from './components/layout/DesktopSidebarLayout';
+import { AdminLayout, InstructorLayout, CustodianLayout } from './components/layout/DesktopSidebarLayout';
+import { AdminHealthPage } from './pages/admin/AdminHealthPage';
+import { AdminAccountsPage } from './pages/admin/AdminAccountsPage';
+import { AdminAuditLogPage } from './pages/admin/AdminAuditLogPage';
+import { AdminSemestersPage } from './pages/admin/AdminSemestersPage';
 import { InstructorLiveMapPage } from './pages/instructor/InstructorLiveMapPage';
 import { InstructorAnomaliesPage } from './pages/instructor/InstructorAnomaliesPage';
 import { InstructorLogsPage } from './pages/instructor/InstructorLogsPage';
@@ -34,6 +38,7 @@ const HOME: Record<Role, string> = {
   STUDENT: '/student',
   INSTRUCTOR: '/instructor',
   CUSTODIAN: '/custodian',
+  ADMIN: '/admin',
 };
 
 function RequireRole({ role, children }: { role: Role; children: ReactElement }) {
@@ -99,6 +104,14 @@ export default function App() {
             <Route path="labs" element={<Navigate to="/custodian" replace />} />
             <Route path="schedules" element={<CustodianSchedulesPage />} />
             <Route path="requests" element={<RoomUseRequestsPage />} />
+          </Route>
+
+          {/* Admin Desktop Dashboard Routes */}
+          <Route path="/admin" element={<RequireRole role="ADMIN"><AdminLayout /></RequireRole>}>
+            <Route index element={<AdminHealthPage />} />
+            <Route path="audit" element={<AdminAuditLogPage />} />
+            <Route path="accounts" element={<AdminAccountsPage />} />
+            <Route path="semesters" element={<AdminSemestersPage />} />
           </Route>
 
           {/* Fallback & Root Navigation */}
