@@ -86,5 +86,5 @@ export function generateWorkstationStickerPdf(opts: {
   });
 
   const slug = roomName.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '') || 'lab';
-  doc.save(`smartlab_qr_stickers_${slug}_${paper}.pdf`);
+  doc.save(`tala_qr_stickers_${slug}_${paper}.pdf`);
 }

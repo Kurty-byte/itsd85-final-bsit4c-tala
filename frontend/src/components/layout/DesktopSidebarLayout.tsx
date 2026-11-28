@@ -47,7 +47,7 @@ import {
   SelectItem,
 } from '@/components/ui/select';
 
-const SIDEBAR_STORAGE_KEY = 'smartlab.sidebarCollapsed';
+const SIDEBAR_STORAGE_KEY = 'tala.sidebarCollapsed';
 
 function readCollapsedPreference(): boolean {
   try {
@@ -109,11 +109,11 @@ const SidebarBody: React.FC<SidebarContentProps> = ({
         collapsed ? 'justify-center px-2' : 'px-5 gap-3',
       )}
     >
-      <img src="/logo.png" alt="SmartLab logo" className="size-9 rounded-xl object-contain shadow-xs shrink-0" />
+      <img src="/logo.png" alt="Tala logo" className="size-9 rounded-xl object-contain shadow-xs shrink-0" />
       {!collapsed && (
         <div className="leading-tight min-w-0">
           <div className="font-display font-bold text-sm text-ink tracking-tight flex items-center gap-1.5">
-            <span>SmartLab</span>
+            <span>Tala</span>
           </div>
           <p className="text-xs text-ink-muted truncate">Laboratory Platform</p>
         </div>

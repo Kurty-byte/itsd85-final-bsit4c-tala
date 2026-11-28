@@ -1,7 +1,7 @@
 ITSD 85A - Special Topics in Software Development  
 Kurt Vincent M. Velasco
 
-# SmartLab: An IoT-Enabled RFID Laboratory Attendance, Workstation Seat-Mapping, and Attendance Enforcement System
+# Tala: An IoT-Enabled RFID Laboratory Attendance, Workstation Seat-Mapping, and Attendance Enforcement System
 
 **Alternative Working Titles:**
 1. Real-Time Laboratory Occupancy and Equipment Accountability Platform Using ESP32 RFID Telemetry and WebSockets
@@ -64,7 +64,7 @@ Currently, college computer laboratories rely on paper logbooks for tracking stu
 
 ## 9. Proposed REST & IoT Resources
 All REST endpoints follow standards prefixed with `/api/v1/`, complemented by local MQTT telemetry topics:
-- **MQTT `smartlab/kiosk/{kiosk_id}/tap` & `smartlab/kiosk/{kiosk_id}/ack`** - Bi-directional real-time RFID tap telemetry and LCD status acknowledgment.
+- **MQTT `tala/kiosk/{kiosk_id}/tap` & `tala/kiosk/{kiosk_id}/ack`** - Bi-directional real-time RFID tap telemetry and LCD status acknowledgment.
 - **`POST /api/v1/auth/login`** - Authenticate user and return JWT.
 - **`POST /api/v1/users/{id}/rfid`** - Custodian endpoint to register and HMAC-SHA256 hash an RFID card UID to a user profile.
 - **`GET /api/v1/workstations`** - List PCs and real-time statuses for a lab (supports pagination/filtering).

@@ -16,7 +16,7 @@ export async function seedCustodian(db: Db, opts: { email: string; password: str
 
 // `npm run db:seed:custodian` with CUSTODIAN_EMAIL and CUSTODIAN_PASSWORD set
 if (process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.argv[1])) {
-  const email = process.env.CUSTODIAN_EMAIL ?? "custodian@smartlab.test";
+  const email = process.env.CUSTODIAN_EMAIL ?? "custodian@tala.test";
   const password = process.env.CUSTODIAN_PASSWORD;
   if (!password) throw new Error("CUSTODIAN_PASSWORD is required");
   const config = loadConfig();

@@ -22,11 +22,11 @@ import { ShieldCheck, UserCheck, Radio, AlertCircle, Eye, EyeOff } from 'lucide-
 
 const HOME: Record<Role, string> = { STUDENT: '/student', INSTRUCTOR: '/instructor', CUSTODIAN: '/custodian' };
 
-const DEMO_PASSWORD = 'smartlab123';
+const DEMO_PASSWORD = 'tala1234';
 const DEMO_EMAIL: Record<Role, string> = {
-  STUDENT: 'student1@smartlab.test',
-  INSTRUCTOR: 'instructor@smartlab.test',
-  CUSTODIAN: 'custodian@smartlab.test',
+  STUDENT: 'student1@tala.test',
+  INSTRUCTOR: 'instructor@tala.test',
+  CUSTODIAN: 'custodian@tala.test',
 };
 
 export const LoginPage: React.FC = () => {
@@ -84,10 +84,10 @@ export const LoginPage: React.FC = () => {
       {/* Top Bar */}
       <header className="max-w-6xl w-full mx-auto flex items-center justify-between pb-6 border-b border-hairline">
         <div className="flex items-center gap-2.5">
-          <img src="/logo.png" alt="SmartLab logo" className="size-8 rounded-lg object-contain shadow-xs" />
+          <img src="/logo.png" alt="Tala logo" className="size-8 rounded-lg object-contain shadow-xs" />
 
           <div>
-            <h1 className="font-display font-bold text-lg text-ink tracking-tight">SmartLab</h1>
+            <h1 className="font-display font-bold text-lg text-ink tracking-tight">Tala</h1>
             <p className="text-xs text-ink-muted -mt-0.5">Laboratory Access & Accountability</p>
           </div>
         </div>
@@ -316,7 +316,7 @@ export const LoginPage: React.FC = () => {
 
       {/* Footer */}
       <footer className="max-w-6xl w-full mx-auto mt-auto pt-6 border-t border-hairline flex flex-col sm:flex-row items-center justify-between gap-2 text-xs text-ink-muted">
-        <div>SmartLab Autonomous Laboratory Ingestion & Anomaly Detection</div>
+        <div>Tala Autonomous Laboratory Ingestion & Anomaly Detection</div>
       </footer>
     </div>
   );

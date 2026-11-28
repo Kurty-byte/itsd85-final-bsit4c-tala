@@ -46,10 +46,10 @@ export const StudentMobileLayout: React.FC = () => {
         {/* Compact Top Bar */}
         <header className="bg-navy text-white px-4 pb-3 pt-[calc(0.75rem+env(safe-area-inset-top))] sm:rounded-t-2xl flex items-center justify-between shadow-xs sticky top-0 z-30 select-none">
           <div className="flex items-center gap-2.5">
-            <img src="/logo.png" alt="SmartLab logo" className="w-7 h-7 rounded-lg bg-white p-0.5 object-contain shadow-xs" />
+            <img src="/logo.png" alt="Tala logo" className="w-7 h-7 rounded-lg bg-white p-0.5 object-contain shadow-xs" />
             <div>
               <h1 className="font-display font-bold text-sm tracking-tight leading-none text-white">
-                SmartLab Student
+                Tala Student
               </h1>
               <p className="text-xs text-white/70 mt-0.5">
                 {currentUser?.student_id ? `ID: ${currentUser.student_id}` : 'Student Portal'}

@@ -8,7 +8,7 @@ import { createPool, type Db } from "./db/pool.js";
 import { hashPassword } from "./identity/passwords.js";
 import { hashUid } from "./identity/rfid.js";
 
-export const DEV_PASSWORD = "smartlab123";
+export const DEV_PASSWORD = "tala1234";
 
 type Role = "CUSTODIAN" | "INSTRUCTOR" | "STUDENT";
 interface Person {
@@ -62,7 +62,7 @@ const uidOf = (i: number) => `04${(0xa1b2c3 + i).toString(16).toUpperCase()}`; /
 const slug = (s: string) => s.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase().replace(/[^a-z]/g, "");
 const STUDENTS: Person[] = STUDENT_NAMES.map(([f, m, l, suffix], i) => ({
   f, m, l, suffix,
-  email: i < 3 ? `student${i + 1}@smartlab.test` : `${slug(f)}.${slug(l)}@smartlab.test`,
+  email: i < 3 ? `student${i + 1}@tala.test` : `${slug(f)}.${slug(l)}@tala.test`,
   role: "STUDENT",
   studentId: i < 3 ? `2024-000${i + 1}` : `${i < 17 ? 2023 : 2022}-${String(1000 + i * 13).padStart(4, "0")}`,
   uid: NO_CARD.has(i) ? null : uidOf(i),
@@ -72,18 +72,18 @@ const STUDENTS: Person[] = STUDENT_NAMES.map(([f, m, l, suffix], i) => ({
 }));
 
 const STAFF: Person[] = [
-  { f: "Lab", m: null, l: "Custodian", email: "custodian@smartlab.test", role: "CUSTODIAN" },
-  { f: "Rosalinda", m: "Macaraeg", l: "Uy", email: "custodian2@smartlab.test", role: "CUSTODIAN" },
-  { f: "Prof.", m: null, l: "Gil", email: "instructor@smartlab.test", role: "INSTRUCTOR" },
-  { f: "Maria", m: "Cristina", l: "Dela Cruz", email: "instructor2@smartlab.test", role: "INSTRUCTOR" },
-  { f: "Ricardo", m: "Bautista", l: "Oliveros", suffix: "Jr.", email: "instructor3@smartlab.test", role: "INSTRUCTOR" },
-  { f: "Elena", m: "Villanueva", l: "Pacaña", email: "instructor4@smartlab.test", role: "INSTRUCTOR" },
-  { f: "Teodoro", m: null, l: "Fuentes", email: "instructor5@smartlab.test", role: "INSTRUCTOR", active: false },
+  { f: "Lab", m: null, l: "Custodian", email: "custodian@tala.test", role: "CUSTODIAN" },
+  { f: "Rosalinda", m: "Macaraeg", l: "Uy", email: "custodian2@tala.test", role: "CUSTODIAN" },
+  { f: "Prof.", m: null, l: "Gil", email: "instructor@tala.test", role: "INSTRUCTOR" },
+  { f: "Maria", m: "Cristina", l: "Dela Cruz", email: "instructor2@tala.test", role: "INSTRUCTOR" },
+  { f: "Ricardo", m: "Bautista", l: "Oliveros", suffix: "Jr.", email: "instructor3@tala.test", role: "INSTRUCTOR" },
+  { f: "Elena", m: "Villanueva", l: "Pacaña", email: "instructor4@tala.test", role: "INSTRUCTOR" },
+  { f: "Teodoro", m: null, l: "Fuentes", email: "instructor5@tala.test", role: "INSTRUCTOR", active: false },
 ];
-const GIL = "instructor@smartlab.test";
-const DELA_CRUZ = "instructor2@smartlab.test";
-const OLIVEROS = "instructor3@smartlab.test";
-const PACANA = "instructor4@smartlab.test";
+const GIL = "instructor@tala.test";
+const DELA_CRUZ = "instructor2@tala.test";
+const OLIVEROS = "instructor3@tala.test";
+const PACANA = "instructor4@tala.test";
 const stu = (i: number) => STUDENTS[i].email;
 
 const KIOSKS = [
@@ -408,7 +408,7 @@ export async function seed(db: Db, opts: { rfidSecret: string; labTz: string; no
     }
 
     // ---- Enrollment batches (matched by name: no unique key on the table) ----
-    const custodian = uid["custodian@smartlab.test"];
+    const custodian = uid["custodian@tala.test"];
     for (const b of [
       { name: "BSIT 3A – August Intake", status: "ACTIVE", members: range(3, 9), created: [4, 5] },
       { name: "CCS Freshmen Batch", status: "ARCHIVED", members: [24, 25], created: [24, 25] },
@@ -477,6 +477,6 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.a
   const [n] = (await db.query<{ users: number; sessions: number; schedules: number }>(
     "SELECT (SELECT count(*) FROM users)::int AS users, (SELECT count(*) FROM attendance_sessions)::int AS sessions, (SELECT count(*) FROM class_schedules)::int AS schedules",
   )).rows;
-  console.log(`seeded ${n.users} users, ${n.schedules} schedules, ${n.sessions} sessions. logins: custodian@/instructor@/student1@smartlab.test (also instructor2-4@, custodian2@), password ${DEV_PASSWORD}; card 04A1B2C3 -> student1 (free for a smoke tap on kiosk-lab25)`);
+  console.log(`seeded ${n.users} users, ${n.schedules} schedules, ${n.sessions} sessions. logins: custodian@/instructor@/student1@tala.test (also instructor2-4@, custodian2@), password ${DEV_PASSWORD}; card 04A1B2C3 -> student1 (free for a smoke tap on kiosk-lab25)`);
   await db.end();
 }

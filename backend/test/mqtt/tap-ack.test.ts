@@ -18,29 +18,29 @@ const payload = (o: object) => JSON.stringify({ kiosk_id: "lab-1", rfid_uid: "04
 
 test("a valid tap is passed to attendance and its ack goes to the kiosk's ack topic", async () => {
   calls.length = 0;
-  const out = await handleTapMessage(attendance, "smartlab/kiosk/lab-1/tap", payload({}));
-  assert.equal(out?.topic, "smartlab/kiosk/lab-1/ack");
+  const out = await handleTapMessage(attendance, "tala/kiosk/lab-1/tap", payload({}));
+  assert.equal(out?.topic, "tala/kiosk/lab-1/ack");
   assert.equal(out?.ack.status, "CHECKED_IN");
   assert.deepEqual(calls, [{ kioskId: "lab-1", rawUid: "04A1B2C3", recordedAtMs: 1763164800125 }]);
 });
 
 test("a payload kiosk_id that differs from the topic is rejected with an ack, never processed", async () => {
   calls.length = 0;
-  const out = await handleTapMessage(attendance, "smartlab/kiosk/lab-1/tap", payload({ kiosk_id: "lab-2" }));
+  const out = await handleTapMessage(attendance, "tala/kiosk/lab-1/tap", payload({ kiosk_id: "lab-2" }));
   assert.equal(out?.ack.status, "INVALID_CARD");
   assert.equal(calls.length, 0);
 });
 
 test("malformed JSON or fields still get an ack so the kiosk does not queue the tap", async () => {
   for (const bad of ["not json", payload({ recorded_at_ms: "soon" }), JSON.stringify({ kiosk_id: "lab-1" })]) {
-    const out = await handleTapMessage(attendance, "smartlab/kiosk/lab-1/tap", bad);
+    const out = await handleTapMessage(attendance, "tala/kiosk/lab-1/tap", bad);
     assert.equal(out?.ack.status, "INVALID_CARD");
   }
   assert.equal(calls.length, 0);
 });
 
 test("topics that are not a kiosk tap topic are ignored", async () => {
-  assert.equal(await handleTapMessage(attendance, "smartlab/kiosk/lab-1/ack", payload({})), null);
+  assert.equal(await handleTapMessage(attendance, "tala/kiosk/lab-1/ack", payload({})), null);
   assert.equal(await handleTapMessage(attendance, "other/topic", payload({})), null);
 });
 
@@ -64,8 +64,8 @@ const enrollDeps = (
 test("an enroll read is answered on enroll-ack, never on ack, and never reaches attendance", async () => {
   calls.length = 0;
   enrollCalls.length = 0;
-  const out = await handleEnrollMessage(enrollDeps(null, "UID_SENT"), "smartlab/kiosk/lab-1/enroll", payload({}));
-  assert.equal(out?.topic, "smartlab/kiosk/lab-1/enroll-ack");
+  const out = await handleEnrollMessage(enrollDeps(null, "UID_SENT"), "tala/kiosk/lab-1/enroll", payload({}));
+  assert.equal(out?.topic, "tala/kiosk/lab-1/enroll-ack");
   assert.equal(out?.ack.status, "UID_SENT");
   assert.deepEqual(enrollCalls, [["lab-1", "04A1B2C3", 1763164800125, null]]);
   assert.equal(calls.length, 0);
@@ -74,12 +74,12 @@ test("an enroll read is answered on enroll-ack, never on ack, and never reaches 
 test("an enroll read of a bound card names the owner; no armed socket says NOT_LISTENING", async () => {
   const bound = await handleEnrollMessage(
     enrollDeps({ id: "u1", f_name: "Ana", l_name: "Reyes", full_name: "Ana Reyes" }, "ALREADY_BOUND"),
-    "smartlab/kiosk/lab-1/enroll",
+    "tala/kiosk/lab-1/enroll",
     payload({}),
   );
   assert.equal(bound?.ack.status, "ALREADY_BOUND");
   assert.equal(bound?.ack.lcd_line_2, "Reyes, A.");
-  const idle = await handleEnrollMessage(enrollDeps(null, "NOT_LISTENING"), "smartlab/kiosk/lab-1/enroll", payload({}));
+  const idle = await handleEnrollMessage(enrollDeps(null, "NOT_LISTENING"), "tala/kiosk/lab-1/enroll", payload({}));
   assert.equal(idle?.ack.status, "NOT_LISTENING");
 });
 
@@ -110,7 +110,7 @@ test("BULK enroll mode auto-binds atomically, slides timer, and rejects duplicat
       slideTimer: () => { slid++; },
       notifyBound: (_k, p) => boundEvents.push(p),
     }),
-    "smartlab/kiosk/lab-1/enroll",
+    "tala/kiosk/lab-1/enroll",
     payload({}),
   );
   assert.equal(res?.ack.status, "BOUND");
@@ -123,7 +123,7 @@ test("BULK enroll mode auto-binds atomically, slides timer, and rejects duplicat
     enrollDeps({ id: "u1", f_name: "Ana", l_name: "Reyes", full_name: "Ana Reyes" }, "UID_SENT", {
       getArmed: () => ({ mode: "BULK", targetUserId: "u2" }),
     }),
-    "smartlab/kiosk/lab-1/enroll",
+    "tala/kiosk/lab-1/enroll",
     payload({}),
   );
   assert.equal(dup?.ack.status, "ALREADY_BOUND");
@@ -133,7 +133,7 @@ test("BULK enroll mode auto-binds atomically, slides timer, and rejects duplicat
       getArmed: () => ({ mode: "BULK", targetUserId: "u2", replace: false }),
       getUser: async () => ({ ...target, has_rfid: true }),
     }),
-    "smartlab/kiosk/lab-1/enroll",
+    "tala/kiosk/lab-1/enroll",
     payload({}),
   );
   assert.equal(confirm?.ack.status, "CONFIRM_REPLACE");
@@ -142,17 +142,17 @@ test("BULK enroll mode auto-binds atomically, slides timer, and rejects duplicat
 test("an enroll payload kiosk_id that differs from the topic, or bad data, is rejected without a lookup", async () => {
   enrollCalls.length = 0;
   for (const bad of [payload({ kiosk_id: "lab-2" }), "not json", payload({ recorded_at_ms: "soon" })]) {
-    const out = await handleEnrollMessage(enrollDeps(null, "UID_SENT"), "smartlab/kiosk/lab-1/enroll", bad);
+    const out = await handleEnrollMessage(enrollDeps(null, "UID_SENT"), "tala/kiosk/lab-1/enroll", bad);
     assert.equal(out?.ack.status, "NOT_LISTENING");
     assert.equal(out?.ack.lcd_line_2, "BAD DATA");
   }
   assert.equal(enrollCalls.length, 0);
-  assert.equal(await handleEnrollMessage(enrollDeps(null, "UID_SENT"), "smartlab/kiosk/lab-1/tap", payload({})), null);
+  assert.equal(await handleEnrollMessage(enrollDeps(null, "UID_SENT"), "tala/kiosk/lab-1/tap", payload({})), null);
 });
 
 test("an internal failure still answers the kiosk", async () => {
   const deps = enrollDeps(null, "UID_SENT", { findOwner: async () => Promise.reject(new Error("db down")) });
-  const out = await handleEnrollMessage(deps, "smartlab/kiosk/lab-1/enroll", payload({}));
+  const out = await handleEnrollMessage(deps, "tala/kiosk/lab-1/enroll", payload({}));
   assert.equal(out?.ack.lcd_line_2, "SYSTEM ERROR");
 });
 
@@ -166,16 +166,16 @@ test("handleStatusMessage updates kiosk presence and emits KIOSK_STATUS_UPDATED"
   };
 
   assert.equal(
-    await handleStatusMessage(deps, "smartlab/kiosk/lab-1/status", JSON.stringify({ kiosk_id: "lab-1", online: true, offline_queue_count: 3, recorded_at_ms: 1763164800125 })),
+    await handleStatusMessage(deps, "tala/kiosk/lab-1/status", JSON.stringify({ kiosk_id: "lab-1", online: true, offline_queue_count: 3, recorded_at_ms: 1763164800125 })),
     true,
   );
   assert.equal(presence.get("lab-1")?.online, true);
   assert.equal(presence.get("lab-1")?.offlineQueueCount, 3);
   assert.equal(emitted.length, 1);
 
-  assert.equal(await handleStatusMessage(deps, "smartlab/kiosk/lab-1/status", JSON.stringify({ kiosk_id: "lab-1", online: false })), true);
+  assert.equal(await handleStatusMessage(deps, "tala/kiosk/lab-1/status", JSON.stringify({ kiosk_id: "lab-1", online: false })), true);
   assert.equal(presence.get("lab-1")?.online, false);
-  assert.equal(await handleStatusMessage(deps, "smartlab/kiosk/lab-1/status", JSON.stringify({ kiosk_id: "other", online: true })), false);
+  assert.equal(await handleStatusMessage(deps, "tala/kiosk/lab-1/status", JSON.stringify({ kiosk_id: "other", online: true })), false);
 });
 
 test("mode payloads match the contract", () => {

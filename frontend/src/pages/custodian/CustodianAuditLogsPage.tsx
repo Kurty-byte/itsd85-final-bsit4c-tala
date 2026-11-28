@@ -167,7 +167,7 @@ export const CustodianAuditLogsPage: React.FC = () => {
         status: st.facet('status') as SessionStatus[],
         review_status: st.facet('review_status') as ReviewState[],
       });
-      downloadBlob(blob, `smartlab_hardware_audit${dateFrom ? `_from-${dateFrom}` : ''}${dateTo ? `_to-${dateTo}` : ''}.csv`);
+      downloadBlob(blob, `tala_hardware_audit${dateFrom ? `_from-${dateFrom}` : ''}${dateTo ? `_to-${dateTo}` : ''}.csv`);
       toast.success('Equipment audit logs exported to CSV!');
     } catch (err) {
       toast.error(errorMessage(err));

@@ -643,7 +643,7 @@ export const CustodianPeoplePage: React.FC = () => {
                 variant="subtle"
                 size="sm"
                 className="gap-1.5 text-xs"
-                onClick={() => { downloadText('smartlab_temporary_passwords.csv', `email,temporary_password\n${credentials.map((c) => `${c.email},${c.temporary_password}`).join('\n')}\n`); setCredsSaved(true); }}
+                onClick={() => { downloadText('tala_temporary_passwords.csv', `email,temporary_password\n${credentials.map((c) => `${c.email},${c.temporary_password}`).join('\n')}\n`); setCredsSaved(true); }}
               >
                 <Download className="w-3.5 h-3.5" />
                 Download CSV
