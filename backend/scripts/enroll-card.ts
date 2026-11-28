@@ -2,12 +2,14 @@
  * Binds a physical RFID card to a student through the real enrollment path (no frontend needed yet):
  * custodian login -> WebSocket ENROLL_LISTEN -> tap the card on the kiosk -> CARD_TAPPED -> POST /users/{id}/rfid.
  * Never prints the raw UID.
- *   npm run enroll:card -- student1@tala.test
+ *   npm run enroll:card -- <student email>   (logs in as CUSTODIAN_EMAIL / CUSTODIAN_PASSWORD from .env)
  */
 const API = process.env.API_URL ?? "http://localhost:3000";
 const KIOSK = process.env.KIOSK_ID ?? "kiosk-lab25";
 const email = process.argv[2];
 if (!email) throw new Error("usage: npm run enroll:card -- <student email>");
+const { CUSTODIAN_EMAIL, CUSTODIAN_PASSWORD } = process.env;
+if (!CUSTODIAN_EMAIL || !CUSTODIAN_PASSWORD) throw new Error("CUSTODIAN_EMAIL and CUSTODIAN_PASSWORD are required (root .env)");
 
 const api = async (path: string, init: RequestInit = {}, token?: string) => {
   const res = await fetch(`${API}${path}`, {
@@ -21,7 +23,7 @@ const api = async (path: string, init: RequestInit = {}, token?: string) => {
 
 const { token } = await api("/api/v1/auth/login", {
   method: "POST",
-  body: JSON.stringify({ email: "custodian@tala.test", password: process.env.CUSTODIAN_PASSWORD ?? "tala1234" }),
+  body: JSON.stringify({ email: CUSTODIAN_EMAIL, password: CUSTODIAN_PASSWORD }),
 });
 const { items } = await api(`/api/v1/users?role=STUDENT&q=${encodeURIComponent(email)}`, {}, token);
 const student = (items as { id: string; email: string; full_name: string }[]).find((u) => u.email === email);

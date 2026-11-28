@@ -12,10 +12,13 @@
     "migrate": "tsx --env-file-if-exists=../.env --env-file-if-exists=.env src/db/migrate.ts",
     "migrate:prod": "node dist/db/migrate.js",
     "db:seed": "tsx --env-file-if-exists=../.env --env-file-if-exists=.env src/seed.ts",
+    "db:seed:rich": "tsx --env-file-if-exists=../.env --env-file-if-exists=.env src/seed-rich.ts",
     "db:seed:custodian": "tsx --env-file-if-exists=../.env --env-file-if-exists=.env src/seed-custodian.ts",
     "db:seed:admin": "tsx --env-file-if-exists=../.env --env-file-if-exists=.env src/seed-admin.ts",
+    "db:seed:staff": "tsx --env-file-if-exists=../.env --env-file-if-exists=.env src/seed-staff.ts",
     "db:reset": "tsx --env-file-if-exists=../.env --env-file-if-exists=.env src/db/reset.ts",
     "db:fresh": "npm run db:reset && npm run db:seed",
+    "db:fresh:rich": "npm run db:reset && npm run db:seed:rich",
     "smoke:kiosk": "tsx --env-file-if-exists=../.env --env-file-if-exists=.env scripts/kiosk-smoke.ts",
     "enroll:card": "tsx --env-file-if-exists=../.env --env-file-if-exists=.env scripts/enroll-card.ts"
   },

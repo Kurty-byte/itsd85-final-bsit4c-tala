@@ -62,7 +62,7 @@ docker compose up -d          # postgres :5432, mosquitto :1883, backend :3000
 cd backend
 npm install
 npm run migrate
-npm run db:seed               # demo accounts, password tala1234 (refuses production)
+npm run db:seed               # dev data; every account gets SEED_PASSWORD from backend/.env (refuses production)
 npm run dev
 ```
 

@@ -8,8 +8,6 @@ import { createPool, type Db } from "./db/pool.js";
 import { hashPassword } from "./identity/passwords.js";
 import { hashUid } from "./identity/rfid.js";
 
-export const DEV_PASSWORD = "tala1234";
-
 type Role = "ADMIN" | "CUSTODIAN" | "INSTRUCTOR" | "STUDENT";
 interface Person {
   f: string;
@@ -260,10 +258,10 @@ function historySessions(scheds: Sched[], n: Now, weeks: number[]): Sess[] {
   return out;
 }
 
-export async function seed(db: Db, opts: { rfidSecret: string; labTz: string; nodeEnv?: string }) {
+export async function seed(db: Db, opts: { rfidSecret: string; labTz: string; nodeEnv?: string; password: string }) {
   if (opts.nodeEnv === "production") throw new Error("refusing to seed demo accounts in production");
   const tz = opts.labTz;
-  const passwordHash = await hashPassword(DEV_PASSWORD);
+  const passwordHash = await hashPassword(opts.password);
   const c = await db.connect();
   const q = async <T extends pg.QueryResultRow = pg.QueryResultRow>(sql: string, params: unknown[] = []) => (await c.query<T>(sql, params)).rows;
   try {
@@ -490,12 +488,15 @@ export async function seed(db: Db, opts: { rfidSecret: string; labTz: string; no
 if (process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.argv[1])) {
   const config = loadConfig();
   if (config.nodeEnv === "production") throw new Error("refusing to seed demo accounts in production");
+  // No built-in password: every seeded account gets SEED_PASSWORD (set it in backend/.env).
+  const password = process.env.SEED_PASSWORD;
+  if (!password || password.length < 8) throw new Error("SEED_PASSWORD (8+ characters) is required to seed accounts");
   const db = createPool(config.databaseUrl);
   await migrate(db);
-  await seed(db, { rfidSecret: config.rfidHmacSecret, labTz: config.labTz, nodeEnv: config.nodeEnv });
+  await seed(db, { rfidSecret: config.rfidHmacSecret, labTz: config.labTz, nodeEnv: config.nodeEnv, password });
   const [n] = (await db.query<{ users: number; sessions: number; schedules: number }>(
     "SELECT (SELECT count(*) FROM users)::int AS users, (SELECT count(*) FROM attendance_sessions)::int AS sessions, (SELECT count(*) FROM class_schedules)::int AS schedules",
   )).rows;
-  console.log(`seeded ${n.users} users, ${n.schedules} schedules, ${n.sessions} sessions. logins: admin@/custodian@/instructor@/student1@tala.test (also instructor2-4@, custodian2@), password ${DEV_PASSWORD}; card 04A1B2C3 -> student1 (free for a smoke tap on kiosk-lab25)`);
+  console.log(`seeded ${n.users} users, ${n.schedules} schedules, ${n.sessions} sessions. every account uses SEED_PASSWORD; card 04A1B2C3 -> student1 (free for a smoke tap on kiosk-lab25)`);
   await db.end();
 }
