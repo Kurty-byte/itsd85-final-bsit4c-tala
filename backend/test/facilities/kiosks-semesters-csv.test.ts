@@ -21,27 +21,30 @@ describe("kiosks, semesters, section bindings, CSV imports, and QR scoping", { s
     assert.equal(up.name, "kiosk-desk");
     assert.equal(up.lab_id, null);
 
-    const renamed = await w.facilities.kiosks.rename("kiosk-desk", "CCS Desk – Enrollment");
+    const custP = w.principal(w.ids.custodian, "CUSTODIAN");
+    const renamed = await w.facilities.kiosks.rename(custP, "kiosk-desk", "CCS Desk – Enrollment");
     assert.ok(renamed.ok && renamed.value.name === "CCS Desk – Enrollment");
 
     // Assigned kiosk cannot be deleted; unassigned desk kiosk can.
-    const delAssigned = await w.facilities.kiosks.remove("lab-1");
+    const delAssigned = await w.facilities.kiosks.remove(custP, "lab-1");
     assert.ok(!delAssigned.ok && delAssigned.error.code === "KIOSK_ASSIGNED");
 
     // Tap on unassigned registered kiosk returns UNASSIGNED KIOSK.
     w.clock.set(at("08:00"));
-    const tap = await w.attendance.tap({ kioskId: "kiosk-desk", rawUid: UIDS.ana, recordedAtMs: ms("08:00"), mode: "LIVE" });
+    const tap = await w.attendance.tap({ kioskId: "kiosk-desk", rawUid: UIDS.ana, recordedAtMs: ms("08:00") });
     assert.equal(tap.status, "NO_SCHEDULE");
     assert.equal(tap.lcd_line_2, "UNASSIGNED KIOSK");
 
-    const delUnassigned = await w.facilities.kiosks.remove("kiosk-desk");
+    const delUnassigned = await w.facilities.kiosks.remove(custP, "kiosk-desk");
     assert.ok(delUnassigned.ok);
   });
 
   test("semesters: rollover guards active sessions, archives schedules/batches, clears section_members, preserves history", async () => {
+    const custP = w.principal(w.ids.custodian, "CUSTODIAN");
+    const adminP = w.principal(w.ids.admin, "ADMIN");
     // Bind Ana to ZZ-1 and create an ACTIVE enrollment batch
-    await w.facilities.sections.replaceStudents(w.ids.sectionId, [w.ids.ana]);
-    const batch = await w.identity.enrollmentBatches.create(w.ids.custodian, {
+    await w.facilities.sections.replaceStudents(custP, w.ids.sectionId, [w.ids.ana]);
+    const batch = await w.identity.enrollmentBatches.create(custP, {
       csv: "First Name,Last Name,Email,Student ID,Section\nAna,Reyes,ana@t.test,S-1,ZZ-1\n",
       name: "Term 1 Batch",
     });
@@ -49,7 +52,7 @@ describe("kiosks, semesters, section bindings, CSV imports, and QR scoping", { s
 
     // Open a live session -> rollover must be blocked
     await w.tapAt(UIDS.ana, "08:05");
-    const blocked = await w.facilities.semesters.advance("Term 2");
+    const blocked = await w.facilities.semesters.advance(adminP, "Term 2");
     assert.ok(!blocked.ok && blocked.error.code === "ACTIVE_SESSIONS_EXIST");
 
     // Complete the session, then advance semester
@@ -59,15 +62,15 @@ describe("kiosks, semesters, section bindings, CSV imports, and QR scoping", { s
       lng: 125.0515,
     });
     w.clock.set(at("08:30"));
-    await w.attendance.tap({ kioskId: "lab-1", rawUid: UIDS.ana, recordedAtMs: ms("08:30"), mode: "LIVE" });
+    await w.attendance.tap({ kioskId: "lab-1", rawUid: UIDS.ana, recordedAtMs: ms("08:30") });
 
-    const adv = await w.facilities.semesters.advance("AY 2026-2027 · 2nd Semester");
+    const adv = await w.facilities.semesters.advance(adminP, "AY 2026-2027 · 2nd Semester");
     assert.ok(adv.ok);
     assert.equal(adv.value.cleared_section_bindings, 1);
     assert.equal(adv.value.archived_batches, 1);
 
     // Old schedule is archived (read-only) and no longer blocks the same time slot in the new term.
-    const editOld = await w.facilities.schedules.update(w.ids.cs101, {
+    const editOld = await w.facilities.schedules.update(custP, w.ids.cs101, {
       lab_id: w.ids.lab,
       instructor_id: w.ids.instructor,
       subject_id: w.ids.cs101Subject,
@@ -78,7 +81,7 @@ describe("kiosks, semesters, section bindings, CSV imports, and QR scoping", { s
     });
     assert.ok(!editOld.ok && editOld.error.code === "SCHEDULE_ARCHIVED");
 
-    const newSlot = await w.facilities.schedules.create({
+    const newSlot = await w.facilities.schedules.create(custP, {
       lab_id: w.ids.lab,
       instructor_id: w.ids.instructor,
       subject_id: w.ids.cs101Subject,
@@ -92,7 +95,7 @@ describe("kiosks, semesters, section bindings, CSV imports, and QR scoping", { s
 
     // Live tap in new term only matches new-term schedule (Ana is not on newSlot's roster -> NOT ON ROSTER)
     w.clock.set(at("08:35"));
-    const tapNew = await w.attendance.tap({ kioskId: "lab-1", rawUid: UIDS.ana, recordedAtMs: ms("08:35"), mode: "LIVE" });
+    const tapNew = await w.attendance.tap({ kioskId: "lab-1", rawUid: UIDS.ana, recordedAtMs: ms("08:35") });
     assert.equal(tapNew.status, "NO_SCHEDULE");
     assert.equal(tapNew.lcd_line_2, "NOT ON ROSTER");
 
@@ -106,7 +109,8 @@ describe("kiosks, semesters, section bindings, CSV imports, and QR scoping", { s
   });
 
   test("many-to-many section bindings, readable CSV templates, Labs & Instructors imports, resolveStudents, and instructor QR scoping", async () => {
-    const secB = await w.facilities.sections.create({ name: "BSIT 3B" });
+    const custP = w.principal(w.ids.custodian, "CUSTODIAN");
+    const secB = await w.facilities.sections.create(custP, { name: "BSIT 3B" });
     assert.ok(secB.ok);
 
     // Student CSV import with readable headers + multi-section binding
@@ -114,7 +118,7 @@ describe("kiosks, semesters, section bindings, CSV imports, and QR scoping", { s
       "First Name,Middle Name,Last Name,Suffix,Email,Student ID,Section,RFID UID",
       "Elena,M.,Garcia,,elena@t.test,S-50,ZZ-1; BSIT 3B,04DD0001",
     ].join("\n");
-    const impStu = await w.identity.importStudents(stuCsv);
+    const impStu = await w.identity.importStudents(custP, stuCsv);
     assert.ok(impStu.ok && impStu.created.length === 1);
 
     const dirB = await w.identity.users.listDirectory({ section_id: secB.value.id, limit: 50, offset: 0 });
@@ -122,26 +126,27 @@ describe("kiosks, semesters, section bindings, CSV imports, and QR scoping", { s
     assert.equal(dirB.items[0].sections.length, 2);
 
     // Unknown section in CSV rejects all-or-nothing
-    const badSec = await w.identity.importStudents("First Name,Last Name,Email,Student ID,Section\nX,Y,x@t.test,S-51,NOPE\n");
+    const badSec = await w.identity.importStudents(custP, "First Name,Last Name,Email,Student ID,Section\nX,Y,x@t.test,S-51,NOPE\n");
     assert.ok(!badSec.ok && badSec.errors[0].field === "section");
 
     // Deleting a section with bound students returns 409 IN_USE
-    const delBound = await w.facilities.sections.remove(secB.value.id);
+    const delBound = await w.facilities.sections.remove(custP, secB.value.id);
     assert.ok(!delBound.ok && delBound.error.code === "IN_USE");
 
     // Instructor CSV import
-    const impInstr = await w.identity.importInstructors("First Name,Last Name,Email\nMarco,Polo,marco@t.test\n");
+    const impInstr = await w.identity.importInstructors(custP, "First Name,Last Name,Email\nMarco,Polo,marco@t.test\n");
     assert.ok(impInstr.ok && impInstr.created.length === 1);
 
     // Laboratories CSV import
     const impLab = await w.facilities.laboratories.importCsv(
+      custP,
       "Room Name,Latitude,Longitude,Geofence Radius (m),Kiosk ID,Kiosk Name,Active\nCISC - Lab26,7.86,125.05,60,kiosk-lab26,Lab 26 – Door,true\n",
     );
     assert.ok(impLab.ok && impLab.created.length === 1);
     assert.equal(impLab.created[0].kiosk_name, "Lab 26 – Door");
 
     // resolveStudents for Schedule CSV upload
-    await w.identity.users.update(w.ids.carla, { is_active: false });
+    await w.identity.users.update(custP, w.ids.carla, { is_active: false });
     const res = await w.identity.users.resolveStudents({ csv: "Student ID\nS-1\nS-3\nMISSING-99\n" });
     assert.ok(res.ok);
     assert.equal(res.value.matched.length, 1);
@@ -149,7 +154,7 @@ describe("kiosks, semesters, section bindings, CSV imports, and QR scoping", { s
     assert.deepEqual(res.value.failed_not_found, ["MISSING-99"]);
 
     // Instructor qr_token scoping: gets qr_token for w.ids.lab (has active schedule), NOT for Lab26
-    await w.facilities.workstations.create({ lab_id: impLab.created[0].id, pc_number: 1 });
+    await w.facilities.workstations.create(custP, { lab_id: impLab.created[0].id, pc_number: 1 });
     const instrWs = await w.facilities.workstations.list({ principal: w.principal(w.ids.instructor, "INSTRUCTOR"), limit: 50, offset: 0 });
     const lab1Pcs = instrWs.items.filter((x) => x.lab_id === w.ids.lab);
     const lab26Pcs = instrWs.items.filter((x) => x.lab_id === impLab.created[0].id);

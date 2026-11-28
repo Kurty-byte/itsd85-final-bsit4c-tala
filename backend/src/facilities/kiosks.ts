@@ -1,6 +1,8 @@
+import { recordAudit } from "../audit/record.js";
 import type { Conn, Db } from "../db/pool.js";
-import { isUniqueViolation } from "../db/tx.js";
+import { isUniqueViolation, tx } from "../db/tx.js";
 import type { KioskPresence } from "../shared/kiosk-presence.js";
+import type { Principal } from "../shared/principal.js";
 import { fail, ok, type Failure, type Result } from "../shared/result.js";
 import type { Kiosk } from "./types.js";
 
@@ -69,32 +71,61 @@ export function createKiosks(db: Db, presence?: KioskPresence) {
       return row ?? { kiosk_id: kioskId, name: kioskId, lab_id: null };
     },
 
-    async create(input: { kiosk_id: string; name?: string }): Promise<Result<Kiosk, Failure>> {
+    async create(who: Principal, input: { kiosk_id: string; name?: string }): Promise<Result<Kiosk, Failure>> {
       const id = input.kiosk_id.trim();
       if (!KIOSK_ID_RE.test(id)) return fail("VALIDATION_ERROR", "kiosk_id must be 1–50 characters of A–Z, a–z, 0–9, _ or -");
       const name = (input.name?.trim() || id).slice(0, 100);
       try {
-        await db.query("INSERT INTO kiosks (kiosk_id, name) VALUES ($1, $2)", [id, name]);
-        return ok((await get(id))!);
+        return await tx(db, async (c) => {
+          await c.query("INSERT INTO kiosks (kiosk_id, name) VALUES ($1, $2)", [id, name]);
+          await recordAudit(c, who, {
+            action: "KIOSK_CREATED",
+            target_type: "kiosk",
+            target_id: id,
+            target_label: name,
+            details: { after: { name } },
+          });
+          return ok((await get(id, c))!);
+        });
       } catch (err) {
         if (isUniqueViolation(err)) return fail("KIOSK_EXISTS", "kiosk_id is already registered");
         throw err;
       }
     },
 
-    async rename(kioskId: string, rawName: string): Promise<Result<Kiosk, Failure>> {
+    async rename(who: Principal, kioskId: string, rawName: string): Promise<Result<Kiosk, Failure>> {
       const name = rawName.trim();
       if (!name || name.length > 100) return fail("VALIDATION_ERROR", "name is required, at most 100 characters");
-      const { rowCount } = await db.query("UPDATE kiosks SET name = $1, updated_at = NOW() WHERE kiosk_id = $2", [name, kioskId]);
-      if (!rowCount) return fail("NOT_FOUND", "kiosk not found");
-      return ok((await get(kioskId))!);
+      return tx(db, async (c) => {
+        const prev = (await c.query<{ name: string }>("SELECT name FROM kiosks WHERE kiosk_id = $1 FOR UPDATE", [kioskId])).rows[0];
+        if (!prev) return fail("NOT_FOUND", "kiosk not found");
+        await c.query("UPDATE kiosks SET name = $1, updated_at = NOW() WHERE kiosk_id = $2", [name, kioskId]);
+        await recordAudit(c, who, {
+          action: "KIOSK_RENAMED",
+          target_type: "kiosk",
+          target_id: kioskId,
+          target_label: name,
+          details: { before: { name: prev.name }, after: { name } },
+        });
+        return ok((await get(kioskId, c))!);
+      });
     },
 
-    async remove(kioskId: string): Promise<Result<null, Failure>> {
-      const assigned = await db.query("SELECT 1 FROM laboratories WHERE kiosk_id = $1 LIMIT 1", [kioskId]);
-      if (assigned.rowCount) return fail("KIOSK_ASSIGNED", "kiosk is assigned to a laboratory; unassign it first");
-      const { rowCount } = await db.query("DELETE FROM kiosks WHERE kiosk_id = $1", [kioskId]);
-      return rowCount ? ok(null) : fail("NOT_FOUND", "kiosk not found");
+    async remove(who: Principal, kioskId: string): Promise<Result<null, Failure>> {
+      return tx(db, async (c) => {
+        const prev = (await c.query<{ name: string }>("SELECT name FROM kiosks WHERE kiosk_id = $1 FOR UPDATE", [kioskId])).rows[0];
+        if (!prev) return fail("NOT_FOUND", "kiosk not found");
+        const assigned = await c.query("SELECT 1 FROM laboratories WHERE kiosk_id = $1 LIMIT 1", [kioskId]);
+        if (assigned.rowCount) return fail("KIOSK_ASSIGNED", "kiosk is assigned to a laboratory; unassign it first");
+        await c.query("DELETE FROM kiosks WHERE kiosk_id = $1", [kioskId]);
+        await recordAudit(c, who, {
+          action: "KIOSK_DELETED",
+          target_type: "kiosk",
+          target_id: kioskId,
+          target_label: prev.name,
+        });
+        return ok(null);
+      });
     },
   };
 }

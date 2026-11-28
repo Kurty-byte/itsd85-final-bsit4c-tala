@@ -1,13 +1,14 @@
 import crypto from "node:crypto";
 import type pg from "pg";
+import { recordAudit } from "../audit/record.js";
 import type { Db } from "../db/pool.js";
 import { tx } from "../db/tx.js";
 import type { Clock } from "../shared/clock.js";
+import type { Principal } from "../shared/principal.js";
 import { fail, ok, type Failure, type Result } from "../shared/result.js";
 import type { RoomRequestStatus, RoomUseCreateInput, RoomUseLog, RoomUseOptions, RoomUseRequest } from "./types.js";
 
 type R<T> = Promise<Result<T, Failure>>;
-type Actor = { id: string; role: "STUDENT" | "INSTRUCTOR" | "CUSTODIAN" };
 
 const SELECT_REQUEST = `
   SELECT r.id, r.permission_code, r.lab_id, l.room_name,
@@ -85,7 +86,7 @@ export function createRoomRequests(deps: { db: Db; clock: Clock; labTz: string }
     },
 
     async list(
-      actor: Actor,
+      actor: Principal,
       filter: {
         statuses?: RoomRequestStatus[];
         lab_id?: string;
@@ -96,6 +97,7 @@ export function createRoomRequests(deps: { db: Db; clock: Clock; labTz: string }
         offset?: number;
       } = {},
     ): Promise<{ items: RoomUseRequest[]; total: number }> {
+      if (actor.role === "ADMIN") return { items: [], total: 0 };
       const where: string[] = [];
       const params: unknown[] = [];
       const add = (cond: string, val: unknown) => {
@@ -135,7 +137,8 @@ export function createRoomRequests(deps: { db: Db; clock: Clock; labTz: string }
       return { items: rows.rows, total: Number(total.rows[0].count) };
     },
 
-    async getById(actor: Actor, id: string): R<RoomUseRequest> {
+    async getById(actor: Principal, id: string): R<RoomUseRequest> {
+      if (actor.role === "ADMIN") return fail("FORBIDDEN", "not allowed to view room use requests");
       const row = (await db.query<RoomUseRequest>(`${SELECT_REQUEST} WHERE r.id = $1`, [id])).rows[0];
       if (!row) return fail("NOT_FOUND", "room use request not found");
       if (
@@ -158,9 +161,9 @@ export function createRoomRequests(deps: { db: Db; clock: Clock; labTz: string }
       return ok({ ...row, logs: logs.rows });
     },
 
-    async create(actor: Actor, input: RoomUseCreateInput): R<RoomUseRequest> {
-      if (actor.role === "CUSTODIAN") {
-        return fail("FORBIDDEN", "custodians do not submit room use requests");
+    async create(actor: Principal, input: RoomUseCreateInput): R<RoomUseRequest> {
+      if (actor.role !== "STUDENT" && actor.role !== "INSTRUCTOR") {
+        return fail("FORBIDDEN", "only students and instructors can submit room use requests");
       }
       const purpose = input.purpose.trim();
       if (!purpose) return fail("VALIDATION_ERROR", "purpose is required");
@@ -196,22 +199,31 @@ export function createRoomRequests(deps: { db: Db; clock: Clock; labTz: string }
       const initialStatus: RoomRequestStatus =
         actor.role === "STUDENT" ? "PENDING_ENDORSEMENT" : "PENDING_CUSTODIAN_APPROVAL";
 
-      const inserted = (
-        await db.query<{ id: string }>(
-          `INSERT INTO room_use_requests
-             (lab_id, requester_id, endorser_id, request_date, start_time, end_time, purpose, status)
-           VALUES ($1, $2, $3, $4::date, $5::time, $6::time, $7, $8)
-           RETURNING id`,
-          [input.lab_id, actor.id, endorserId, input.request_date, input.start_time, input.end_time, purpose, initialStatus],
-        )
-      ).rows[0];
+      return tx(db, async (c) => {
+        const inserted = (
+          await c.query<{ id: string }>(
+            `INSERT INTO room_use_requests
+               (lab_id, requester_id, endorser_id, request_date, start_time, end_time, purpose, status)
+             VALUES ($1, $2, $3, $4::date, $5::time, $6::time, $7, $8)
+             RETURNING id`,
+            [input.lab_id, actor.id, endorserId, input.request_date, input.start_time, input.end_time, purpose, initialStatus],
+          )
+        ).rows[0];
 
-      const view = (await db.query<RoomUseRequest>(`${SELECT_REQUEST} WHERE r.id = $1`, [inserted.id])).rows[0];
-      return ok(view);
+        const view = (await c.query<RoomUseRequest>(`${SELECT_REQUEST} WHERE r.id = $1`, [inserted.id])).rows[0];
+        await recordAudit(c, actor, {
+          action: "ROOM_REQUEST_CREATED",
+          target_type: "room_use_request",
+          target_id: view.id,
+          target_label: `${view.room_name} ${view.request_date} ${view.start_time}-${view.end_time}`,
+          details: { from_status: null, to_status: view.status },
+        });
+        return ok(view);
+      });
     },
 
     async endorse(
-      actor: Actor,
+      actor: Principal,
       id: string,
       input: { decision: "ENDORSE" | "DECLINE"; remark?: string },
     ): R<RoomUseRequest> {
@@ -252,12 +264,19 @@ export function createRoomRequests(deps: { db: Db; clock: Clock; labTz: string }
         }
 
         const view = (await c.query<RoomUseRequest>(`${SELECT_REQUEST} WHERE r.id = $1`, [id])).rows[0];
+        await recordAudit(c, actor, {
+          action: "ROOM_REQUEST_ENDORSED",
+          target_type: "room_use_request",
+          target_id: id,
+          target_label: `${view.room_name} ${view.request_date} ${view.start_time}-${view.end_time}`,
+          details: { from_status: current.status, to_status: view.status },
+        });
         return ok(view);
       });
     },
 
     async review(
-      actor: Actor,
+      actor: Principal,
       id: string,
       input: { decision: "APPROVE" | "REJECT"; remark?: string },
     ): R<RoomUseRequest> {
@@ -291,6 +310,7 @@ export function createRoomRequests(deps: { db: Db; clock: Clock; labTz: string }
         }
 
         const now = clock.now();
+        let autoRejectedIds: string[] = [];
         if (input.decision === "REJECT") {
           await c.query(
             `UPDATE room_use_requests
@@ -311,7 +331,7 @@ export function createRoomRequests(deps: { db: Db; clock: Clock; labTz: string }
             [id, permissionCode, actor.id, remark, now],
           );
           // First approved request wins: auto-reject overlapping pending requests for the same lab & date.
-          await c.query(
+          const autoRej = await c.query<{ id: string }>(
             `UPDATE room_use_requests
              SET status = 'REJECTED',
                  custodian_id = $5,
@@ -322,17 +342,31 @@ export function createRoomRequests(deps: { db: Db; clock: Clock; labTz: string }
                AND request_date = $3::date
                AND status IN ('PENDING_ENDORSEMENT', 'PENDING_CUSTODIAN_APPROVAL')
                AND start_time < $4::time
-               AND end_time > $7::time`,
+               AND end_time > $7::time
+             RETURNING id`,
             [id, current.lab_id, current.request_date, current.end_time, actor.id, now, current.start_time],
           );
+          autoRejectedIds = autoRej.rows.map((r) => r.id);
         }
 
         const view = (await c.query<RoomUseRequest>(`${SELECT_REQUEST} WHERE r.id = $1`, [id])).rows[0];
+        await recordAudit(c, actor, {
+          action: "ROOM_REQUEST_REVIEWED",
+          target_type: "room_use_request",
+          target_id: id,
+          target_label: `${view.room_name} ${view.request_date} ${view.start_time}-${view.end_time}`,
+          details: {
+            from_status: current.status,
+            to_status: view.status,
+            ...(autoRejectedIds.length ? { auto_rejected_ids: autoRejectedIds } : {}),
+          },
+        });
         return ok(view);
       });
     },
 
-    async cancel(actor: Actor, id: string): R<RoomUseRequest> {
+    async cancel(actor: Principal, id: string): R<RoomUseRequest> {
+      if (actor.role === "ADMIN") return fail("FORBIDDEN", "your role cannot do this");
       return tx(db, async (c) => {
         const current = (
           await c.query<{
@@ -361,6 +395,13 @@ export function createRoomRequests(deps: { db: Db; clock: Clock; labTz: string }
           [id, clock.now()],
         );
         const view = (await c.query<RoomUseRequest>(`${SELECT_REQUEST} WHERE r.id = $1`, [id])).rows[0];
+        await recordAudit(c, actor, {
+          action: "ROOM_REQUEST_CANCELLED",
+          target_type: "room_use_request",
+          target_id: id,
+          target_label: `${view.room_name} ${view.request_date} ${view.start_time}-${view.end_time}`,
+          details: { from_status: current.status, to_status: view.status },
+        });
         return ok(view);
       });
     },

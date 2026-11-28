@@ -1,7 +1,9 @@
+import { recordAudit } from "../audit/record.js";
 import type { Conn, Db } from "../db/pool.js";
 import { tx } from "../db/tx.js";
 import type { Principal } from "../shared/principal.js";
 import { fail, ok, type Failure, type Result } from "../shared/result.js";
+import { scheduleLabel } from "./schedules.js";
 import type { RosterStudent } from "./types.js";
 
 type R<T> = Promise<Result<T, Failure>>;
@@ -62,7 +64,27 @@ export function createRosters(db: Db) {
       return tx(db, async (c) => {
         const checked = await checkRoster(c, userIds);
         if (!checked.ok) return checked;
+        const prevRows = (await c.query<{ user_id: string }>("SELECT user_id FROM class_enrollments WHERE schedule_id = $1", [scheduleId])).rows;
+        const prevSet = new Set(prevRows.map((r) => r.user_id));
+        const nextSet = new Set(checked.value);
+        const added = checked.value.filter((id) => !prevSet.has(id)).sort();
+        const removed = [...prevSet].filter((id) => !nextSet.has(id)).sort();
         await setRoster(c, scheduleId, checked.value);
+        const schedInfo = (
+          await c.query<{ subject_code: string; section: string; day_of_week: number; start_time: string }>(
+            `SELECT sj.code AS subject_code, sc.name AS section, cs.day_of_week, cs.start_time::text AS start_time
+             FROM class_schedules cs JOIN subjects sj ON sj.id = cs.subject_id JOIN sections sc ON sc.id = cs.section_id
+             WHERE cs.id = $1`,
+            [scheduleId],
+          )
+        ).rows[0];
+        await recordAudit(c, who, {
+          action: "ROSTER_REPLACED",
+          target_type: "schedule",
+          target_id: scheduleId,
+          target_label: schedInfo ? scheduleLabel(schedInfo) : null,
+          details: { added, removed },
+        });
         return ok(await read(scheduleId, c)); // the pool cannot see this transaction's uncommitted rows
       });
     },
