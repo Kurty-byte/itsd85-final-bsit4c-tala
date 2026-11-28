@@ -95,6 +95,8 @@ interface SidebarContentProps {
   onOpenAccount: () => void;
   onLogout: () => void;
   onNavigate?: () => void;
+  /** Desktop rail only: when collapsed, the logo doubles as the expand button. */
+  onExpand?: () => void;
 }
 
 const SidebarBody: React.FC<SidebarContentProps> = ({
@@ -107,6 +109,7 @@ const SidebarBody: React.FC<SidebarContentProps> = ({
   onOpenAccount,
   onLogout,
   onNavigate,
+  onExpand,
 }) => (
   <>
     {/* Brand Header */}
@@ -116,7 +119,32 @@ const SidebarBody: React.FC<SidebarContentProps> = ({
         collapsed ? 'justify-center px-2' : 'px-5 gap-3',
       )}
     >
-      <img src="/logo.png" alt="Tala logo" className="size-9 rounded-xl object-contain shadow-xs shrink-0" />
+      {collapsed && onExpand ? (
+        <Tooltip>
+          <TooltipTrigger
+            render={
+              <button
+                type="button"
+                onClick={onExpand}
+                aria-label="Expand sidebar"
+                className="group relative size-9 shrink-0 rounded-xl cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-action/40"
+              />
+            }
+          >
+            <img
+              src="/logo.png"
+              alt=""
+              className="size-9 rounded-xl object-contain shadow-xs transition-opacity duration-150 group-hover:opacity-0 group-focus-visible:opacity-0"
+            />
+            <span className="absolute inset-0 flex items-center justify-center rounded-xl border border-hairline bg-surface-low text-ink opacity-0 transition-opacity duration-150 group-hover:opacity-100 group-focus-visible:opacity-100">
+              <PanelLeftOpen className="size-4" />
+            </span>
+          </TooltipTrigger>
+          <TooltipContent side="right">Expand sidebar</TooltipContent>
+        </Tooltip>
+      ) : (
+        <img src="/logo.png" alt="Tala logo" className="size-9 rounded-xl object-contain shadow-xs shrink-0" />
+      )}
       {!collapsed && (
         <div className="leading-tight min-w-0">
           <div className="font-display font-bold text-sm text-ink tracking-tight flex items-center gap-1.5">
@@ -410,6 +438,7 @@ const SidebarShell: React.FC<DesktopSidebarLayoutProps> = ({
           currentUser={currentUser}
           onOpenAccount={() => setAccountOpen(true)}
           onLogout={handleLogout}
+          onExpand={toggleCollapsed}
         />
       </aside>
 
@@ -458,28 +487,28 @@ const SidebarShell: React.FC<DesktopSidebarLayoutProps> = ({
               <Menu className="size-5" />
             </Button>
 
-            {/* Desktop Sidebar Collapse Toggle */}
-            <Tooltip>
-              <TooltipTrigger
-                render={
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="icon-sm"
-                    aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
-                    onClick={toggleCollapsed}
-                    className="hidden lg:inline-flex text-ink-muted hover:text-ink hover:bg-surface-low rounded-lg shrink-0"
-                  />
-                }
-              >
-                {collapsed ? <PanelLeftOpen className="size-4" /> : <PanelLeftClose className="size-4" />}
-              </TooltipTrigger>
-              <TooltipContent side="bottom">
-                {collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
-              </TooltipContent>
-            </Tooltip>
+            {/* Desktop Sidebar Collapse Toggle: only while expanded; collapsed, the rail's logo expands it */}
+            {!collapsed && (
+              <Tooltip>
+                <TooltipTrigger
+                  render={
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="icon-sm"
+                      aria-label="Collapse sidebar"
+                      onClick={toggleCollapsed}
+                      className="hidden lg:inline-flex text-ink-muted hover:text-ink hover:bg-surface-low rounded-lg shrink-0"
+                    />
+                  }
+                >
+                  <PanelLeftClose className="size-4" />
+                </TooltipTrigger>
+                <TooltipContent side="bottom">Collapse sidebar</TooltipContent>
+              </Tooltip>
+            )}
 
-            <Separator orientation="vertical" className="h-5 bg-hairline hidden sm:block" />
+            <Separator orientation="vertical" className={cn('h-5 bg-hairline hidden sm:block', collapsed && 'lg:hidden')} />
 
             {/* Role-specific Header Context */}
             {role === 'CUSTODIAN' ? (

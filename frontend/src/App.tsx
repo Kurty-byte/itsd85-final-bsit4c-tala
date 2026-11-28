@@ -52,10 +52,12 @@ function RequireRole({ role, children }: { role: Role; children: ReactElement })
   return children;
 }
 
-function ResponsiveToaster() {
-  const [isMobile, setIsMobile] = useState(
-    () => typeof window !== 'undefined' && window.matchMedia('(max-width: 639px)').matches,
-  );
+// Clears the student bottom tab bar (same space main-content reserves in StudentMobileLayout).
+const ABOVE_BOTTOM_NAV = { bottom: 'calc(5.5rem + env(safe-area-inset-bottom))' };
+
+// Colored by type so a finished action is hard to miss: top center on desktop, just above the bottom nav on phones.
+function AppToaster() {
+  const [isMobile, setIsMobile] = useState(() => window.matchMedia('(max-width: 639px)').matches);
 
   useEffect(() => {
     const mq = window.matchMedia('(max-width: 639px)');
@@ -64,7 +66,11 @@ function ResponsiveToaster() {
     return () => mq.removeEventListener('change', onChange);
   }, []);
 
-  return <Toaster position={isMobile ? 'top-center' : 'bottom-right'} richColors />;
+  return isMobile ? (
+    <Toaster position="bottom-center" offset={ABOVE_BOTTOM_NAV} mobileOffset={ABOVE_BOTTOM_NAV} richColors closeButton />
+  ) : (
+    <Toaster position="top-center" richColors closeButton />
+  );
 }
 
 export default function App() {
@@ -125,7 +131,7 @@ export default function App() {
           <Route path="*" element={<Navigate to="/login" replace />} />
         </Routes>
       </BrowserRouter>
-      <ResponsiveToaster />
+      <AppToaster />
     </TooltipProvider>
   );
 }
