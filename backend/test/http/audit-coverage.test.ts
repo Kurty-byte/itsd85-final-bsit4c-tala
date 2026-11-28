@@ -33,6 +33,7 @@ const AUDITED: Record<string, AuditAction[]> = {
   "DELETE /api/v1/laboratories/:id": ["LAB_DELETED"],
   "POST /api/v1/laboratories/import": ["LABS_IMPORTED"],
   "POST /api/v1/workstations": ["WORKSTATION_CREATED"],
+  "POST /api/v1/workstations/batch": ["WORKSTATION_CREATED"],
   "PATCH /api/v1/workstations/:id": ["WORKSTATION_UPDATED", "QR_ROTATED"],
   "DELETE /api/v1/workstations/:id": ["WORKSTATION_DELETED"],
   "POST /api/v1/workstations/bulk-rotate": ["QR_ROTATED"],

@@ -119,6 +119,23 @@ describe("facilities: laboratories, workstations, schedules, rosters", { skip: d
       assert.equal(adm.total, 4);
     });
 
+    test("createMany adds a numbered range with unique tokens, all or nothing on any taken number", async () => {
+      const r = await w.facilities.workstations.createMany(custodian(), { lab_id: w.ids.lab, start: 10, count: 5 });
+      assert.ok(r.ok);
+      assert.deepEqual(r.value.items.map((p) => p.pc_number), [10, 11, 12, 13, 14]);
+      assert.equal(new Set(r.value.items.map((p) => p.qr_token)).size, 5);
+      const audits = await db.query("SELECT count(*)::int AS n FROM audit_logs WHERE action = 'WORKSTATION_CREATED'");
+      assert.equal(audits.rows[0].n, 5);
+
+      // World has PCs 1-3: a range overlapping PC 3 and PC 10 adds nothing and names both.
+      const clash = await w.facilities.workstations.createMany(custodian(), { lab_id: w.ids.lab, start: 3, count: 8 });
+      assert.ok(!clash.ok);
+      assert.equal(clash.error.code, "PC_NUMBER_TAKEN");
+      assert.deepEqual(clash.error.details, { taken: [3, 10] });
+      const total = (await db.query("SELECT count(*)::int AS n FROM workstations WHERE lab_id = $1", [w.ids.lab])).rows[0].n;
+      assert.equal(total, 8);
+    });
+
     test("patch: maintenance, renumber, rotate the QR (old token stops working)", async () => {
       const pc = w.pcs[0];
       const rotated = await w.facilities.workstations.update(custodian(), pc.id, { regenerate_qr: true, pc_number: 7, status: "MAINTENANCE" });

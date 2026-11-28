@@ -315,8 +315,11 @@ export const useBulkSessions = () =>
     keys.absences,
   );
 
-export const useCreateWorkstation = () =>
-  useInvalidating((v: { lab_id: string; pc_number: number }) => api<Workstation>('POST', '/api/v1/workstations', v), keys.workstations);
+export const useCreateWorkstations = () =>
+  useInvalidating(
+    (v: { lab_id: string; start: number; count: number }) => api<{ items: Workstation[] }>('POST', '/api/v1/workstations/batch', v),
+    keys.workstations,
+  );
 
 export const useUpdateWorkstation = () =>
   useInvalidating(

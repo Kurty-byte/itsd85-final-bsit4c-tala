@@ -21,6 +21,45 @@ export function createWorkstations({ db, events }: { db: Db; events: Events }) {
       payload: { id: w.id, lab_id: w.lab_id, pc_number: w.pc_number, status: w.status, ...(extra?.qr_rotated ? { qr_rotated: true } : {}) },
     });
 
+  /** Adds PCs start..start+count-1 to one lab, each with its own QR token. All or nothing: any taken number fails the batch. */
+  async function createMany(who: Principal, input: { lab_id: string; start: number; count: number }): Promise<Result<{ items: Workstation[] }, Failure>> {
+    const numbers = Array.from({ length: input.count }, (_, i) => input.start + i);
+    try {
+      const result = await tx(db, async (c) => {
+        const lab = (await c.query<{ room_name: string }>("SELECT room_name FROM laboratories WHERE id = $1", [input.lab_id])).rows[0];
+        if (!lab) return fail("NOT_FOUND", "laboratory not found");
+        const taken = (
+          await c.query<{ pc_number: number }>("SELECT pc_number FROM workstations WHERE lab_id = $1 AND pc_number = ANY($2::int[]) ORDER BY pc_number", [input.lab_id, numbers])
+        ).rows.map((r) => r.pc_number);
+        if (taken.length) return fail("PC_NUMBER_TAKEN", `PC number${taken.length > 1 ? "s" : ""} ${taken.join(", ")} already exist${taken.length > 1 ? "" : "s"} in this laboratory`, { taken });
+        const { rows } = await c.query<Workstation & { qr_token: string }>(
+          `INSERT INTO workstations (lab_id, pc_number, qr_token)
+           SELECT $1, n, t FROM unnest($2::int[], $3::text[]) AS v(n, t)
+           RETURNING id, lab_id, pc_number, status, qr_token`,
+          [input.lab_id, numbers, numbers.map(() => newToken())],
+        );
+        rows.sort((a, b) => a.pc_number - b.pc_number);
+        for (const w of rows) {
+          await recordAudit(c, who, {
+            action: "WORKSTATION_CREATED",
+            target_type: "workstation",
+            target_id: w.id,
+            target_label: `${lab.room_name} · PC ${w.pc_number}`,
+            details: { after: { pc_number: w.pc_number, status: w.status } },
+          });
+        }
+        return ok(rows);
+      });
+      if (!result.ok) return result;
+      result.value.forEach((w) => announce(w));
+      return ok({ items: result.value.map((w) => publicShape(w, true)) });
+    } catch (err) {
+      // A concurrent add can still win the unique index between the check and the insert.
+      if (isUniqueViolation(err)) return fail("PC_NUMBER_TAKEN", "one of these PC numbers was just added in this laboratory; refresh and try again");
+      throw err;
+    }
+  }
+
   return {
     async list(f: { lab_id?: string; status?: string; principal: Principal; limit: number; offset: number }) {
       if (f.principal.role === "ADMIN") return { items: [], total: 0 };
@@ -54,30 +93,11 @@ export function createWorkstations({ db, events }: { db: Db; events: Events }) {
     },
 
     async create(who: Principal, input: { lab_id: string; pc_number: number }): Promise<Result<Workstation, Failure>> {
-      try {
-        const result = await tx(db, async (c) => {
-          const { rows } = await c.query<Workstation & { qr_token: string }>(
-            "INSERT INTO workstations (lab_id, pc_number, qr_token) VALUES ($1, $2, $3) RETURNING id, lab_id, pc_number, status, qr_token",
-            [input.lab_id, input.pc_number, newToken()],
-          );
-          const room = (await c.query<{ room_name: string }>("SELECT room_name FROM laboratories WHERE id = $1", [input.lab_id])).rows[0]?.room_name ?? input.lab_id;
-          await recordAudit(c, who, {
-            action: "WORKSTATION_CREATED",
-            target_type: "workstation",
-            target_id: rows[0].id,
-            target_label: `${room} · PC ${rows[0].pc_number}`,
-            details: { after: { pc_number: rows[0].pc_number, status: rows[0].status } },
-          });
-          return ok(rows[0]);
-        });
-        if (result.ok) announce(result.value);
-        return result.ok ? ok(publicShape(result.value, true)) : result;
-      } catch (err) {
-        if (isUniqueViolation(err)) return fail("PC_NUMBER_TAKEN", "pc_number already exists in this laboratory");
-        if ((err as { code?: string }).code === "23503") return fail("NOT_FOUND", "laboratory not found");
-        throw err;
-      }
+      const r = await createMany(who, { lab_id: input.lab_id, start: input.pc_number, count: 1 });
+      return r.ok ? ok(r.value.items[0]) : r;
     },
+
+    createMany,
 
     async update(who: Principal, id: string, patch: WorkstationPatch): Promise<Result<Workstation, Failure>> {
       try {
