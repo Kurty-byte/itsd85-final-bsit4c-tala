@@ -1,4 +1,4 @@
-export type Role = "STUDENT" | "INSTRUCTOR" | "CUSTODIAN";
+export type Role = "STUDENT" | "INSTRUCTOR" | "CUSTODIAN" | "ADMIN";
 
 /** The authenticated caller, loaded from the database on every request. */
 export interface Principal {
