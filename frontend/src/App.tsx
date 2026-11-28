@@ -19,6 +19,7 @@ import { AdminHealthPage } from './pages/admin/AdminHealthPage';
 import { AdminAccountsPage } from './pages/admin/AdminAccountsPage';
 import { AdminAuditLogPage } from './pages/admin/AdminAuditLogPage';
 import { AdminSemestersPage } from './pages/admin/AdminSemestersPage';
+import { AdminBackupsPage } from './pages/admin/AdminBackupsPage';
 import { InstructorLiveMapPage } from './pages/instructor/InstructorLiveMapPage';
 import { InstructorAnomaliesPage } from './pages/instructor/InstructorAnomaliesPage';
 import { InstructorLogsPage } from './pages/instructor/InstructorLogsPage';
@@ -112,6 +113,7 @@ export default function App() {
             <Route path="audit" element={<AdminAuditLogPage />} />
             <Route path="accounts" element={<AdminAccountsPage />} />
             <Route path="semesters" element={<AdminSemestersPage />} />
+            <Route path="backups" element={<AdminBackupsPage />} />
           </Route>
 
           {/* Fallback & Root Navigation */}

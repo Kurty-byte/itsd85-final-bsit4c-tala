@@ -1,6 +1,6 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type {
-  AbsenceReport, AttendanceResult, AttendanceSheet, AuditAction, AuditActor, AuditLogRow, AuditTargetType,
+  AbsenceReport, AttendanceResult, AttendanceSheet, AuditAction, AuditActor, AuditLogRow, AuditTargetType, BackupItem, BackupsResponse,
   EnrollmentBatchCreateResponse, EnrollmentBatchDetail, EnrollmentBatchStatus, EnrollmentBatchSummary,
   EnrollSchedulesResult, Kiosk, Laboratory, LabGeofence, Page, PcStatus, PublicUser, ResolveStudentsResult,
   Role, RoomRequestStatus, RoomUseCreateInput, RoomUseOptions, RoomUseRequest,
@@ -576,6 +576,30 @@ export function useSystemStatus() {
     queryFn: () => api<SystemStatus>('GET', '/api/v1/admin/system'),
     refetchInterval: 15_000,
   });
+}
+
+export function useBackups() {
+  return useQuery({
+    queryKey: ['admin', 'backups'],
+    queryFn: () => api<BackupsResponse>('GET', '/api/v1/admin/backups'),
+    refetchInterval: 30_000,
+  });
+}
+
+export function useCreateBackup() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: () => api<BackupItem>('POST', '/api/v1/admin/backups'),
+    onSettled: () => {
+      void qc.invalidateQueries({ queryKey: ['admin', 'backups'] });
+      void qc.invalidateQueries({ queryKey: ['admin', 'system'] });
+    },
+  });
+}
+
+/** fetch with the Bearer token: a plain <a href> would not send it. */
+export function downloadBackup(name: string): Promise<Blob> {
+  return apiBlob(`/api/v1/admin/backups/${encodeURIComponent(name)}/download`);
 }
 
 export async function downloadAuditCsv(filters: Omit<AuditFilters, 'limit' | 'offset'>): Promise<Blob> {

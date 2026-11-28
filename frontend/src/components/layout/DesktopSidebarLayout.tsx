@@ -25,6 +25,7 @@ import {
   ScrollText,
   UserCog,
   CalendarRange,
+  DatabaseBackup,
 } from 'lucide-react';
 import { cn } from '../../lib/utils';
 import { AccountSecurityModal } from '@/components/app/account-security-modal';
@@ -726,6 +727,7 @@ export const AdminLayout: React.FC = () => {
       items: [
         { to: '/admin/accounts', label: 'Accounts', icon: UserCog },
         { to: '/admin/semesters', label: 'Semesters', icon: CalendarRange },
+        { to: '/admin/backups', label: 'Backups', icon: DatabaseBackup },
       ],
     },
   ];
