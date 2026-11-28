@@ -5,7 +5,9 @@ import mqtt from "mqtt";
 import { acks, shortName, type Ack, type Attendance } from "../../attendance/index.js";
 import type { Identity, PublicUser } from "../../identity/index.js";
 import type { KioskPresence } from "../../shared/kiosk-presence.js";
+import type { Principal } from "../../shared/principal.js";
 import type { Result, Failure } from "../../shared/result.js";
+import type { SystemStatus } from "../../shared/system-status.js";
 import type { ArmedEnroll, EnrollResult, Hub, KioskMode } from "../ws/plugin.js";
 
 const TAP_TOPIC_FILTER = "tala/kiosk/+/tap";
@@ -38,6 +40,7 @@ export interface MqttPluginOptions {
   identity: Identity;
   hub: Hub;
   presence: KioskPresence;
+  status?: SystemStatus;
   upsertKiosk: (kioskId: string) => Promise<{ kiosk_id: string; name: string; lab_id: string | null }>;
   /** All registered kiosks in `kiosks`: reset to ATTENDANCE on every broker connect. */
   kioskIds: () => Promise<string[]>;
@@ -54,7 +57,7 @@ export interface EnrollAck {
 export interface EnrollDeps {
   findOwner(rawUid: string): Promise<{ id: string; f_name: string; l_name: string; full_name: string } | null>;
   getUser(id: string): Promise<PublicUser | null>;
-  bindRfid(id: string, rawUid: string): Promise<Result<PublicUser, Failure>>;
+  bindRfid(by: Principal, id: string, rawUid: string): Promise<Result<PublicUser, Failure>>;
   getArmed(kioskId: string): ArmedEnroll | undefined;
   read(kioskId: string, rawUid: string, recordedAtMs: number, owner: { id: string; full_name: string } | null): "UID_SENT" | "ALREADY_BOUND" | "NOT_LISTENING";
   sendCardTapped(kioskId: string, rawUid: string, recordedAtMs: number, owner: { id: string; full_name: string } | null): void;
@@ -122,7 +125,7 @@ export async function handleEnrollMessage(deps: EnrollDeps, topic: string, paylo
       return { topic: replyTopic, ack: enrollAck("CONFIRM_REPLACE", "HAS CARD ALREADY", "CONFIRM SCREEN", "SHORT_SINGLE", shortName(target)) };
     }
 
-    const bound = await deps.bindRfid(target.id, data.rfid_uid);
+    const bound = await deps.bindRfid(armed.by, target.id, data.rfid_uid);
     if (!bound.ok) {
       return { topic: replyTopic, ack: enrollAck("ALREADY_BOUND", "ENROLL FAILED", bound.error.code === "CARD_TAKEN" ? "CARD TAKEN" : "TRY AGAIN", "TRIPLE") };
     }
@@ -199,12 +202,12 @@ export async function handleTapMessage(attendance: Attendance, topic: string, pa
   return { topic: ackTopic, ack };
 }
 
-export const mqttPlugin: FastifyPluginAsync<MqttPluginOptions> = async (app, { url, clientId, username, password, attendance, identity, hub, presence, upsertKiosk, kioskIds }) => {
+export const mqttPlugin: FastifyPluginAsync<MqttPluginOptions> = async (app, { url, clientId, username, password, attendance, identity, hub, presence, status, upsertKiosk, kioskIds }) => {
   const client = mqtt.connect(url, { clientId, username, password });
   const enroll: EnrollDeps = {
     findOwner: (uid) => identity.users.findByRfid(uid),
     getUser: (id) => identity.users.getUser(id),
-    bindRfid: (id, uid) => identity.users.bindRfid(id, uid),
+    bindRfid: (by, id, uid) => identity.users.bindRfid(by, id, uid),
     getArmed: (kioskId) => hub.getArmed(kioskId),
     read: (...a) => hub.enrollRead(...a),
     sendCardTapped: (...a) => hub.sendCardTapped(...a),
@@ -223,6 +226,7 @@ export const mqttPlugin: FastifyPluginAsync<MqttPluginOptions> = async (app, { u
   hub.setModeListener((kioskId, m) => void publishMode(kioskId, m));
 
   client.on("connect", () => {
+    status?.setMqtt(true);
     app.log.info(`MQTT connected to ${url}`);
     for (const filter of [TAP_TOPIC_FILTER, ENROLL_TOPIC_FILTER, STATUS_TOPIC_FILTER]) {
       client.subscribe(filter, { qos: 1 }, (err) => {
@@ -236,6 +240,8 @@ export const mqttPlugin: FastifyPluginAsync<MqttPluginOptions> = async (app, { u
       .catch((err) => app.log.error(err, "mode reset failed"));
   });
 
+  client.on("close", () => status?.setMqtt(false));
+  client.on("offline", () => status?.setMqtt(false));
   client.on("error", (err) => app.log.error(err, "MQTT error"));
   client.on("reconnect", () => app.log.warn("MQTT reconnecting..."));
 

@@ -42,7 +42,7 @@ export const enrollmentBatchRoutes: FastifyPluginAsync<{ services: Services }> =
     async (req, reply) =>
       respond(
         reply,
-        await batches.create(req.principal.id, {
+        await batches.create(req.principal, {
           csv: req.body.csv,
           name: req.body.name,
           scheduleIds: req.body.schedule_ids,
@@ -60,18 +60,18 @@ export const enrollmentBatchRoutes: FastifyPluginAsync<{ services: Services }> =
   app.patch<{ Params: Static<typeof IdParams>; Body: Static<typeof PatchBody> }>(
     "/api/v1/enrollment-batches/:id",
     { ...custodian, schema: { params: IdParams, body: PatchBody } },
-    async (req, reply) => respond(reply, await batches.update(req.params.id, req.body)),
+    async (req, reply) => respond(reply, await batches.update(req.principal, req.params.id, req.body)),
   );
 
   app.delete<{ Params: Static<typeof IdParams> }>(
     "/api/v1/enrollment-batches/:id",
     { ...custodian, schema: { params: IdParams } },
-    async (req, reply) => respond(reply, await batches.remove(req.params.id), 204),
+    async (req, reply) => respond(reply, await batches.remove(req.principal, req.params.id), 204),
   );
 
   app.post<{ Params: Static<typeof IdParams>; Body: Static<typeof EnrollSchedulesBody> }>(
     "/api/v1/enrollment-batches/:id/enroll-schedules",
     { ...custodian, schema: { params: IdParams, body: EnrollSchedulesBody } },
-    async (req, reply) => respond(reply, await batches.enrollSchedules(req.params.id, req.body.schedule_ids)),
+    async (req, reply) => respond(reply, await batches.enrollSchedules(req.principal, req.params.id, req.body.schedule_ids)),
   );
 };

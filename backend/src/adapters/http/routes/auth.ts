@@ -27,6 +27,6 @@ export const authRoutes: FastifyPluginAsync<{ services: Services }> = async (app
   app.post<{ Body: Static<typeof ChangePassword> }>(
     "/api/v1/auth/change-password",
     { schema: { body: ChangePassword }, preHandler: app.authenticate, config: { allowPasswordChange: true } },
-    async (req, reply) => respond(reply, await identity.changePassword(req.principal.id, req.body.current_password, req.body.new_password), 204),
+    async (req, reply) => respond(reply, await identity.changePassword(req.principal, req.body.current_password, req.body.new_password), 204),
   );
 };

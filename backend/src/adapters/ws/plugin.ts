@@ -5,7 +5,7 @@ import type { FastifyPluginAsync } from "fastify";
 import type { WebSocket } from "ws";
 import { systemClock, type Clock } from "../../shared/clock.js";
 import type { Events, LiveEvent } from "../../shared/events.js";
-import type { Role } from "../../shared/principal.js";
+import type { Principal } from "../../shared/principal.js";
 
 const HEARTBEAT_MS = 30_000;
 export const ENROLL_LISTEN_MS = 60_000;
@@ -37,6 +37,7 @@ export type EnrollResult = "UID_SENT" | "BOUND" | "ALREADY_BOUND" | "CONFIRM_REP
 export type KioskMode = { mode: "ENROLL"; untilMs: number } | { mode: "ATTENDANCE" };
 
 export interface ArmedEnroll {
+  by: Principal;
   mode: "SINGLE" | "BULK";
   targetUserId?: string;
   replace?: boolean;
@@ -44,7 +45,7 @@ export interface ArmedEnroll {
 
 interface Client {
   socket: WebSocket;
-  role: Role;
+  principal: Principal;
   alive: boolean;
   /** Custodian sockets only: the kiosk this socket put in ENROLL mode. */
   listening?: string;
@@ -65,7 +66,7 @@ export function createHub(opts: HubOptions = {}) {
   const bulkMs = opts.bulkEnrollListenMs ?? BULK_ENROLL_LISTEN_MS;
   const clock = opts.clock ?? systemClock;
   const isKnownKiosk = opts.isKnownKiosk ?? (async () => true);
-  const armed = new Map<string, { client: Client; mode: "SINGLE" | "BULK"; targetUserId?: string; replace?: boolean; timer: NodeJS.Timeout }>();
+  const armed = new Map<string, { client: Client; by: Principal; mode: "SINGLE" | "BULK"; targetUserId?: string; replace?: boolean; timer: NodeJS.Timeout }>();
   let modeListener: (kioskId: string, m: KioskMode) => void = () => {};
 
   const send = (c: Client, e: LiveEvent | CardTapped | EnrollmentBound) => {
@@ -97,6 +98,7 @@ export function createHub(opts: HubOptions = {}) {
     const untilMs = clock.now().getTime() + timeoutMs;
     armed.set(kioskId, {
       client: c,
+      by: cfg.by,
       mode: cfg.mode,
       targetUserId: cfg.targetUserId,
       replace: cfg.replace,
@@ -114,8 +116,9 @@ export function createHub(opts: HubOptions = {}) {
 
   return {
     events,
-    add(socket: WebSocket, role: Role) {
-      const client: Client = { socket, role, alive: true };
+    clientCount: () => clients.size,
+    add(socket: WebSocket, principal: Principal) {
+      const client: Client = { socket, principal, alive: true };
       clients.add(client);
       socket.on("pong", () => (client.alive = true));
       socket.on("close", () => {
@@ -130,11 +133,12 @@ export function createHub(opts: HubOptions = {}) {
         } catch {
           return;
         }
-        if (client.role !== "CUSTODIAN" || !Value.Check(ClientMessage, msg)) return; // anything else is ignored
+        if (client.principal.role !== "CUSTODIAN" || !Value.Check(ClientMessage, msg)) return; // anything else is ignored
         if (!msg.payload.enabled) return stopListening(client);
         const known = await isKnownKiosk(msg.payload.kiosk_id).catch(() => false);
         if (known && clients.has(client)) {
           arm(client, msg.payload.kiosk_id, {
+            by: client.principal,
             mode: msg.payload.mode ?? "SINGLE",
             targetUserId: msg.payload.target_user_id,
             replace: msg.payload.replace,
@@ -148,7 +152,7 @@ export function createHub(opts: HubOptions = {}) {
     },
     getArmed(kioskId: string): ArmedEnroll | undefined {
       const a = armed.get(kioskId);
-      return a ? { mode: a.mode, targetUserId: a.targetUserId, replace: a.replace } : undefined;
+      return a ? { by: a.by, mode: a.mode, targetUserId: a.targetUserId, replace: a.replace } : undefined;
     },
     /** Resets the inactivity timer for BULK mode and republishes `/mode` with the refreshed `until_ms`. */
     slideTimer(kioskId: string) {
@@ -211,11 +215,11 @@ export const wsPlugin: FastifyPluginAsync<{ hub: Hub }> = async (app, { hub }) =
         const principal = req.query.token ? await app.principalFromToken(req.query.token) : null;
         if (!principal) return reply.code(401).send({ error: { code: "UNAUTHENTICATED", message: "missing, invalid or expired token" } });
         if (principal.mustChangePassword) return reply.code(403).send({ error: { code: "PASSWORD_CHANGE_REQUIRED", message: "change your temporary password first" } });
-        if (principal.role === "STUDENT") return reply.code(403).send({ error: { code: "FORBIDDEN", message: "your role cannot do this" } });
+        if (principal.role !== "INSTRUCTOR" && principal.role !== "CUSTODIAN") return reply.code(403).send({ error: { code: "FORBIDDEN", message: "your role cannot do this" } });
         req.principal = principal;
       },
     },
-    (socket, req) => hub.add(socket, req.principal.role),
+    (socket, req) => hub.add(socket, req.principal),
   );
 
   const timer = setInterval(() => hub.heartbeat(), HEARTBEAT_MS);

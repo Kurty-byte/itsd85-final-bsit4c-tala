@@ -71,9 +71,11 @@ const ACTION_ROLES: Record<Static<typeof ActionBody>["action"], Role[]> = {
 };
 
 export const attendanceSessionRoutes: FastifyPluginAsync<{ services: Services }> = async (app, { services: { attendance } }) => {
+  const nonAdmin = app.requireRole("STUDENT", "INSTRUCTOR", "CUSTODIAN");
+
   app.get<{ Querystring: Static<typeof ListQuery> }>(
     "/api/v1/attendance-sessions",
-    { preHandler: app.authenticate, schema: { querystring: ListQuery } },
+    { preHandler: nonAdmin, schema: { querystring: ListQuery } },
     async (req, reply) => {
       const { export: exportAs, limit, offset, ...filters } = req.query;
       if (exportAs === "csv") {
@@ -102,7 +104,7 @@ export const attendanceSessionRoutes: FastifyPluginAsync<{ services: Services }>
       ),
   );
 
-  app.post<{ Body: Static<typeof BulkBody> }>("/api/v1/attendance-sessions/bulk", { preHandler: app.authenticate, schema: { body: BulkBody } }, async (req, reply) => {
+  app.post<{ Body: Static<typeof BulkBody> }>("/api/v1/attendance-sessions/bulk", { preHandler: nonAdmin, schema: { body: BulkBody } }, async (req, reply) => {
     const { action, ids, review_status, result } = req.body;
     if (!ACTION_ROLES[action].includes(req.principal.role)) return sendFailure(reply, { code: "FORBIDDEN", message: "your role cannot do this action" });
     if (action === "instructor_review" && !review_status) return sendFailure(reply, { code: "BAD_REQUEST", message: "instructor_review needs review_status" });
@@ -113,7 +115,7 @@ export const attendanceSessionRoutes: FastifyPluginAsync<{ services: Services }>
 
   app.patch<{ Params: Static<typeof IdParams>; Body: Static<typeof ActionBody> }>(
     "/api/v1/attendance-sessions/:id",
-    { preHandler: app.authenticate, schema: { params: IdParams, body: ActionBody } },
+    { preHandler: nonAdmin, schema: { params: IdParams, body: ActionBody } },
     async (req, reply) => {
       const who = req.principal;
       const b = req.body;
