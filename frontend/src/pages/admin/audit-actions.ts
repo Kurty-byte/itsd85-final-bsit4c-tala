@@ -7,7 +7,8 @@ export type AuditCategoryId =
   | 'facilities'
   | 'academics'
   | 'requests'
-  | 'attendance';
+  | 'attendance'
+  | 'backups';
 
 export type AuditActionTone = 'neutral' | 'positive' | 'warning' | 'danger';
 
@@ -73,6 +74,10 @@ export const AUDIT_ACTION_META: Record<AuditAction, AuditActionMeta> = {
 
   SESSION_REVIEWED: { label: 'Unverified exit reviewed', category: 'attendance', tone: 'warning' },
   RESULT_OVERRIDDEN: { label: 'Attendance result overridden', category: 'attendance', tone: 'warning' },
+
+  BACKUP_CREATED: { label: 'Backup created', category: 'backups', tone: 'positive' },
+  BACKUP_DOWNLOADED: { label: 'Backup downloaded', category: 'backups', tone: 'warning' },
+  RESTORE_PERFORMED: { label: 'Database restored', category: 'backups', tone: 'danger' },
 };
 
 export interface AuditCategory {
@@ -89,6 +94,7 @@ const CATEGORY_DEFS: { id: AuditCategoryId; label: string }[] = [
   { id: 'academics', label: 'Academics & Schedules' },
   { id: 'requests', label: 'Room Requests' },
   { id: 'attendance', label: 'Attendance Overrides' },
+  { id: 'backups', label: 'Backups & Restore' },
 ];
 
 export const AUDIT_CATEGORIES: AuditCategory[] = CATEGORY_DEFS.map((cat) => ({
@@ -149,6 +155,7 @@ export const AUDIT_TARGET_TYPES: { value: AuditTargetType; label: string }[] = [
   { value: 'enrollment_batch', label: 'Enrollment Batch' },
   { value: 'room_use_request', label: 'Room Request' },
   { value: 'attendance_session', label: 'Session' },
+  { value: 'backup', label: 'Backup' },
 ];
 
 export const AUDIT_TARGET_LABEL: Record<AuditTargetType, string> = Object.fromEntries(

@@ -59,6 +59,7 @@ const AUDITED: Record<string, AuditAction[]> = {
   "POST /api/v1/room-use-requests/:id/cancel": ["ROOM_REQUEST_CANCELLED"],
   "PATCH /api/v1/attendance-sessions/:id": ["SESSION_REVIEWED", "RESULT_OVERRIDDEN"],
   "POST /api/v1/attendance-sessions/bulk": ["SESSION_REVIEWED", "RESULT_OVERRIDDEN"],
+  "POST /api/v1/admin/backups": ["BACKUP_CREATED"],
 };
 
 const EXEMPT: Record<string, string> = {

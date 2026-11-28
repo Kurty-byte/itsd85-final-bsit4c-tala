@@ -351,7 +351,8 @@ export type AuditTargetType =
   | 'section'
   | 'enrollment_batch'
   | 'room_use_request'
-  | 'attendance_session';
+  | 'attendance_session'
+  | 'backup';
 
 export const AUDIT_ACTIONS = [
   'LOGIN_SUCCEEDED',
@@ -403,6 +404,9 @@ export const AUDIT_ACTIONS = [
   'ROOM_REQUEST_CANCELLED',
   'SESSION_REVIEWED',
   'RESULT_OVERRIDDEN',
+  'BACKUP_CREATED',
+  'BACKUP_DOWNLOADED',
+  'RESTORE_PERFORMED',
 ] as const;
 
 export type AuditAction = (typeof AUDIT_ACTIONS)[number];
@@ -446,4 +450,38 @@ export interface SystemStatus {
   ticker: { last_run_at: string | null; stale: boolean };
   websocket: { clients: number };
   kiosks: SystemKiosk[];
+  /** Missing from servers older than the backup feature. */
+  backup?: { enabled: false } | { enabled: true; last_success_at: string | null; last_attempt_ok: boolean | null; stale: boolean };
 }
+
+export type BackupKind = 'nightly' | 'manual' | 'pre-migration';
+
+export interface BackupItem {
+  name: string;
+  kind: BackupKind;
+  created_at: string;
+  size_bytes: number;
+}
+
+export interface BackupRun {
+  kind: BackupKind;
+  started_at: string;
+  finished_at: string;
+  ok: boolean;
+  file?: string;
+  size_bytes?: number;
+  error?: string;
+}
+
+export type BackupsResponse = { items: BackupItem[] } & (
+  | { enabled: false }
+  | {
+      enabled: true;
+      last_success_at: string | null;
+      last_attempt_ok: boolean | null;
+      stale: boolean;
+      next_nightly_at: string;
+      last_run: Partial<Record<BackupKind, BackupRun>>;
+    }
+);
+
