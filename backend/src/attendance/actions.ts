@@ -142,16 +142,18 @@ export function manualCheckIn(
         lab_id: string;
         kiosk_id: string | null;
         lab_active: boolean;
+        sem_active: boolean;
         in_window: boolean;
         start_at: Date;
       }>(
         `WITH x AS (SELECT $2::timestamptz AT TIME ZONE $3 AS lt)
-         SELECT cs.id, cs.instructor_id, cs.lab_id, l.kiosk_id, l.is_active AS lab_active,
+         SELECT cs.id, cs.instructor_id, cs.lab_id, l.kiosk_id, l.is_active AS lab_active, sem.is_active AS sem_active,
                 (cs.day_of_week = EXTRACT(DOW FROM x.lt)::int
                  AND x.lt >= (x.lt::date + cs.start_time) - interval '${EARLY_WINDOW_MIN} minutes'
                  AND x.lt < (x.lt::date + cs.end_time)) AS in_window,
                 ((x.lt::date + cs.start_time) AT TIME ZONE $3) AS start_at
          FROM class_schedules cs
+         JOIN semesters sem ON sem.id = cs.semester_id
          JOIN laboratories l ON l.id = cs.lab_id, x
          WHERE cs.id = $1`,
         [input.scheduleId, now, deps.labTz],
@@ -161,6 +163,7 @@ export function manualCheckIn(
     if (!sched) return fail("NOT_FOUND", "schedule not found");
     const allowed = who.role === "CUSTODIAN" || (who.role === "INSTRUCTOR" && sched.instructor_id === who.id);
     if (!allowed) return fail("FORBIDDEN", "not allowed to check in students for this class");
+    if (!sched.sem_active) return fail("SCHEDULE_ARCHIVED", "cannot manually check in to an archived-semester schedule");
     if (!sched.lab_active) return fail("LAB_INACTIVE", "laboratory is inactive");
     if (!sched.in_window) return fail("OUTSIDE_CLASS_WINDOW", "manual check-in is only allowed during the active class window");
 

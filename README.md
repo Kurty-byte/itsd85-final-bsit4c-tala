@@ -1,6 +1,6 @@
-# SmartLab
+# Tala
 
-An IoT-enabled RFID laboratory attendance, workstation seat-mapping, and attendance enforcement system. SmartLab replaces paper logbooks with ESP32 RFID kiosk tap-ins, live-camera QR workstation claiming, geofenced remote time-outs, and a live WebSocket seat map.
+An IoT-enabled RFID laboratory attendance, workstation seat-mapping, and attendance enforcement system. Tala replaces paper logbooks with ESP32 RFID kiosk tap-ins, live-camera QR workstation claiming, geofenced remote time-outs, and a live WebSocket seat map.
 
 ## Features
 
@@ -62,7 +62,7 @@ docker compose up -d          # postgres :5432, mosquitto :1883, backend :3000
 cd backend
 npm install
 npm run migrate
-npm run db:seed               # demo accounts, password smartlab123 (refuses production)
+npm run db:seed               # demo accounts, password tala1234 (refuses production)
 npm run dev
 ```
 

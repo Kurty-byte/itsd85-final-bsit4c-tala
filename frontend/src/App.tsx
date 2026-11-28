@@ -28,6 +28,7 @@ import { CustodianSchedulesPage } from './pages/custodian/CustodianSchedulesPage
 import { CustodianLabSettingsPage } from './pages/custodian/CustodianLabSettingsPage';
 import { CustodianLiveMapPage } from './pages/custodian/CustodianLiveMapPage';
 import { CustodianBulkEnrollmentPage } from './pages/custodian/CustodianBulkEnrollmentPage';
+import { RoomUseRequestsPage } from './pages/shared/RoomUseRequestsPage';
 
 const HOME: Record<Role, string> = {
   STUDENT: '/student',
@@ -73,6 +74,7 @@ export default function App() {
           <Route path="/student" element={<RequireRole role="STUDENT"><StudentMobileLayout /></RequireRole>}>
             <Route index element={<StudentSessionPage />} />
             <Route path="scan" element={<StudentScanPage />} />
+            <Route path="requests" element={<RoomUseRequestsPage />} />
             <Route path="history" element={<StudentHistoryPage />} />
           </Route>
 
@@ -82,6 +84,7 @@ export default function App() {
             <Route path="anomalies" element={<InstructorAnomaliesPage />} />
             <Route path="logs" element={<InstructorLogsPage />} />
             <Route path="classes" element={<InstructorClassesPage />} />
+            <Route path="requests" element={<RoomUseRequestsPage />} />
           </Route>
 
           {/* Custodian Desktop Dashboard Routes */}
@@ -95,6 +98,7 @@ export default function App() {
             <Route path="rfid" element={<Navigate to="/custodian/people" replace />} />
             <Route path="labs" element={<Navigate to="/custodian" replace />} />
             <Route path="schedules" element={<CustodianSchedulesPage />} />
+            <Route path="requests" element={<RoomUseRequestsPage />} />
           </Route>
 
           {/* Fallback & Root Navigation */}

@@ -1,7 +1,20 @@
 import React, { useImperativeHandle, useRef, useState } from 'react';
-import { errorMessage } from '@/lib/api';
+import { Tip } from '@/components/app/tip';
+import { api, errorMessage } from '@/lib/api';
 import { useLab } from '@/lib/lab';
-import { useBulkSchedules, useCreateSchedule, useDeleteSchedule, useSchedules, useSections, useSubjects, useUpdateSchedule, useUsers, type ScheduleInput } from '@/lib/queries';
+import {
+  useAdvanceSemester,
+  useBulkSchedules,
+  useCreateSchedule,
+  useDeleteSchedule,
+  useSchedules,
+  useSections,
+  useSemesters,
+  useSubjects,
+  useUpdateSchedule,
+  useUsers,
+  type ScheduleInput,
+} from '@/lib/queries';
 import { StudentPicker } from '@/components/app/student-picker';
 import { PageHeader } from '@/components/app/page-header';
 import { Button } from '@/components/ui/button';
@@ -16,7 +29,8 @@ import {
   SelectValue,
 } from '@/components/ui/select';
 import { DataTable, RowActions, useBulkFeedback, useServerTable } from '@/components/app/data-table';
-import { ConfirmDialog } from '@/components/app/confirm-dialog';
+import { ConfirmDialog, useDiscardGuard } from '@/components/app/confirm-dialog';
+import { useDirty } from '@/lib/useDirty';
 import type { ColumnDef } from '@tanstack/react-table';
 import { Modal } from '@/components/app/modal';
 import { RosterDrawer } from '@/components/app/roster-drawer';
@@ -32,8 +46,8 @@ import { Spinner } from '@/components/ui/spinner';
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from '@/components/ui/empty';
 import { useNavigate } from 'react-router';
 import { toast } from 'sonner';
-import type { RosterStudent, Schedule } from '../../types/api';
-import { Building2, Clock, User, Plus, Pencil, Trash2, Upload, Users } from 'lucide-react';
+import type { Page, RosterStudent, Schedule } from '../../types/api';
+import { Building2, CalendarRange, Clock, User, Plus, Pencil, Trash2, Upload, Users } from 'lucide-react';
 
 type FormInput = Omit<ScheduleInput, 'lab_id'>;
 const dayNames = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
@@ -127,7 +141,20 @@ export const CustodianSchedulesPage: React.FC = () => {
 const SchedulesView: React.FC<{ lab: { id: string; room_name: string }; onGoTab: (t: Tab) => void; ref?: React.Ref<SchedulesViewHandle> }> = ({ lab: currentLab, onGoTab, ref }) => {
   const st = useServerTable({ pageSize: 5 });
   const days = st.facet('day').map(Number);
-  const schedulesQuery = useSchedules({ lab_id: currentLab.id, day_of_week: days, ...st.params });
+  const semestersQ = useSemesters();
+  const semesters = semestersQ.data?.items ?? [];
+  const activeSemesterId = semestersQ.data?.active_semester_id ?? '';
+  const [selectedSemesterId, setSelectedSemesterId] = useState<string>('');
+  const effectiveSemesterId = selectedSemesterId || activeSemesterId;
+  const viewingActive = !effectiveSemesterId || effectiveSemesterId === activeSemesterId;
+
+  const advanceSemester = useAdvanceSemester();
+  const [advanceOpen, setAdvanceOpen] = useState(false);
+  const [newSemName, setNewSemName] = useState('');
+  const [confirmPhrase, setConfirmPhrase] = useState('');
+  const [advanceError, setAdvanceError] = useState<string | null>(null);
+
+  const schedulesQuery = useSchedules({ lab_id: currentLab.id, semester_id: effectiveSemesterId || undefined, day_of_week: days, ...st.params });
   const bulkDelete = useBulkSchedules();
   const subjectOptions = (useSubjects({ limit: 200 }).data?.items ?? []).map((x) => ({ value: x.id, label: `${x.code} · ${x.title}` }));
   const sectionOptions = (useSections({ limit: 200 }).data?.items ?? []).map((x) => ({ value: x.id, label: x.name }));
@@ -142,7 +169,7 @@ const SchedulesView: React.FC<{ lab: { id: string; room_name: string }; onGoTab:
   const instructors = instructorsQuery.data?.items ?? [];
   const nowDate = new Date(useNow());
   const nowTime = `${String(nowDate.getHours()).padStart(2, '0')}:${String(nowDate.getMinutes()).padStart(2, '0')}:00`;
-  const isActiveNow = (s: Schedule) => s.day_of_week === nowDate.getDay() && s.start_time <= nowTime && nowTime < s.end_time;
+  const isActiveNow = (s: Schedule) => s.semester_is_active && s.day_of_week === nowDate.getDay() && s.start_time <= nowTime && nowTime < s.end_time;
 
   const emptyForm: FormInput = {
     instructor_id: instructors[0]?.id ?? '',
@@ -155,18 +182,24 @@ const SchedulesView: React.FC<{ lab: { id: string; room_name: string }; onGoTab:
   const [form, setForm] = useState<{ id: string | null; input: FormInput } | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
   const [students, setStudents] = useState<RosterStudent[]>([]); // roster of a new class: required
+  const [prefillNotice, setPrefillNotice] = useState<string | null>(null);
   const [rosterTarget, setRosterTarget] = useState<Schedule | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<Schedule | null>(null);
   const [deleteError, setDeleteError] = useState<string | null>(null);
+  const formGuard = useDiscardGuard(useDirty(form !== null, [form, students]), () => setForm(null));
+  const closeAdvance = () => { setAdvanceOpen(false); setNewSemName(''); setConfirmPhrase(''); };
+  const advanceGuard = useDiscardGuard(useDirty(advanceOpen, [newSemName, confirmPhrase]), closeAdvance);
 
   const openAdd = () => {
     setFormError(null);
     setStudents([]);
+    setPrefillNotice(null);
     setForm({ id: null, input: emptyForm });
   };
   useImperativeHandle(ref, () => ({ openAdd }));
   const openEdit = (sched: Schedule) => {
     setFormError(null);
+    setPrefillNotice(null);
     setForm({
       id: sched.id,
       input: {
@@ -181,6 +214,38 @@ const SchedulesView: React.FC<{ lab: { id: string; room_name: string }; onGoTab:
   };
   const setField = <K extends keyof FormInput>(key: K, value: FormInput[K]) =>
     setForm((f) => (f ? { ...f, input: { ...f.input, [key]: value } } : f));
+
+  const handleSectionSelect = async (sectionId: string | null) => {
+    setField('section_id', sectionId ?? '');
+    setPrefillNotice(null);
+    if (!sectionId || form?.id) return;
+    try {
+      const res = await api<Page<RosterStudent>>('GET', `/api/v1/students?section_id=${encodeURIComponent(sectionId)}&limit=200`);
+      if (res.items.length > 0) {
+        const secLabel = sectionOptions.find((o) => o.value === sectionId)?.label ?? 'section';
+        setStudents(res.items);
+        setPrefillNotice(`Pre-filled ${res.items.length} student${res.items.length === 1 ? '' : 's'} from ${secLabel} — you can still add, remove, or upload a CSV.`);
+      }
+    } catch {
+      // Non-blocking: user can still pick students manually.
+    }
+  };
+
+  const handleAdvanceSemester = (e: React.FormEvent) => {
+    e.preventDefault();
+    setAdvanceError(null);
+    advanceSemester.mutate(newSemName.trim(), {
+      onSuccess: (r) => {
+        toast.success(`Started "${r.semester.name}" (${r.cleared_section_bindings} section binding(s) cleared, ${r.archived_batches} batch(es) archived)`);
+        setSelectedSemesterId(r.semester.id);
+        setAdvanceOpen(false);
+        setNewSemName('');
+        setConfirmPhrase('');
+        st.reset();
+      },
+      onError: (err) => setAdvanceError(errorMessage(err)),
+    });
+  };
   const handleSubmitForm = (e: React.FormEvent) => {
     e.preventDefault();
     if (!form) return;
@@ -212,7 +277,7 @@ const SchedulesView: React.FC<{ lab: { id: string; room_name: string }; onGoTab:
           <span className="ml-2 font-normal text-ink-muted">{sched.subject_title}</span>
           <span className="ml-2 font-normal text-ink-secondary">{sched.section}</span>
           {sched.roster_size === 0 && (
-            <Badge variant="secondary" className="ml-2 bg-status-red-bg text-status-red-text" title="Nobody can tap in to this class until students are added">Roster empty</Badge>
+            <Tip label="Nobody can tap in to this class until students are added"><Badge variant="secondary" className="ml-2 bg-status-red-bg text-status-red-text">Roster empty</Badge></Tip>
           )}
         </>
       ),
@@ -263,8 +328,8 @@ const SchedulesView: React.FC<{ lab: { id: string; room_name: string }; onGoTab:
           label={sched.subject_code}
           items={[
             { label: `Roster (${sched.roster_size})`, icon: <Users />, onSelect: () => setRosterTarget(sched) },
-            { label: 'Edit', icon: <Pencil />, onSelect: () => openEdit(sched) },
-            { label: 'Delete', icon: <Trash2 />, destructive: true, separator: true, onSelect: () => { setDeleteError(null); setDeleteTarget(sched); } },
+            { label: 'Edit', icon: <Pencil />, hidden: !sched.semester_is_active, onSelect: () => openEdit(sched) },
+            { label: 'Delete', icon: <Trash2 />, destructive: true, hidden: !sched.semester_is_active, separator: true, onSelect: () => { setDeleteError(null); setDeleteTarget(sched); } },
           ]}
         />
       ),
@@ -278,10 +343,44 @@ const SchedulesView: React.FC<{ lab: { id: string; room_name: string }; onGoTab:
         <div>
           <h2 className="font-display font-semibold text-base text-ink">Class Schedules</h2>
           <p className="text-[13px] text-ink-muted mt-0.5">
-            Taps only count inside a schedule's day, time, and enrolled student roster.
+            Taps only count inside an active-semester schedule&apos;s day, time, and enrolled student roster.
           </p>
         </div>
+        <div className="flex flex-wrap items-center gap-2">
+          {semesters.length > 0 && (
+            <Select
+              value={effectiveSemesterId}
+              items={semesters.map((sem) => ({ value: sem.id, label: `${sem.name} ${sem.is_active ? '(Active)' : '(Archived)'}` }))}
+              onValueChange={(v) => { if (v) { setSelectedSemesterId(v); st.reset(); } }}
+            >
+              <SelectTrigger className="h-8 w-52 text-xs bg-surface border-outline text-ink">
+                <SelectValue placeholder="Semester" />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectGroup>
+                  {semesters.map((sem) => (
+                    <SelectItem key={sem.id} value={sem.id}>
+                      {sem.name} {sem.is_active ? '(Active)' : '(Archived)'}
+                    </SelectItem>
+                  ))}
+                </SelectGroup>
+              </SelectContent>
+            </Select>
+          )}
+          <Button type="button" variant="subtle" size="sm" onClick={() => { setAdvanceError(null); setAdvanceOpen(true); }} className="text-xs gap-1.5">
+            <CalendarRange className="w-3.5 h-3.5" />
+            Next Semester
+          </Button>
+        </div>
       </div>
+
+      {!viewingActive && (
+        <Alert className="py-2 px-3 bg-surface-low border-hairline">
+          <AlertDescription className="text-xs text-ink-secondary">
+            Viewing an archived semester (read-only). Switch back to the active semester to add or edit schedules.
+          </AlertDescription>
+        </Alert>
+      )}
 
       <DataTable
         tableId="schedules"
@@ -331,10 +430,11 @@ const SchedulesView: React.FC<{ lab: { id: string; room_name: string }; onGoTab:
 
       <Modal
         isOpen={form !== null}
-        onClose={() => setForm(null)}
+        onClose={formGuard.requestClose}
         title={form?.id ? 'Edit Schedule' : 'Add Schedule'}
         subtitle={`${currentLab.room_name}. Taps only count inside a schedule's day and time.`}
       >
+        {formGuard.dialog}
         {form && (
           <form onSubmit={handleSubmitForm} className="space-y-3.5">
             <Field className="gap-1">
@@ -349,12 +449,13 @@ const SchedulesView: React.FC<{ lab: { id: string; room_name: string }; onGoTab:
 
             <Field className="gap-1">
               <FieldLabel htmlFor="sched-section" className="text-xs font-medium text-ink-secondary">Section</FieldLabel>
-              <OptionPicker id="sched-section" options={sectionOptions} value={form.input.section_id || null} onChange={(v) => setField('section_id', v ?? '')} placeholder="Search by section name" />
+              <OptionPicker id="sched-section" options={sectionOptions} value={form.input.section_id || null} onChange={handleSectionSelect} placeholder="Search by section name" />
               {sectionOptions.length === 0 && (
                 <p className="text-xs text-ink-muted">
                   No sections yet. <Button type="button" variant="link" size="sm" className="h-auto p-0 text-xs" onClick={() => onGoTab('sections')}>Add sections</Button>
                 </p>
               )}
+              {prefillNotice && <p className="text-xs text-status-teal-text">{prefillNotice}</p>}
             </Field>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -445,7 +546,7 @@ const SchedulesView: React.FC<{ lab: { id: string; room_name: string }; onGoTab:
             )}
 
             <div className="flex justify-end gap-2 pt-1">
-              <Button type="button" variant="subtle" size="sm" onClick={() => setForm(null)}>
+              <Button type="button" variant="subtle" size="sm" onClick={formGuard.requestClose}>
                 Cancel
               </Button>
               <Button type="submit" variant="primary" size="sm" disabled={createSchedule.isPending || updateSchedule.isPending || !form.input.subject_id || !form.input.section_id || (!form.id && students.length === 0)}>
@@ -479,6 +580,58 @@ const SchedulesView: React.FC<{ lab: { id: string; room_name: string }; onGoTab:
             </Button>
           </div>
         </div>
+      </Modal>
+      <Modal
+        isOpen={advanceOpen}
+        onClose={advanceGuard.requestClose}
+        title="Advance to Next Semester"
+        subtitle="Starts a clean term. This cannot be undone."
+        maxWidth="sm:max-w-md"
+      >
+        {advanceGuard.dialog}
+        <form onSubmit={handleAdvanceSemester} className="space-y-4 text-xs">
+          <Alert className="py-2.5 px-3 bg-status-amber-bg/50 border-status-amber-dot/30">
+            <AlertDescription className="text-xs text-status-amber-text space-y-1">
+              <div>Moving to a new semester will:</div>
+              <ul className="list-disc pl-4 space-y-0.5">
+                <li>Archive all current schedules (read-only; attendance history is preserved).</li>
+                <li>Unbind all students from their sections (section labels stay intact).</li>
+                <li>Archive all active bulk enrollment batches.</li>
+              </ul>
+            </AlertDescription>
+          </Alert>
+
+          <Field className="gap-1">
+            <FieldLabel htmlFor="new-sem-name" className="text-xs font-medium text-ink-secondary">New Semester Name</FieldLabel>
+            <Input id="new-sem-name" autoFocus required maxLength={100} placeholder="e.g. AY 2026-2027 · 2nd Semester" value={newSemName} onChange={(e) => setNewSemName(e.target.value)} className="h-8 text-xs" />
+          </Field>
+
+          <Field className="gap-1">
+            <FieldLabel htmlFor="confirm-sem-phrase" className="text-xs font-medium text-ink-secondary">
+              Type <span className="font-mono font-bold text-ink">RESET SEMESTER</span> to confirm
+            </FieldLabel>
+            <Input id="confirm-sem-phrase" required placeholder="RESET SEMESTER" value={confirmPhrase} onChange={(e) => setConfirmPhrase(e.target.value)} className="h-8 text-xs font-mono" />
+          </Field>
+
+          {advanceError && (
+            <Alert variant="destructive" className="py-2 px-3">
+              <AlertDescription className="text-xs">{advanceError}</AlertDescription>
+            </Alert>
+          )}
+
+          <div className="flex justify-end gap-2 pt-1">
+            <Button type="button" variant="subtle" size="sm" onClick={advanceGuard.requestClose}>Cancel</Button>
+            <Button
+              type="submit"
+              variant="danger"
+              size="sm"
+              disabled={!newSemName.trim() || confirmPhrase.trim() !== 'RESET SEMESTER' || advanceSemester.isPending}
+            >
+              {advanceSemester.isPending && <Spinner className="w-3.5 h-3.5 mr-1" />}
+              Advance Semester
+            </Button>
+          </div>
+        </form>
       </Modal>
     </div>
   );

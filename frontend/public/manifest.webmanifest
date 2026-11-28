@@ -1,6 +1,6 @@
 {
-  "name": "SmartLab",
-  "short_name": "SmartLab",
+  "name": "Tala",
+  "short_name": "Tala",
   "description": "Laboratory attendance and workstation claiming",
   "start_url": "/student",
   "scope": "/",

@@ -2,7 +2,7 @@
  * Binds a physical RFID card to a student through the real enrollment path (no frontend needed yet):
  * custodian login -> WebSocket ENROLL_LISTEN -> tap the card on the kiosk -> CARD_TAPPED -> POST /users/{id}/rfid.
  * Never prints the raw UID.
- *   npm run enroll:card -- student1@smartlab.test
+ *   npm run enroll:card -- student1@tala.test
  */
 const API = process.env.API_URL ?? "http://localhost:3000";
 const KIOSK = process.env.KIOSK_ID ?? "kiosk-lab25";
@@ -21,7 +21,7 @@ const api = async (path: string, init: RequestInit = {}, token?: string) => {
 
 const { token } = await api("/api/v1/auth/login", {
   method: "POST",
-  body: JSON.stringify({ email: "custodian@smartlab.test", password: process.env.CUSTODIAN_PASSWORD ?? "smartlab123" }),
+  body: JSON.stringify({ email: "custodian@tala.test", password: process.env.CUSTODIAN_PASSWORD ?? "tala1234" }),
 });
 const { items } = await api(`/api/v1/users?role=STUDENT&q=${encodeURIComponent(email)}`, {}, token);
 const student = (items as { id: string; email: string; full_name: string }[]).find((u) => u.email === email);

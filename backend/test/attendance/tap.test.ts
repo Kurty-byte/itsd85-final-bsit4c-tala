@@ -79,7 +79,7 @@ describe("tap (SPEC section 2, rules 1 and 7 to 14)", { skip: dbSkip }, () => {
     await db.query("UPDATE users SET rfid_blocked_at = NOW() WHERE id = $1", [w.ids.ben]);
     assert.equal((await w.tapAt(UIDS.ben, "08:00")).lcd_line_2, "CARD BLOCKED");
     const prof = await w.tapAt(UIDS.prof, "08:00");
-    assert.deepEqual([prof.status, prof.lcd_line_2], ["INVALID_CARD", "NOT A STUDENT"]);
+    assert.deepEqual([prof.status, prof.lcd_line_2], ["NO_SCHEDULE", "NO ROOM REQUEST"]);
     assert.equal((await db.query("SELECT 1 FROM attendance_sessions")).rowCount, 0);
     assert.equal((await db.query("SELECT 1 FROM telemetry_logs WHERE ack IS NOT NULL")).rowCount, 4);
   });

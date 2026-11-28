@@ -1,5 +1,5 @@
 {
-  "name": "smartlab-backend",
+  "name": "tala-backend",
   "version": "0.1.0",
   "private": true,
   "type": "module",
@@ -14,7 +14,7 @@
     "db:seed": "tsx --env-file-if-exists=../.env --env-file-if-exists=.env src/seed.ts",
     "db:seed:custodian": "tsx --env-file-if-exists=../.env --env-file-if-exists=.env src/seed-custodian.ts",
     "db:reset": "tsx --env-file-if-exists=../.env --env-file-if-exists=.env src/db/reset.ts",
-    "db:fresh": "npm run db:reset && npm run seed",
+    "db:fresh": "npm run db:reset && npm run db:seed",
     "smoke:kiosk": "tsx --env-file-if-exists=../.env --env-file-if-exists=.env scripts/kiosk-smoke.ts",
     "enroll:card": "tsx --env-file-if-exists=../.env --env-file-if-exists=.env scripts/enroll-card.ts"
   },

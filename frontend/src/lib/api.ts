@@ -1,6 +1,6 @@
 import type { ApiErrorBody } from '@/types/api';
 
-const TOKEN_KEY = 'smartlab_token';
+const TOKEN_KEY = 'tala_token';
 export const getToken = (): string | null => {
   try { return localStorage.getItem(TOKEN_KEY); } catch { return null; }
 };
@@ -64,7 +64,7 @@ const MESSAGES: Record<string, string> = {
   SUBJECT_TAKEN: 'That subject code already exists.',
   SECTION_TAKEN: 'That section already exists.',
   IMPORT_INVALID: 'The CSV has errors. Nothing was imported.',
-  INVALID_QR: 'That QR code is not a SmartLab workstation.',
+  INVALID_QR: 'That QR code is not a Tala workstation.',
   WORKSTATION_UNAVAILABLE: 'That PC is not available right now.',
   INVALID_STATE: 'That action is not possible in the current session state.',
   // HAS_HISTORY and LAB_HAS_SCHEDULES carry a specific server message that says what to do instead.

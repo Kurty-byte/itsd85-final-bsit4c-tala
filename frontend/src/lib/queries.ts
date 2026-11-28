@@ -1,7 +1,9 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type {
-  AbsenceReport, AttendanceResult, EnrollmentBatchCreateResponse, EnrollmentBatchDetail, EnrollmentBatchStatus, EnrollmentBatchSummary,
-  Laboratory, LabGeofence, Page, PcStatus, PublicUser, RosterStudent, Schedule, Section, SessionView, Subject, Workstation,
+  AbsenceReport, AttendanceResult, AttendanceSheet, EnrollmentBatchCreateResponse, EnrollmentBatchDetail, EnrollmentBatchStatus, EnrollmentBatchSummary,
+  EnrollSchedulesResult, Kiosk, Laboratory, LabGeofence, Page, PcStatus, PublicUser, ResolveStudentsResult,
+  RoomRequestStatus, RoomUseCreateInput, RoomUseOptions, RoomUseRequest,
+  RosterStudent, Schedule, Section, Semester, SessionView, Subject, Workstation,
   ReviewState, SessionStatus,
 } from '@/types/api';
 import { api, apiBlob } from './api';
@@ -24,6 +26,7 @@ interface Sorted { sort?: string; order?: SortOrder }
 export interface SessionFilters {
   me?: boolean;
   active?: boolean;
+  semester_id?: string;
   workstation_id?: string;
   schedule_id?: string;
   from?: string; // ISO date, inclusive
@@ -38,8 +41,8 @@ export interface SessionFilters {
   offset?: number;
 }
 export interface WorkstationFilters { lab_id?: string; status?: PcStatus; limit?: number; offset?: number }
-export interface ScheduleFilters extends Sorted { lab_id?: string; instructor_id?: string; day_of_week?: number | number[]; limit?: number; offset?: number }
-export interface UserFilters extends Sorted { role?: 'STUDENT' | 'INSTRUCTOR'; q?: string; student_ids?: string[]; is_active?: boolean; has_rfid?: boolean; limit?: number; offset?: number }
+export interface ScheduleFilters extends Sorted { lab_id?: string; instructor_id?: string; semester_id?: string; day_of_week?: number | number[]; limit?: number; offset?: number }
+export interface UserFilters extends Sorted { role?: 'STUDENT' | 'INSTRUCTOR'; q?: string; student_ids?: string[]; section_id?: string; is_active?: boolean; has_rfid?: boolean; limit?: number; offset?: number }
 export interface CatalogFilters extends Sorted { q?: string; limit?: number; offset?: number }
 export interface ScheduleInput {
   lab_id: string;
@@ -61,6 +64,7 @@ export interface UserInput {
   role: 'STUDENT' | 'INSTRUCTOR';
   student_id?: string | null;
   rfid_uid?: string | null;
+  section_ids?: string[];
   is_active?: boolean;
 }
 export interface LabCreateInput {
@@ -68,11 +72,13 @@ export interface LabCreateInput {
   location_lat: number;
   location_lng: number;
   kiosk_id?: string | null;
+  kiosk_name?: string;
   geofence_radius_m?: number;
 }
 export interface LabPatch {
   room_name?: string;
   kiosk_id?: string | null;
+  kiosk_name?: string;
   location_lat?: number;
   location_lng?: number;
   geofence_radius_m?: number;
@@ -84,14 +90,19 @@ export const keys = {
   sessions: ['sessions'] as const,
   workstations: ['workstations'] as const,
   schedules: ['schedules'] as const,
+  semesters: ['semesters'] as const,
   subjects: ['subjects'] as const,
   sections: ['sections'] as const,
+  sectionStudents: ['section-students'] as const,
   roster: ['roster'] as const,
   absences: ['absences'] as const,
   users: ['users'] as const,
   students: ['students'] as const,
   enrollmentBatches: ['enrollment-batches'] as const,
   labs: ['labs'] as const,
+  roomRequests: ['room-requests'] as const,
+  roomRequestOptions: ['room-request-options'] as const,
+  kiosks: ['kiosks'] as const,
   geofences: ['geofences'] as const,
 };
 
@@ -158,12 +169,36 @@ export function useUsers(filters: UserFilters = {}) {
   });
 }
 
-export function useStudentsDirectory(filters: { q?: string; student_ids?: string[]; limit?: number; offset?: number } = {}, enabled = true) {
+export function useStudentsDirectory(filters: { q?: string; student_ids?: string[]; section_id?: string; limit?: number; offset?: number } = {}, enabled = true) {
   return useQuery({
     queryKey: [...keys.students, filters],
     queryFn: () => api<Page<RosterStudent>>('GET', `/api/v1/students${qs({ ...filters, student_ids: filters.student_ids?.join(',') })}`),
     placeholderData: keepPreviousData,
     enabled,
+  });
+}
+
+export function useSemesters(enabled = true) {
+  return useQuery({
+    queryKey: keys.semesters,
+    queryFn: () => api<{ items: Semester[]; active_semester_id: string | null }>('GET', '/api/v1/semesters'),
+    enabled,
+  });
+}
+
+export function useKiosks(enabled = true) {
+  return useQuery({
+    queryKey: keys.kiosks,
+    queryFn: () => api<Kiosk[]>('GET', '/api/v1/kiosks'),
+    enabled,
+  });
+}
+
+export function useSectionStudents(sectionId: string | undefined) {
+  return useQuery({
+    queryKey: [...keys.sectionStudents, sectionId],
+    queryFn: () => api<RosterStudent[]>('GET', `/api/v1/sections/${sectionId}/students`),
+    enabled: Boolean(sectionId),
   });
 }
 
@@ -206,6 +241,10 @@ export function useLabs(enabled = true) {
 
 export function useGeofences(enabled = true) {
   return useQuery({ queryKey: keys.geofences, queryFn: () => api<LabGeofence[]>('GET', '/api/v1/laboratories/geofence'), enabled });
+}
+
+export function fetchAttendanceSheet(scheduleId: string): Promise<AttendanceSheet> {
+  return api<AttendanceSheet>('GET', `/api/v1/class-schedules/${scheduleId}/attendance-sheet`);
 }
 
 export async function exportSessionsCsv(filters: Omit<SessionFilters, 'limit' | 'offset'>): Promise<Blob> {
@@ -287,6 +326,13 @@ export const useUpdateWorkstation = () =>
     keys.workstations,
   );
 
+export const useBulkRotateWorkstations = () =>
+  useInvalidating(
+    (v: { lab_id: string; workstation_ids?: string[] }) =>
+      api<{ items: Workstation[]; rotated: number }>('POST', '/api/v1/workstations/bulk-rotate', v),
+    keys.workstations,
+  );
+
 export const useDeleteWorkstation = () => useInvalidating((id: string) => api<void>('DELETE', `/api/v1/workstations/${id}`), keys.workstations);
 
 export const useCreateSchedule = () => useInvalidating((v: ScheduleCreateInput) => api<Schedule>('POST', '/api/v1/class-schedules', v), keys.schedules);
@@ -303,19 +349,32 @@ export const useDeleteSchedule = () => useInvalidating((id: string) => api<void>
 export const usePutRoster = () =>
   useInvalidating((v: { scheduleId: string; user_ids: string[] }) => api<RosterStudent[]>('PUT', `/api/v1/class-schedules/${v.scheduleId}/roster`, { user_ids: v.user_ids }), keys.roster, keys.schedules, keys.absences);
 
-export const useCreateUser = () => useInvalidating((v: UserInput) => api<{ user: PublicUser; temporary_password: string }>('POST', '/api/v1/users', v), keys.users);
+export const useCreateUser = () => useInvalidating((v: UserInput) => api<{ user: PublicUser; temporary_password: string }>('POST', '/api/v1/users', v), keys.users, keys.sections, keys.sectionStudents);
 
 export const useUpdateUser = () =>
   useInvalidating((v: { id: string } & Partial<UserInput>) => {
     const { id, ...body } = v;
     return api<PublicUser>('PATCH', `/api/v1/users/${id}`, body);
-  }, keys.users);
+  }, keys.users, keys.sections, keys.sectionStudents);
 
-export const useDeleteUser = () => useInvalidating((id: string) => api<void>('DELETE', `/api/v1/users/${id}`), keys.users);
+export const useDeleteUser = () => useInvalidating((id: string) => api<void>('DELETE', `/api/v1/users/${id}`), keys.users, keys.sections, keys.sectionStudents);
 
 /** Rejects with ApiError code IMPORT_INVALID; per-row errors are in `err.details.errors` (ImportRowError[]). */
 export const useImportUsers = () =>
-  useInvalidating((csv: string) => api<{ created: { email: string; temporary_password: string }[] }>('POST', '/api/v1/users/import', { csv }), keys.users);
+  useInvalidating(
+    (v: string | { csv: string; role?: 'STUDENT' | 'INSTRUCTOR' }) => {
+      const body = typeof v === 'string' ? { csv: v, role: 'STUDENT' } : v;
+      return api<{ created: { id: string; full_name: string; student_id: string | null; email: string; temporary_password: string }[] }>('POST', '/api/v1/users/import', body);
+    },
+    keys.users,
+    keys.sections,
+    keys.sectionStudents,
+  );
+
+export const useResolveStudents = () =>
+  useMutation({
+    mutationFn: (v: { csv?: string; identifiers?: string[] }) => api<ResolveStudentsResult>('POST', '/api/v1/students/resolve', v),
+  });
 
 export interface SubjectInput { code: string; title: string }
 export interface SectionInput { name: string }
@@ -368,19 +427,101 @@ export const useDeleteEnrollmentBatch = () =>
 
 export const useEnrollBatchSchedules = () =>
   useInvalidating(
-    (v: { id: string; schedule_ids: string[] }) => api<{ added_count: number }>('POST', `/api/v1/enrollment-batches/${v.id}/enroll-schedules`, { schedule_ids: v.schedule_ids }),
+    (v: { id: string; schedule_ids: string[] }) => api<EnrollSchedulesResult>('POST', `/api/v1/enrollment-batches/${v.id}/enroll-schedules`, { schedule_ids: v.schedule_ids }),
     keys.enrollmentBatches,
     keys.roster,
     keys.schedules,
   );
 
-export const useCreateLab = () => useInvalidating((v: LabCreateInput) => api<Laboratory>('POST', '/api/v1/laboratories', v), keys.labs, keys.geofences);
+export const useCreateLab = () => useInvalidating((v: LabCreateInput) => api<Laboratory>('POST', '/api/v1/laboratories', v), keys.labs, keys.kiosks, keys.geofences);
+
+export const useImportLabs = () =>
+  useInvalidating((csv: string) => api<{ created: Laboratory[] }>('POST', '/api/v1/laboratories/import', { csv }), keys.labs, keys.kiosks, keys.geofences);
 
 export const useDeleteLab = () =>
-  useInvalidating((id: string) => api<void>('DELETE', `/api/v1/laboratories/${id}`), keys.labs, keys.geofences, keys.workstations, keys.schedules);
+  useInvalidating((id: string) => api<void>('DELETE', `/api/v1/laboratories/${id}`), keys.labs, keys.kiosks, keys.geofences, keys.workstations, keys.schedules);
 
 export const useUpdateLab = () =>
   useInvalidating((v: { id: string } & LabPatch) => {
     const { id, ...body } = v;
     return api<Laboratory>('PATCH', `/api/v1/laboratories/${id}`, body);
-  }, keys.labs, keys.geofences);
+  }, keys.labs, keys.kiosks, keys.geofences);
+
+export const useCreateKiosk = () => useInvalidating((v: { kiosk_id: string; name?: string }) => api<Kiosk>('POST', '/api/v1/kiosks', v), keys.kiosks, keys.labs);
+export const useRenameKiosk = () =>
+  useInvalidating((v: { kiosk_id: string; name: string }) => api<Kiosk>('PATCH', `/api/v1/kiosks/${encodeURIComponent(v.kiosk_id)}`, { name: v.name }), keys.kiosks, keys.labs);
+export const useDeleteKiosk = () =>
+  useInvalidating((kioskId: string) => api<void>('DELETE', `/api/v1/kiosks/${encodeURIComponent(kioskId)}`), keys.kiosks, keys.labs);
+
+export const useAdvanceSemester = () =>
+  useInvalidating(
+    (name: string) => api<{ semester: Semester; cleared_section_bindings: number; archived_batches: number }>('POST', '/api/v1/semesters/advance', { name }),
+    keys.semesters,
+    keys.schedules,
+    keys.sections,
+    keys.sectionStudents,
+    keys.users,
+    keys.students,
+    keys.enrollmentBatches,
+    keys.workstations,
+  );
+
+export const usePutSectionStudents = () =>
+  useInvalidating(
+    (v: { sectionId: string; user_ids: string[] }) => api<RosterStudent[]>('PUT', `/api/v1/sections/${v.sectionId}/students`, { user_ids: v.user_ids }),
+    keys.sectionStudents,
+    keys.sections,
+    keys.users,
+    keys.students,
+  );
+
+export function useRoomUseOptions(enabled = true) {
+  return useQuery({
+    queryKey: keys.roomRequestOptions,
+    queryFn: () => api<RoomUseOptions>('GET', '/api/v1/room-use-requests/options'),
+    enabled,
+  });
+}
+
+export function useRoomUseRequests(
+  filters: { status?: RoomRequestStatus[]; lab_id?: string; mine?: boolean; limit?: number; offset?: number } = {},
+  enabled = true,
+) {
+  return useQuery({
+    queryKey: [...keys.roomRequests, filters],
+    queryFn: () => api<Page<RoomUseRequest>>('GET', `/api/v1/room-use-requests${qs(filters)}`),
+    placeholderData: keepPreviousData,
+    enabled,
+  });
+}
+
+export function useRoomUseRequest(id: string | undefined) {
+  return useQuery({
+    queryKey: [...keys.roomRequests, id],
+    queryFn: () => api<RoomUseRequest>('GET', `/api/v1/room-use-requests/${id}`),
+    enabled: Boolean(id),
+  });
+}
+
+export const useCreateRoomUseRequest = () =>
+  useInvalidating((v: RoomUseCreateInput) => api<RoomUseRequest>('POST', '/api/v1/room-use-requests', v), keys.roomRequests);
+
+export const useEndorseRoomUseRequest = () =>
+  useInvalidating(
+    (v: { id: string; decision: 'ENDORSE' | 'DECLINE'; remark?: string }) =>
+      api<RoomUseRequest>('POST', `/api/v1/room-use-requests/${v.id}/endorse`, { decision: v.decision, remark: v.remark }),
+    keys.roomRequests,
+  );
+
+export const useReviewRoomUseRequest = () =>
+  useInvalidating(
+    (v: { id: string; decision: 'APPROVE' | 'REJECT'; remark?: string }) =>
+      api<RoomUseRequest>('POST', `/api/v1/room-use-requests/${v.id}/review`, { decision: v.decision, remark: v.remark }),
+    keys.roomRequests,
+  );
+
+export const useCancelRoomUseRequest = () =>
+  useInvalidating(
+    (id: string) => api<RoomUseRequest>('POST', `/api/v1/room-use-requests/${id}/cancel`),
+    keys.roomRequests,
+  );

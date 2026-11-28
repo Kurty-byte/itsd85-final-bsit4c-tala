@@ -4,8 +4,8 @@ export { cn } from "cn"
 export const isDemo = (): boolean => {
   try {
     const q = new URLSearchParams(location.search).get('demo');
-    if (q !== null) sessionStorage.setItem('smartlab_demo', q === '1' ? '1' : '0');
-    return sessionStorage.getItem('smartlab_demo') === '1';
+    if (q !== null) sessionStorage.setItem('tala_demo', q === '1' ? '1' : '0');
+    return sessionStorage.getItem('tala_demo') === '1';
   } catch { return new URLSearchParams(location.search).get('demo') === '1'; }
 };
 

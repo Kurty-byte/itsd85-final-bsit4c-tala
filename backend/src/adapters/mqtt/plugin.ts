@@ -8,12 +8,12 @@ import type { KioskPresence } from "../../shared/kiosk-presence.js";
 import type { Result, Failure } from "../../shared/result.js";
 import type { ArmedEnroll, EnrollResult, Hub, KioskMode } from "../ws/plugin.js";
 
-const TAP_TOPIC_FILTER = "smartlab/kiosk/+/tap";
-const ENROLL_TOPIC_FILTER = "smartlab/kiosk/+/enroll";
-const STATUS_TOPIC_FILTER = "smartlab/kiosk/+/status";
-const TAP_TOPIC = /^smartlab\/kiosk\/([^/+#]+)\/tap$/;
-const ENROLL_TOPIC = /^smartlab\/kiosk\/([^/+#]+)\/enroll$/;
-const STATUS_TOPIC = /^smartlab\/kiosk\/([^/+#]+)\/status$/;
+const TAP_TOPIC_FILTER = "tala/kiosk/+/tap";
+const ENROLL_TOPIC_FILTER = "tala/kiosk/+/enroll";
+const STATUS_TOPIC_FILTER = "tala/kiosk/+/status";
+const TAP_TOPIC = /^tala\/kiosk\/([^/+#]+)\/tap$/;
+const ENROLL_TOPIC = /^tala\/kiosk\/([^/+#]+)\/enroll$/;
+const STATUS_TOPIC = /^tala\/kiosk\/([^/+#]+)\/status$/;
 
 const TapPayload = Type.Object({
   kiosk_id: Type.String(),
@@ -38,8 +38,8 @@ export interface MqttPluginOptions {
   identity: Identity;
   hub: Hub;
   presence: KioskPresence;
-  resolveLabId: (kioskId: string) => Promise<string | null>;
-  /** Kiosks assigned to a laboratory: reset to ATTENDANCE on every broker connect. */
+  upsertKiosk: (kioskId: string) => Promise<{ kiosk_id: string; name: string; lab_id: string | null }>;
+  /** All registered kiosks in `kiosks`: reset to ATTENDANCE on every broker connect. */
   kioskIds: () => Promise<string[]>;
 }
 
@@ -77,7 +77,7 @@ const enrollAck = (status: EnrollResult, line1: string, line2: string, beep: str
 export async function handleEnrollMessage(deps: EnrollDeps, topic: string, payload: Buffer | string): Promise<{ topic: string; ack: EnrollAck } | null> {
   const kioskId = ENROLL_TOPIC.exec(topic)?.[1];
   if (!kioskId) return null;
-  const replyTopic = `smartlab/kiosk/${kioskId}/enroll-ack`;
+  const replyTopic = `tala/kiosk/${kioskId}/enroll-ack`;
   const bad = (line2: string) => ({ topic: replyTopic, ack: enrollAck("NOT_LISTENING", "ENROLL FAILED", line2, "LONG") });
 
   let data: unknown;
@@ -138,11 +138,11 @@ export async function handleEnrollMessage(deps: EnrollDeps, topic: string, paylo
 
 export interface StatusDeps {
   presence: KioskPresence;
-  resolveLabId: (kioskId: string) => Promise<string | null>;
+  upsertKiosk: (kioskId: string) => Promise<{ kiosk_id: string; name: string; lab_id: string | null }>;
   emit: (event: { event: "KIOSK_STATUS_UPDATED"; payload: Record<string, unknown> }) => void;
 }
 
-/** Handles retained heartbeat and LWT messages from `smartlab/kiosk/{kiosk_id}/status`. */
+/** Handles retained heartbeat and LWT messages from `tala/kiosk/{kiosk_id}/status`. */
 export async function handleStatusMessage(deps: StatusDeps, topic: string, payload: Buffer | string): Promise<boolean> {
   const kioskId = STATUS_TOPIC.exec(topic)?.[1];
   if (!kioskId) return false;
@@ -160,12 +160,13 @@ export async function handleStatusMessage(deps: StatusDeps, topic: string, paylo
     offlineQueueCount: data.offline_queue_count,
     seenAt,
   });
-  const labId = await deps.resolveLabId(kioskId).catch(() => null);
+  const info = await deps.upsertKiosk(kioskId).catch(() => ({ kiosk_id: kioskId, name: kioskId, lab_id: null }));
   deps.emit({
     event: "KIOSK_STATUS_UPDATED",
     payload: {
       kiosk_id: kioskId,
-      lab_id: labId,
+      kiosk_name: info.name,
+      lab_id: info.lab_id,
       online: entry.online,
       offline_queue_count: entry.offlineQueueCount,
       last_seen_at: entry.lastSeenAt ? entry.lastSeenAt.toISOString() : null,
@@ -184,7 +185,7 @@ export const modePayload = (m: KioskMode) => JSON.stringify(m.mode === "ENROLL" 
 export async function handleTapMessage(attendance: Attendance, topic: string, payload: Buffer | string): Promise<{ topic: string; ack: Ack } | null> {
   const kioskId = TAP_TOPIC.exec(topic)?.[1];
   if (!kioskId) return null;
-  const ackTopic = `smartlab/kiosk/${kioskId}/ack`;
+  const ackTopic = `tala/kiosk/${kioskId}/ack`;
 
   let data: unknown;
   try {
@@ -198,7 +199,7 @@ export async function handleTapMessage(attendance: Attendance, topic: string, pa
   return { topic: ackTopic, ack };
 }
 
-export const mqttPlugin: FastifyPluginAsync<MqttPluginOptions> = async (app, { url, clientId, username, password, attendance, identity, hub, presence, resolveLabId, kioskIds }) => {
+export const mqttPlugin: FastifyPluginAsync<MqttPluginOptions> = async (app, { url, clientId, username, password, attendance, identity, hub, presence, upsertKiosk, kioskIds }) => {
   const client = mqtt.connect(url, { clientId, username, password });
   const enroll: EnrollDeps = {
     findOwner: (uid) => identity.users.findByRfid(uid),
@@ -212,13 +213,13 @@ export const mqttPlugin: FastifyPluginAsync<MqttPluginOptions> = async (app, { u
   };
   const statusDeps: StatusDeps = {
     presence,
-    resolveLabId,
+    upsertKiosk,
     emit: (e) => hub.events.emit(e),
   };
 
   // Retained, so a kiosk that reconnects learns its mode. Failures (e.g. broker closing) are harmless: startup resets every kiosk.
   const publishMode = (kioskId: string, m: KioskMode) =>
-    client.publishAsync(`smartlab/kiosk/${kioskId}/mode`, modePayload(m), { qos: 1, retain: true }).catch((err) => app.log.warn({ kioskId, reason: err.message }, "mode publish failed"));
+    client.publishAsync(`tala/kiosk/${kioskId}/mode`, modePayload(m), { qos: 1, retain: true }).catch((err) => app.log.warn({ kioskId, reason: err.message }, "mode publish failed"));
   hub.setModeListener((kioskId, m) => void publishMode(kioskId, m));
 
   client.on("connect", () => {

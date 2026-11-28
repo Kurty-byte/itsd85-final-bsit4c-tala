@@ -343,7 +343,7 @@ export const StudentScanPage: React.FC = () => {
                 : cameraReason === 'no-device'
                   ? 'No camera was found on this device. Use a phone or a device with a rear camera.'
                   : cameraReason === 'insecure'
-                    ? 'The camera needs a secure (HTTPS) connection. Open SmartLab through its https address.'
+                    ? 'The camera needs a secure (HTTPS) connection. Open Tala through its https address.'
                     : 'The camera could not start. Close other apps that use it, then try again.'}
             </p>
             <Button variant="accent" onClick={() => setRetryKey((k) => k + 1)} className="mt-2 h-11 px-5">

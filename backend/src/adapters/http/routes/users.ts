@@ -2,7 +2,7 @@ import type { FastifyPluginAsync } from "fastify";
 import { Type, type Static } from "@sinclair/typebox";
 import type { Services } from "../deps.js";
 import { respond, sendFailure } from "../errors.js";
-import { BulkIds, IdParams, Order, Page, sortKeys } from "../schemas.js";
+import { BulkIds, IdParams, Order, Page, sortKeys, Uuid } from "../schemas.js";
 
 const Role = Type.Union([Type.Literal("STUDENT"), Type.Literal("INSTRUCTOR")]);
 const Fields = {
@@ -14,6 +14,7 @@ const Fields = {
   role: Role,
   student_id: Type.Union([Type.String({ maxLength: 50 }), Type.Null()]),
   rfid_uid: Type.Union([Type.String({ maxLength: 20 }), Type.Null()]),
+  section_ids: Type.Array(Uuid, { maxItems: 50 }),
   is_active: Type.Boolean(),
 };
 const CreateBody = Type.Object({
@@ -22,6 +23,7 @@ const CreateBody = Type.Object({
   suffix: Type.Optional(Fields.suffix),
   student_id: Type.Optional(Fields.student_id),
   rfid_uid: Type.Optional(Fields.rfid_uid),
+  section_ids: Type.Optional(Fields.section_ids),
   is_active: Type.Optional(Fields.is_active),
 });
 const PatchBody = Type.Partial(Type.Object(Fields));
@@ -31,6 +33,7 @@ const ListQuery = Type.Object({
   q: Type.Optional(Type.String({ maxLength: 100 })),
   is_active: Type.Optional(Type.Boolean()),
   has_rfid: Type.Optional(Type.Boolean()),
+  section_id: Type.Optional(Uuid),
   sort: sortKeys("full_name", "email", "student_id", "is_active"),
   order: Order,
   student_ids: Type.Optional(Type.String({ maxLength: 4000 })), // comma-separated student numbers, for pasting a class list
@@ -38,10 +41,16 @@ const ListQuery = Type.Object({
 const DirectoryQuery = Type.Object({
   ...Page,
   q: Type.Optional(Type.String({ maxLength: 100 })),
+  section_id: Type.Optional(Uuid),
   student_ids: Type.Optional(Type.String({ maxLength: 4000 })),
+});
+const ResolveBody = Type.Object({
+  csv: Type.Optional(Type.String({ minLength: 1, maxLength: 1_048_576 })),
+  identifiers: Type.Optional(Type.Array(Type.String({ minLength: 1, maxLength: 255 }), { minItems: 1, maxItems: 500 })),
 });
 const BulkBody = Type.Object({ action: Type.Union([Type.Literal("activate"), Type.Literal("deactivate"), Type.Literal("delete")]), ids: BulkIds });
 const RfidBody = Type.Object({ rfid_uid: Type.String({ minLength: 1, maxLength: 20 }) });
+const ImportQuery = Type.Object({ role: Type.Optional(Role) });
 
 export const userRoutes: FastifyPluginAsync<{ services: Services }> = async (app, { services: { identity } }) => {
   const users = identity.users;
@@ -52,6 +61,13 @@ export const userRoutes: FastifyPluginAsync<{ services: Services }> = async (app
     const { student_ids, ...rest } = req.query;
     const ids = student_ids?.split(",").map((s) => s.trim()).filter(Boolean).slice(0, 200);
     return users.listDirectory({ ...rest, ...(ids ? { student_ids: ids } : {}) });
+  });
+
+  app.post<{ Body: Static<typeof ResolveBody> }>("/api/v1/students/resolve", { ...staff, schema: { body: ResolveBody } }, async (req, reply) => {
+    if (!req.body.csv && !req.body.identifiers) {
+      return sendFailure(reply, { code: "BAD_REQUEST", message: "provide csv or identifiers" });
+    }
+    return respond(reply, await users.resolveStudents(req.body));
   });
 
   app.get<{ Querystring: Static<typeof ListQuery> }>("/api/v1/users", { ...custodian, schema: { querystring: ListQuery } }, (req) => {
@@ -79,15 +95,23 @@ export const userRoutes: FastifyPluginAsync<{ services: Services }> = async (app
     respond(reply, await users.remove(req.params.id), 204),
   );
 
-  // CSV arrives as text/csv (or JSON { csv }); the 1 MB limit is far above the 500-row cap.
+  // CSV arrives as text/csv (or JSON { csv, role? }); the 1 MB limit is far above the 500-row cap.
   app.addContentTypeParser("text/csv", { parseAs: "string", bodyLimit: 1_048_576 }, (_req, body, done) => done(null, body));
-  app.post<{ Body: string | { csv?: string } }>("/api/v1/users/import", custodian, async (req, reply) => {
-    const csv = typeof req.body === "string" ? req.body : req.body?.csv;
-    if (typeof csv !== "string" || !csv.trim()) return sendFailure(reply, { code: "BAD_REQUEST", message: "send the CSV as text/csv or JSON { csv }" });
-    const r = await identity.importStudents(csv);
-    if (r.ok) return reply.code(201).send({ created: r.created });
-    return sendFailure(reply, { code: "IMPORT_INVALID", message: "import rejected, nothing was created", details: { errors: r.errors } });
-  });
+  app.post<{ Querystring: Static<typeof ImportQuery>; Body: string | { csv?: string; role?: "STUDENT" | "INSTRUCTOR" } }>(
+    "/api/v1/users/import",
+    { ...custodian, schema: { querystring: ImportQuery } },
+    async (req, reply) => {
+      const csv = typeof req.body === "string" ? req.body : req.body?.csv;
+      const role = req.query.role ?? (typeof req.body === "object" && req.body ? req.body.role : undefined) ?? "STUDENT";
+      if (role !== "STUDENT" && role !== "INSTRUCTOR") {
+        return sendFailure(reply, { code: "BAD_REQUEST", message: "role must be STUDENT or INSTRUCTOR" });
+      }
+      if (typeof csv !== "string" || !csv.trim()) return sendFailure(reply, { code: "BAD_REQUEST", message: "send the CSV as text/csv or JSON { csv }" });
+      const r = role === "INSTRUCTOR" ? await identity.importInstructors(csv) : await identity.importStudents(csv);
+      if (r.ok) return reply.code(201).send({ created: r.created });
+      return sendFailure(reply, { code: "IMPORT_INVALID", message: "import rejected, nothing was created", details: { errors: r.errors } });
+    },
+  );
 
   app.post<{ Params: Static<typeof IdParams>; Body: Static<typeof RfidBody> }>(
     "/api/v1/users/:id/rfid",

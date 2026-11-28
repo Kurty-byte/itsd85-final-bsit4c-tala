@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { PageHeader } from '@/components/app/page-header';
+import { Tip } from '@/components/app/tip';
 import { StatusBadge } from '@/components/app/status-badge';
 import { SlideOverDrawer } from '@/components/app/slide-over-drawer';
 import { ConfirmDialog } from '@/components/app/confirm-dialog';
@@ -17,7 +18,9 @@ import { useNow } from '@/lib/useNow';
 import { cn, noteLabel } from '@/lib/utils';
 import { useLiveClasses, useReviewSession, useSessions, useSetResult, useWorkstations } from '@/lib/queries';
 import type { AttendanceResult, Schedule, SessionView, Workstation } from '@/types/api';
-import { Monitor, Users, Clock, ShieldAlert, CheckCircle2, XCircle, UserPlus } from 'lucide-react';
+import { Monitor, Users, Clock, QrCode, ShieldAlert, CheckCircle2, XCircle, UserPlus } from 'lucide-react';
+import { ShowQrModal } from '@/components/app/show-qr-modal';
+import { LabFloorPlan } from '@/components/app/lab-floor-plan';
 
 const RESULTS: AttendanceResult[] = ['PRESENT', 'LATE', 'ABSENT'];
 const PENDING_SEAT_MS = 10 * 60_000;
@@ -34,11 +37,11 @@ const ClassSeatMap: React.FC<{ cls: Schedule }> = ({ cls }) => {
   const { user } = useAuth();
   const now = useNow(1000);
   const [wsId, setWsId] = useState<string | null>(null);
+  const [qrTarget, setQrTarget] = useState<Workstation | null>(null);
   const [sessionId, setSessionId] = useState<string | null>(null);
   const [open, setOpen] = useState(false);
   const [confirmReject, setConfirmReject] = useState(false);
   const [manualCheckInOpen, setManualCheckInOpen] = useState(false);
-  const [density, setDensity] = useState<'comfortable' | 'compact'>('comfortable');
 
   const stations = useWorkstations({ lab_id: cls.lab_id, limit: 200 });
   const sessions = useSessions({ active: true, schedule_id: cls.id, limit: 200 });
@@ -62,10 +65,6 @@ const ClassSeatMap: React.FC<{ cls: Schedule }> = ({ cls }) => {
   const activeSessions = sessions.data.items;
   const unseatedSessions = activeSessions.filter((s) => s.status === 'PENDING_SEAT' || s.status === 'AWAITING_TIMEOUT');
   const sessionOf = (ws: Workstation) => activeSessions.find((s) => s.workstation_id === ws.id);
-
-  const splitIndex = Math.ceil(labWorkstations.length / 2);
-  const leftBank = labWorkstations.slice(0, splitIndex);
-  const rightBank = labWorkstations.slice(splitIndex);
 
   const selectedWorkstation = labWorkstations.find((w) => w.id === wsId) ?? null;
   // The drawer reads live data, so a socket update refreshes it. A session that left the active list falls back to nothing.
@@ -114,37 +113,12 @@ const ClassSeatMap: React.FC<{ cls: Schedule }> = ({ cls }) => {
         description={`${cls.subject_code}${cls.section ? ` · ${cls.section}` : ''} · ${cls.room_name} · ${cls.start_time.slice(0, 5)}–${cls.end_time.slice(0, 5)}`}
         badge={<Badge variant="secondary" className="font-mono text-xs">{cls.phase === 'GRACE' ? 'Class ended · grace window' : cls.phase === 'OPEN' ? 'Opens soon' : 'In session'}</Badge>}
         actions={
-          <div className="flex items-center gap-2">
-            {cls.phase !== 'GRACE' && (
-              <Button variant="primary" size="sm" onClick={() => setManualCheckInOpen(true)} className="text-xs gap-1.5">
-                <UserPlus className="w-3.5 h-3.5" />
-                Manual Check-In
-              </Button>
-            )}
-            <ToggleGroup
-              aria-label="Seat grid density"
-              value={[density]}
-              onValueChange={(v) => {
-                const next = v[0] as 'comfortable' | 'compact' | undefined;
-                if (next) setDensity(next);
-              }}
-              spacing={1}
-              className="hidden xl:inline-flex p-0.5 rounded-lg bg-surface border border-hairline shadow-2xs"
-            >
-              <ToggleGroupItem
-                value="comfortable"
-                className="h-7 px-2.5 text-xs font-medium text-ink-muted data-pressed:bg-navy data-pressed:text-white"
-              >
-                Comfortable
-              </ToggleGroupItem>
-              <ToggleGroupItem
-                value="compact"
-                className="h-7 px-2.5 text-xs font-medium text-ink-muted data-pressed:bg-navy data-pressed:text-white"
-              >
-                Compact
-              </ToggleGroupItem>
-            </ToggleGroup>
-          </div>
+          cls.phase !== 'GRACE' ? (
+            <Button variant="primary" onClick={() => setManualCheckInOpen(true)} className="text-xs gap-2 shadow-xs cursor-pointer">
+              <UserPlus className="w-3.5 h-3.5" />
+              Manual Check-In
+            </Button>
+          ) : undefined
         }
       />
 
@@ -265,76 +239,29 @@ const ClassSeatMap: React.FC<{ cls: Schedule }> = ({ cls }) => {
         </div>
       )}
 
-      {/* Classroom Blueprint Grid */}
-      <div className="bg-surface rounded-2xl border border-hairline shadow-sm overflow-hidden space-y-4 p-4 sm:p-5">
-        {/* Instructor Podium & Whiteboard Banner */}
-        <div className="w-full py-2.5 px-4 rounded-xl bg-navy text-white text-center shadow-xs flex items-center justify-between gap-2">
-          <div className="hidden lg:block text-xs text-white/70">Door kiosk</div>
-          <div className="font-display font-semibold text-xs tracking-wider uppercase text-white flex items-center gap-2">
-            <span>Instructor Podium &amp; Presentation Whiteboard</span>
-          </div>
-          <div className="text-xs text-white/70 whitespace-nowrap">Instructor: {user?.full_name}</div>
-        </div>
-
-        {/* Dual Bank Workstation Layout (Left Bank vs Center Aisle vs Right Bank) */}
-        {labWorkstations.length === 0 && (
+      {/* Floor Plan (Lab 25: Doors on right, podium at top) */}
+      <LabFloorPlan
+        workstations={labWorkstations}
+        subjectCode={cls.subject_code}
+        instructorName={user?.full_name ? `Instructor: ${user.full_name}` : null}
+        emptyState={
           <Empty>
             <EmptyHeader>
               <EmptyTitle>No workstations in this lab</EmptyTitle>
               <EmptyDescription>Ask the laboratory custodian to register PCs under Workstations &amp; QR.</EmptyDescription>
             </EmptyHeader>
           </Empty>
+        }
+        renderCard={(ws) => (
+          <WorkstationCard
+            key={ws.id}
+            workstation={ws}
+            activeSession={sessionOf(ws)}
+            onClick={() => openPc(ws)}
+            onShowQr={() => setQrTarget(ws)}
+          />
         )}
-        <div className="grid grid-cols-1 lg:grid-cols-11 gap-4 pt-1">
-          {/* Left Bank */}
-          <div className="lg:col-span-5 space-y-2.5">
-            <div className="flex items-center justify-between text-xs font-mono font-medium text-ink-muted border-b border-hairline pb-1">
-              <span>
-                BANK A (PC 01 – {leftBank.length.toString().padStart(2, '0')})
-              </span>
-              <span>Window Side</span>
-            </div>
-            <div className={cn('grid gap-2.5', density === 'compact' ? 'grid-cols-2 xl:grid-cols-3' : 'grid-cols-2')}>
-              {leftBank.map((ws) => (
-                <WorkstationCard
-                  key={ws.id}
-                  workstation={ws}
-                  activeSession={sessionOf(ws)}
-                  onClick={() => openPc(ws)}
-                />
-              ))}
-            </div>
-          </div>
-
-          {/* Center Walkway Aisle */}
-          <div className="lg:col-span-1 flex lg:flex-col items-center justify-center py-2 lg:py-4 border-y lg:border-y-0 lg:border-x border-dashed border-outline/70">
-            <span className="text-xs font-mono uppercase tracking-widest text-ink-muted whitespace-nowrap select-none lg:[writing-mode:vertical-rl] lg:rotate-180">
-              Center Walkway Aisle
-            </span>
-          </div>
-
-          {/* Right Bank */}
-          <div className="lg:col-span-5 space-y-2.5">
-            <div className="flex items-center justify-between text-xs font-mono font-medium text-ink-muted border-b border-hairline pb-1">
-              <span>
-                BANK B (PC {(leftBank.length + 1).toString().padStart(2, '0')} –{' '}
-                {labWorkstations.length.toString().padStart(2, '0')})
-              </span>
-              <span>Door Side</span>
-            </div>
-            <div className={cn('grid gap-2.5', density === 'compact' ? 'grid-cols-2 xl:grid-cols-3' : 'grid-cols-2')}>
-              {rightBank.map((ws) => (
-                <WorkstationCard
-                  key={ws.id}
-                  workstation={ws}
-                  activeSession={sessionOf(ws)}
-                  onClick={() => openPc(ws)}
-                />
-              ))}
-            </div>
-          </div>
-        </div>
-      </div>
+      />
 
       <SlideOverDrawer
         isOpen={open}
@@ -401,6 +328,19 @@ const ClassSeatMap: React.FC<{ cls: Schedule }> = ({ cls }) => {
               </div>
             )}
           </div>
+
+          {selectedWorkstation?.qr_token && (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="w-full gap-1.5 text-xs"
+              onClick={() => setQrTarget(selectedWorkstation)}
+            >
+              <QrCode className="w-3.5 h-3.5" />
+              Show QR Code
+            </Button>
+          )}
 
           {selectedSession && (
             <div className="p-4 bg-surface rounded-xl border border-hairline space-y-3">
@@ -483,25 +423,35 @@ const ClassSeatMap: React.FC<{ cls: Schedule }> = ({ cls }) => {
         workstations={labWorkstations}
         activeSessions={activeSessions}
       />
+
+      <ShowQrModal
+        workstation={qrTarget}
+        roomName={cls.room_name}
+        canCopyToken={false}
+        onClose={() => setQrTarget(null)}
+      />
     </div>
   );
 };
 
-const WorkstationCard: React.FC<{ workstation: Workstation; activeSession?: SessionView; onClick: () => void }> = ({
+const WorkstationCard: React.FC<{
+  workstation: Workstation;
+  activeSession?: SessionView;
+  onClick: () => void;
+  onShowQr: () => void;
+}> = ({
   workstation,
   activeSession,
   onClick,
+  onShowQr,
 }) => {
   const isOccupied = workstation.status === 'OCCUPIED';
   const isMaintenance = workstation.status === 'MAINTENANCE';
 
   return (
-    <button
-      type="button"
-      onClick={onClick}
-      aria-label={`PC ${workstation.pc_number}, ${workstation.status.toLowerCase()}${activeSession ? `, ${activeSession.full_name}` : ''}`}
+    <div
       className={cn(
-        'block w-full text-left p-3 rounded-xl border transition-all duration-150 cursor-pointer select-none space-y-2 relative group shadow-xs focus-visible:outline-2 focus-visible:outline-action',
+        'w-full p-3 rounded-xl border transition-all duration-150 select-none space-y-1.5 relative group shadow-xs',
         isOccupied
           ? 'bg-status-blue-bg/25 border-status-blue-dot/30 hover:border-action hover:shadow-sm'
           : isMaintenance
@@ -509,14 +459,33 @@ const WorkstationCard: React.FC<{ workstation: Workstation; activeSession?: Sess
           : 'bg-surface border-outline hover:border-status-teal-dot hover:shadow-xs',
       )}
     >
-      <div className="flex items-center justify-between">
+      <div className="flex items-center justify-between gap-1.5">
         <span className="font-mono font-bold text-xs text-ink">PC-{workstation.pc_number.toString().padStart(2, '0')}</span>
-        <StatusBadge status={workstation.status} size="sm" />
+        <div className="flex items-center gap-1.5">
+          {workstation.qr_token && (
+            <Tip label="Show QR code">
+            <button
+              type="button"
+              aria-label={`Show QR for PC-${workstation.pc_number.toString().padStart(2, '0')}`}
+              onClick={onShowQr}
+              className="inline-flex items-center justify-center min-w-7 min-h-7 p-1.5 rounded-md border border-outline/70 bg-surface-low text-ink-secondary hover:text-ink hover:bg-surface cursor-pointer focus-visible:outline-2 focus-visible:outline-action"
+            >
+              <QrCode className="w-3.5 h-3.5" />
+            </button>
+            </Tip>
+          )}
+          <StatusBadge status={workstation.status} size="sm" />
+        </div>
       </div>
-      <div className="min-h-[32px] flex flex-col justify-center">
+      <button
+        type="button"
+        onClick={onClick}
+        aria-label={`PC ${workstation.pc_number}, ${workstation.status.toLowerCase()}${activeSession ? `, ${activeSession.full_name}` : ''}`}
+        className="w-full text-left min-h-[32px] flex flex-col justify-center cursor-pointer rounded-md focus-visible:outline-2 focus-visible:outline-action"
+      >
         {activeSession ? (
           <div className="space-y-0.5">
-            <div className="text-xs font-semibold text-ink truncate leading-tight">{activeSession.full_name}</div>
+            <Tip label={activeSession.full_name}><div className="text-xs font-semibold text-ink truncate leading-tight">{activeSession.full_name}</div></Tip>
             <div className="text-xs font-mono text-ink-muted flex items-center gap-1.5">
               {activeSession.student_id || 'Enrolled'}
               <StatusBadge status={activeSession.result} size="sm" />
@@ -529,8 +498,8 @@ const WorkstationCard: React.FC<{ workstation: Workstation; activeSession?: Sess
         ) : (
           <span className="text-xs font-mono text-status-teal-text">Ready / Vacant</span>
         )}
-      </div>
-    </button>
+      </button>
+    </div>
   );
 };
 

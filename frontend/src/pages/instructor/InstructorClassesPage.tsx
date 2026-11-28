@@ -1,18 +1,37 @@
 import React, { useState } from 'react';
-import { useSchedules } from '@/lib/queries';
+import { useSchedules, useSemesters } from '@/lib/queries';
 import { errorMessage } from '@/lib/api';
 import { PageHeader } from '@/components/app/page-header';
 import { DataTable, RowActions } from '@/components/app/data-table';
 import type { ColumnDef } from '@tanstack/react-table';
 import { RosterDrawer } from '@/components/app/roster-drawer';
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from '@/components/ui/empty';
+import {
+  Select,
+  SelectContent,
+  SelectGroup,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select';
 import type { Schedule } from '@/types/api';
 import { BookOpen, Users } from 'lucide-react';
 
 const DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 
 export const InstructorClassesPage: React.FC = () => {
-  const { data, isPending, error } = useSchedules({});
+  const semestersQuery = useSemesters();
+  const [selectedSemesterId, setSelectedSemesterId] = useState<string>('');
+  const effectiveSemesterId =
+    selectedSemesterId === 'all'
+      ? undefined
+      : selectedSemesterId || semestersQuery.data?.active_semester_id || undefined;
+  const semesterSelectValue =
+    selectedSemesterId || semestersQuery.data?.active_semester_id || 'all';
+
+  const { data, isPending, error } = useSchedules(
+    effectiveSemesterId ? { semester_id: effectiveSemesterId } : selectedSemesterId === 'all' ? { semester_id: 'all' } : {},
+  );
   const [target, setTarget] = useState<Schedule | null>(null);
 
   const mine = [...(data?.items ?? [])].sort((a, b) => a.day_of_week - b.day_of_week || a.start_time.localeCompare(b.start_time));
@@ -34,7 +53,12 @@ export const InstructorClassesPage: React.FC = () => {
       enableSorting: false,
       enableHiding: false,
       meta: { align: 'right' },
-      cell: ({ row: { original: s } }) => <RowActions label={s.subject_code} items={[{ label: 'Manage roster', icon: <Users />, onSelect: () => setTarget(s) }]} />,
+      cell: ({ row: { original: s } }) => (
+        <RowActions
+          label={s.subject_code}
+          items={[{ label: s.semester_is_active === false ? 'View roster' : 'Manage roster', icon: <Users />, onSelect: () => setTarget(s) }]}
+        />
+      ),
     },
   ];
 
@@ -43,6 +67,33 @@ export const InstructorClassesPage: React.FC = () => {
       <PageHeader
         title="My Classes"
         description="Manage the students enrolled in each of your classes. Only students on the roster can tap in at the door kiosk."
+        actions={
+          <Select
+            value={semesterSelectValue}
+            items={[
+              ...(semestersQuery.data?.items ?? []).map((sem) => ({
+                value: sem.id,
+                label: `${sem.name} ${sem.is_active ? '(Active)' : '(Archived)'}`,
+              })),
+              { value: 'all', label: 'All Semesters' },
+            ]}
+            onValueChange={(v) => setSelectedSemesterId(v || 'all')}
+          >
+            <SelectTrigger className="w-[220px] h-8 text-xs bg-surface border-outline text-ink">
+              <SelectValue placeholder="Semester" />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectGroup>
+                {(semestersQuery.data?.items ?? []).map((sem) => (
+                  <SelectItem key={sem.id} value={sem.id}>
+                    {sem.name} {sem.is_active ? '(Active)' : '(Archived)'}
+                  </SelectItem>
+                ))}
+                <SelectItem value="all">All Semesters</SelectItem>
+              </SelectGroup>
+            </SelectContent>
+          </Select>
+        }
       />
 
       <DataTable

@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ApiError, downloadBlob, errorMessage } from '@/lib/api';
 import { copyText } from '@/lib/copy';
+import { downloadCsvTemplate } from '@/lib/csv-templates';
 import { useLab } from '@/lib/lab';
 import { useCardTapped, useEnrollmentBound, useLiveSocket } from '@/lib/live';
 import {
@@ -10,16 +11,18 @@ import {
   useEnrollBatchSchedules,
   useEnrollmentBatch,
   useEnrollmentBatches,
-  useLabs,
+  useKiosks,
   useSchedules,
   useUnbindRfid,
   useUpdateEnrollmentBatch,
   type ImportRowError,
 } from '@/lib/queries';
+import { EnrollmentSummary, formatEnrollmentSummary, type EnrollmentOutcome } from '@/components/app/enrollment-summary';
 import { useNow } from '@/lib/useNow';
 import { PageHeader } from '@/components/app/page-header';
 import { Modal } from '@/components/app/modal';
-import { ConfirmDialog } from '@/components/app/confirm-dialog';
+import { ConfirmDialog, useDiscardGuard } from '@/components/app/confirm-dialog';
+import { Tip } from '@/components/app/tip';
 import { ImportErrorsTable } from '@/components/app/data-table';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Badge } from '@/components/ui/badge';
@@ -57,8 +60,6 @@ import {
   WifiOff,
 } from 'lucide-react';
 
-const BULK_TEMPLATE =
-  'f_name,m_name,l_name,suffix,email,student_id,rfid_uid\nJuan,Santos,Dela Cruz,,dela.cruz.juan@university.edu,202600101,\nMaria,,Lim,,lim.maria@university.edu,202600102,04A1B2D1\n';
 const BULK_TIMEOUT_MS = 180_000;
 
 export const CustodianBulkEnrollmentPage: React.FC = () => {
@@ -159,7 +160,7 @@ const BatchListView: React.FC<{
               <Card key={b.id} className="p-4 border border-hairline space-y-3 flex flex-col justify-between">
                 <div className="space-y-2">
                   <div className="flex items-start justify-between gap-2">
-                    <h3 className="font-display font-semibold text-sm text-ink truncate">{b.name}</h3>
+                    <Tip label={b.name}><h3 className="font-display font-semibold text-sm text-ink truncate">{b.name}</h3></Tip>
                     <Badge variant="secondary" className={pct === 100 ? 'bg-status-teal-bg text-status-teal-text font-mono' : 'bg-status-blue-bg text-status-blue-text font-mono'}>
                       {b.enrolled_count} / {b.total_count}
                     </Badge>
@@ -177,10 +178,11 @@ const BatchListView: React.FC<{
                     <CreditCard className="w-3.5 h-3.5" />
                     {b.enrolled_count < b.total_count ? 'Resume Scanning' : 'Open Batch'}
                   </Button>
+                  <Tip label={b.status === 'ACTIVE' ? 'Archive batch' : 'Restore batch'}>
                   <Button
                     variant="ghost"
                     size="icon-sm"
-                    title={b.status === 'ACTIVE' ? 'Archive batch' : 'Restore batch'}
+                    aria-label={b.status === 'ACTIVE' ? 'Archive batch' : 'Restore batch'}
                     onClick={() =>
                       updateBatch.mutate(
                         { id: b.id, status: b.status === 'ACTIVE' ? 'ARCHIVED' : 'ACTIVE' },
@@ -190,9 +192,12 @@ const BatchListView: React.FC<{
                   >
                     <Archive className="size-3.5" />
                   </Button>
-                  <Button variant="ghost" size="icon-sm" title="Delete batch metadata" onClick={() => setDeleteId(b.id)}>
+                  </Tip>
+                  <Tip label="Delete batch (keeps accounts and cards)">
+                  <Button variant="ghost" size="icon-sm" aria-label="Delete batch metadata" onClick={() => setDeleteId(b.id)}>
                     <Trash2 className="size-3.5 text-status-red-text" />
                   </Button>
+                  </Tip>
                 </div>
               </Card>
             );
@@ -245,6 +250,7 @@ const UploadBatchModal: React.FC<{
     setErrors([]);
     onClose();
   };
+  const guard = useDiscardGuard(!!(name || csv || selectedSchedules.length), close);
 
   const handleFile = async (f: File | undefined) => {
     if (!f) return;
@@ -281,11 +287,12 @@ const UploadBatchModal: React.FC<{
   return (
     <Modal
       isOpen={open}
-      onClose={close}
+      onClose={guard.requestClose}
       title="New Bulk Enrollment Batch"
-      subtitle="Upload a CSV (f_name, m_name, l_name, suffix, email, student_id, optional rfid_uid). Existing students are matched automatically."
+      subtitle="Upload a CSV (First Name, Middle Name, Last Name, Suffix, Email, Student ID, optional Section & RFID UID). Existing students are matched automatically; a blank Email is generated for new accounts."
       maxWidth="sm:max-w-2xl"
     >
+      {guard.dialog}
       <div className="space-y-4 text-xs">
         <div className="space-y-1.5">
           <Label htmlFor="batch-name" className="text-xs font-medium text-ink-secondary">Batch Name</Label>
@@ -303,7 +310,7 @@ const UploadBatchModal: React.FC<{
             variant="ghost"
             size="sm"
             className="ml-auto gap-1.5 text-xs"
-            onClick={() => downloadBlob(new Blob([BULK_TEMPLATE], { type: 'text/csv;charset=utf-8;' }), 'smartlab_bulk_enrollment_template.csv')}
+            onClick={() => downloadCsvTemplate('bulk_enrollment')}
           >
             <Download className="w-3.5 h-3.5" /> Template
           </Button>
@@ -332,7 +339,7 @@ const UploadBatchModal: React.FC<{
         )}
 
         <div className="flex justify-end gap-2 pt-2 border-t border-hairline">
-          <Button type="button" variant="subtle" size="sm" onClick={close}>Cancel</Button>
+          <Button type="button" variant="subtle" size="sm" onClick={guard.requestClose}>Cancel</Button>
           <Button type="button" variant="primary" size="sm" onClick={submit} disabled={!csv || createBatch.isPending}>
             {createBatch.isPending && <Spinner className="size-3.5 mr-1.5" />}
             Start Batch
@@ -350,7 +357,8 @@ const BulkScannerWorkspace: React.FC<{
   onBack: () => void;
 }> = ({ batchId, recentCreated, onDismissCreated, onBack }) => {
   const { selectedLabId } = useLab();
-  const labsQ = useLabs();
+  const kiosksQ = useKiosks();
+  const kiosks = kiosksQ.data ?? [];
   const batchQ = useEnrollmentBatch(batchId);
   const schedulesQ = useSchedules({ limit: 200 });
   const enrollSchedules = useEnrollBatchSchedules();
@@ -370,6 +378,8 @@ const BulkScannerWorkspace: React.FC<{
   const [kioskArmedUntil, setKioskArmedUntil] = useState<number | null>(null);
   const [scheduleModalOpen, setScheduleModalOpen] = useState(false);
   const [pickedSchedules, setPickedSchedules] = useState<string[]>([]);
+  const scheduleGuard = useDiscardGuard(pickedSchedules.length > 0, () => { setScheduleModalOpen(false); setPickedSchedules([]); });
+  const [enrollOutcome, setEnrollOutcome] = useState<EnrollmentOutcome | null>(null);
   const wedgeInputRef = useRef<HTMLInputElement>(null);
 
   const batch = batchQ.data?.batch;
@@ -380,9 +390,8 @@ const BulkScannerWorkspace: React.FC<{
   const currentItem: EnrollmentBatchItem | null =
     items.find((i) => i.user_id === selectedUserId) ?? firstPending ?? items[0] ?? null;
 
-  const kioskLabs = (labsQ.data ?? []).filter((l) => l.kiosk_id);
-  const kioskId = pickedKiosk ?? (kioskLabs.find((l) => l.id === selectedLabId) ?? kioskLabs[0])?.kiosk_id ?? null;
-  const kioskLab = kioskLabs.find((l) => l.kiosk_id === kioskId);
+  const kioskId = pickedKiosk ?? (kiosks.find((k) => k.lab_id === selectedLabId) ?? kiosks[0])?.kiosk_id ?? null;
+  const activeKiosk = kiosks.find((k) => k.kiosk_id === kioskId);
   const kioskListening = kioskArmedUntil !== null && now < kioskArmedUntil;
   const kioskSecondsLeft = kioskArmedUntil ? Math.max(0, Math.ceil((kioskArmedUntil - now) / 1000)) : 0;
 
@@ -528,11 +537,11 @@ const BulkScannerWorkspace: React.FC<{
         description={`${batch.enrolled_count} of ${batch.total_count} enrolled (${pct}%)`}
         actions={
           <div className="flex items-center gap-2">
-            <Button variant="subtle" size="sm" onClick={() => setScheduleModalOpen(true)} className="text-xs gap-1.5">
+            <Button variant="subtle" onClick={() => setScheduleModalOpen(true)} className="text-xs gap-2">
               <CalendarPlus className="w-3.5 h-3.5" />
               Enroll in Class
             </Button>
-            <Button variant="subtle" size="sm" onClick={onBack} className="text-xs gap-1.5">
+            <Button variant="subtle" onClick={onBack} className="text-xs gap-2">
               <ArrowLeft className="w-3.5 h-3.5" />
               All Batches
             </Button>
@@ -598,6 +607,8 @@ const BulkScannerWorkspace: React.FC<{
           </Button>
         </div>
       )}
+
+      {enrollOutcome && <EnrollmentSummary outcome={enrollOutcome} onDismiss={() => setEnrollOutcome(null)} />}
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
         {/* Left: Active Student Spotlight + Scanner */}
@@ -688,24 +699,27 @@ const BulkScannerWorkspace: React.FC<{
                 </div>
                 <div className="flex gap-2">
                   <div className="flex-1 min-w-0">
-                    <Select value={kioskId ?? ''} onValueChange={(v) => !kioskListening && setPickedKiosk(v)} disabled={kioskListening || kioskLabs.length === 0}>
+                    <Tip label={kioskListening ? 'Stop enrollment mode to change the kiosk' : undefined} wrap className="w-full">
+                    <Select value={kioskId ?? ''} onValueChange={(v) => !kioskListening && setPickedKiosk(v)} disabled={kioskListening || kiosks.length === 0}>
                       <SelectTrigger className="w-full h-8 text-xs bg-surface border-outline">
-                        <SelectValue placeholder="No kiosk assigned" />
+                        <SelectValue placeholder="No kiosks registered" />
                       </SelectTrigger>
                       <SelectContent>
                         <SelectGroup>
-                          {kioskLabs.map((l) => (
-                            <SelectItem key={l.id} value={l.kiosk_id!}>
-                              {l.room_name} · {l.kiosk_id} · {l.kiosk_online ? 'Online' : 'Offline'}
+                          {kiosks.map((k) => (
+                            <SelectItem key={k.kiosk_id} value={k.kiosk_id}>
+                              {k.name} · {k.room_name ?? 'Unassigned'} · {k.online ? 'Online' : 'Offline'}
                             </SelectItem>
                           ))}
                         </SelectGroup>
                       </SelectContent>
                     </Select>
+                    </Tip>
                   </div>
                   {kioskListening ? (
                     <Button type="button" variant="subtle" size="sm" onClick={stopKiosk}>Stop</Button>
                   ) : (
+                    <Tip label={!kioskId ? 'Register a kiosk first' : !connected ? 'Live connection offline. Wait for it to reconnect.' : undefined} wrap>
                     <Button
                       type="button"
                       variant="primary"
@@ -719,15 +733,16 @@ const BulkScannerWorkspace: React.FC<{
                     >
                       Start Kiosk
                     </Button>
+                    </Tip>
                   )}
                 </div>
                 {!connected && (
                   <p className="text-[11px] text-status-red-text flex items-center gap-1"><WifiOff className="size-3" /> WebSocket disconnected</p>
                 )}
-                {kioskListening && kioskLab && (
+                {kioskListening && activeKiosk && (
                   <p className="text-[11px] text-ink-muted flex items-center gap-1">
                     <TriangleAlert className="size-3 text-status-amber-dot shrink-0" />
-                    Tap cards on <strong>{kioskLab.kiosk_id}</strong>. Valid taps bind &amp; advance automatically.
+                    Tap cards on <strong>{activeKiosk.name}</strong>. Valid taps bind &amp; advance automatically.
                   </p>
                 )}
               </div>
@@ -815,11 +830,12 @@ const BulkScannerWorkspace: React.FC<{
       {/* Enroll batch into class schedules modal */}
       <Modal
         isOpen={scheduleModalOpen}
-        onClose={() => setScheduleModalOpen(false)}
+        onClose={scheduleGuard.requestClose}
         title="Enroll Batch in Class Schedule(s)"
         subtitle="Adds all active students in this batch to the selected class rosters."
         maxWidth="sm:max-w-lg"
       >
+        {scheduleGuard.dialog}
         <div className="space-y-4 text-xs">
           <div className="max-h-60 overflow-y-auto rounded-lg border border-hairline divide-y divide-hairline">
             {(schedulesQ.data?.items ?? []).map((s) => (
@@ -836,7 +852,7 @@ const BulkScannerWorkspace: React.FC<{
             ))}
           </div>
           <div className="flex justify-end gap-2">
-            <Button type="button" variant="subtle" size="sm" onClick={() => setScheduleModalOpen(false)}>Cancel</Button>
+            <Button type="button" variant="subtle" size="sm" onClick={scheduleGuard.requestClose}>Cancel</Button>
             <Button
               type="button"
               variant="primary"
@@ -847,7 +863,18 @@ const BulkScannerWorkspace: React.FC<{
                   { id: batchId, schedule_ids: pickedSchedules },
                   {
                     onSuccess: (r) => {
-                      toast.success(`Added ${r.added_count} roster enrollment(s)`);
+                      const summary: EnrollmentOutcome = {
+                        enrolled: r.enrolled_count,
+                        skippedAlready: r.details.skipped_already_enrolled.map((s) => ({
+                          label: s.student_id ? `${s.full_name} (${s.student_id})` : s.full_name,
+                        })),
+                        skippedInactive: r.details.skipped_inactive.map((s) => ({
+                          label: s.student_id ? `${s.full_name} (${s.student_id})` : s.full_name,
+                        })),
+                        failedNotFound: [],
+                      };
+                      toast.success(formatEnrollmentSummary(summary));
+                      setEnrollOutcome(summary);
                       setScheduleModalOpen(false);
                       setPickedSchedules([]);
                     },

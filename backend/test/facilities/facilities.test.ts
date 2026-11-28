@@ -76,7 +76,7 @@ describe("facilities: laboratories, workstations, schedules, rosters", { skip: d
       assert.ok(await seen());
     });
 
-    test("delete: blocked by schedules and by history, otherwise removes the lab and its PCs", async () => {
+    test("delete: blocked by schedules, attendance history, and room use requests; otherwise removes the lab and its PCs", async () => {
       assert.equal(code(await w.facilities.laboratories.remove(w.ids.lab)), "LAB_HAS_SCHEDULES");
       const b = await w.facilities.laboratories.create({ room_name: "Lab B", location_lat: 7.1, location_lng: 125.1 });
       assert.ok(b.ok);
@@ -84,6 +84,20 @@ describe("facilities: laboratories, workstations, schedules, rosters", { skip: d
       assert.equal(code(await w.facilities.laboratories.remove(b.value.id)), "OK");
       assert.equal((await db.query("SELECT 1 FROM workstations WHERE lab_id = $1", [b.value.id])).rowCount, 0);
       assert.equal(code(await w.facilities.laboratories.remove(b.value.id)), "NOT_FOUND");
+
+      // A lab referenced by room_use_requests returns HAS_HISTORY instead of throwing a 23503 FK error.
+      const c = await w.facilities.laboratories.create({ room_name: "Lab C", location_lat: 7.1, location_lng: 125.1 });
+      assert.ok(c.ok);
+      const rur = await w.facilities.roomRequests.create({ id: w.ids.instructor, role: "INSTRUCTOR" }, {
+        lab_id: c.value.id,
+        request_date: "2026-11-16",
+        start_time: "13:00",
+        end_time: "14:00",
+        purpose: "Lab test",
+      });
+      assert.ok(rur.ok);
+      assert.equal(code(await w.facilities.laboratories.remove(c.value.id)), "HAS_HISTORY");
+
       // history without schedules: sessions of a lab whose schedules were removed cannot exist (FK), so delete the schedules' sessions' lab last
       await db.query("DELETE FROM class_schedules WHERE lab_id = $1 AND id <> $2", [w.ids.lab, w.ids.cs101]);
       await w.tapAt(UIDS.ana, "08:00");
@@ -98,9 +112,9 @@ describe("facilities: laboratories, workstations, schedules, rosters", { skip: d
       assert.ok(r.value.qr_token && r.value.qr_token.length >= 40);
       assert.equal(code(await w.facilities.workstations.create({ lab_id: w.ids.lab, pc_number: 16 })), "PC_NUMBER_TAKEN");
       assert.equal(code(await w.facilities.workstations.create({ lab_id: "00000000-0000-0000-0000-000000000000", pc_number: 1 })), "NOT_FOUND");
-      const pub = await w.facilities.workstations.list({ includeQr: false, limit: 50, offset: 0 });
+      const pub = await w.facilities.workstations.list({ principal: w.principal(w.ids.ana, "STUDENT"), limit: 50, offset: 0 });
       assert.ok(pub.items.every((p) => p.qr_token === undefined));
-      const adm = await w.facilities.workstations.list({ includeQr: true, limit: 50, offset: 0 });
+      const adm = await w.facilities.workstations.list({ principal: w.principal(w.ids.custodian, "CUSTODIAN"), limit: 50, offset: 0 });
       assert.ok(adm.items.every((p) => typeof p.qr_token === "string"));
       assert.equal(adm.total, 4);
     });
@@ -125,6 +139,29 @@ describe("facilities: laboratories, workstations, schedules, rosters", { skip: d
       assert.equal(code(await w.facilities.workstations.remove(w.pcs[0].id)), "HAS_HISTORY");
       assert.equal(code(await w.facilities.workstations.remove(w.pcs[2].id)), "OK");
       assert.equal(code(await w.facilities.workstations.remove(w.pcs[2].id)), "NOT_FOUND");
+    });
+
+    test("bulkRotateQr rotates selected or all lab workstations atomically and emits events", async () => {
+      const subset = await w.facilities.workstations.bulkRotateQr({ lab_id: w.ids.lab, workstation_ids: [w.pcs[0].id, w.pcs[1].id] });
+      assert.ok(subset.ok);
+      assert.equal(subset.value.rotated, 2);
+      assert.notEqual(subset.value.items[0].qr_token, w.pcs[0].token);
+      assert.notEqual(subset.value.items[1].qr_token, w.pcs[1].token);
+      const thirdBefore = (await w.facilities.workstations.list({ principal: w.principal(w.ids.custodian, "CUSTODIAN"), lab_id: w.ids.lab, limit: 50, offset: 0 })).items.find((p) => p.id === w.pcs[2].id);
+      assert.equal(thirdBefore?.qr_token, w.pcs[2].token);
+      assert.equal(w.events.of("WORKSTATION_UPDATED").filter((e) => (e.payload as { qr_rotated?: boolean }).qr_rotated).length, 2);
+
+      const all = await w.facilities.workstations.bulkRotateQr({ lab_id: w.ids.lab });
+      assert.ok(all.ok);
+      assert.equal(all.value.rotated, 3);
+      assert.notEqual(all.value.items[2].qr_token, w.pcs[2].token);
+
+      const otherLab = await w.facilities.laboratories.create({ room_name: "Lab B", location_lat: 7.86, location_lng: 125.05 });
+      assert.ok(otherLab.ok);
+      const otherPc = await w.facilities.workstations.create({ lab_id: otherLab.value.id, pc_number: 1 });
+      assert.ok(otherPc.ok);
+      assert.equal(code(await w.facilities.workstations.bulkRotateQr({ lab_id: w.ids.lab, workstation_ids: [otherPc.value.id] })), "NOT_FOUND");
+      assert.equal(code(await w.facilities.workstations.bulkRotateQr({ lab_id: "00000000-0000-0000-0000-000000000000" })), "NOT_FOUND");
     });
   });
 

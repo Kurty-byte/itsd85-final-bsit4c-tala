@@ -1,4 +1,5 @@
 import { Label } from '@/components/ui/label';
+import { Tip } from '@/components/app/tip';
 import { Skeleton } from '@/components/ui/skeleton';
 import { ConfirmDialog } from '@/components/app/confirm-dialog';
 import { DataTable, useBulkFeedback, useServerTable } from '@/components/app/data-table';
@@ -17,9 +18,10 @@ import type { DateRange } from 'react-day-picker';
 import { toast } from 'sonner';
 import { downloadBlob, errorMessage } from '@/lib/api';
 import { noteLabel } from '@/lib/utils';
-import { exportSessionsCsv, useAbsences, useBulkSessions, useSchedules, useSessions } from '@/lib/queries';
+import { generateAttendanceSheetPdf, type SheetPaper } from '@/lib/attendance-sheet-pdf';
+import { exportSessionsCsv, fetchAttendanceSheet, useAbsences, useBulkSessions, useSchedules, useSemesters, useSessions } from '@/lib/queries';
 import type { AbsenceReport, AttendanceResult, ReviewState, SessionStatus, SessionView } from '@/types/api';
-import { CalendarDays, Download, Monitor, FileSpreadsheet, UserX } from 'lucide-react';
+import { CalendarDays, Download, FileText, Monitor, FileSpreadsheet, UserX } from 'lucide-react';
 
 const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 const REASON = { NO_TAP: 'No tap', ABSENT_RESULT: 'Marked absent' } as const;
@@ -58,12 +60,32 @@ export const InstructorLogsPage: React.FC = () => {
   const [absDate, setAbsDate] = useState(todayLocal);
   const [absCalendarOpen, setAbsCalendarOpen] = useState(false);
   const [exporting, setExporting] = useState(false);
+  const [printing, setPrinting] = useState(false);
+  const [sheetPaper, setSheetPaper] = useState<SheetPaper>('long');
   const st = useServerTable({ pageSize: 10 });
   const bulk = useBulkSessions();
   const [bulkTarget, setBulkTarget] = useState<{ label: string; confirm?: boolean; request: Parameters<typeof bulk.mutateAsync>[0]; clear: () => void } | null>(null);
 
-  const schedules = useSchedules({});
+  const semestersQuery = useSemesters();
+  const [selectedSemesterId, setSelectedSemesterId] = useState<string>('');
+  const effectiveSemesterId =
+    selectedSemesterId === 'all'
+      ? 'all'
+      : selectedSemesterId || semestersQuery.data?.active_semester_id || undefined;
+  const semesterSelectValue =
+    selectedSemesterId || semestersQuery.data?.active_semester_id || 'all';
+
+  const schedules = useSchedules(effectiveSemesterId ? { semester_id: effectiveSemesterId } : {});
+  // Labels for both the list and the trigger, so the trigger never falls back to the raw schedule id.
+  const classItems = [
+    { value: 'ALL', label: 'All my classes' },
+    ...(schedules.data?.items ?? []).map((s) => ({
+      value: s.id,
+      label: `${s.subject_code} · ${s.section} · ${DAYS[s.day_of_week]} ${s.start_time.slice(0, 5)} – ${s.end_time.slice(0, 5)}`,
+    })),
+  ];
   const filters = {
+    semester_id: effectiveSemesterId,
     schedule_id: scheduleId === 'ALL' ? undefined : scheduleId,
     from: from || undefined,
     to: to || undefined,
@@ -158,39 +180,114 @@ export const InstructorLogsPage: React.FC = () => {
     }
   };
 
+  const handleSheet = async () => {
+    if (!filters.schedule_id) return;
+    setPrinting(true);
+    try {
+      generateAttendanceSheetPdf(await fetchAttendanceSheet(filters.schedule_id), sheetPaper);
+      toast.success('Attendance sheet downloaded');
+    } catch (e) {
+      toast.error(errorMessage(e));
+    } finally {
+      setPrinting(false);
+    }
+  };
+
   return (
     <div className="space-y-6 max-w-7xl mx-auto font-sans">
       <PageHeader
         title="Attendance Logs & CSV Export"
         description="Filter attendance records by class and date, check who was absent, and export official CSV reports."
         actions={
-          <Button variant="primary" onClick={handleExport} disabled={exporting} className="font-mono text-xs gap-2 shadow-sm cursor-pointer">
-            <Download className="w-3.5 h-3.5" />
-            {exporting ? 'Exporting...' : 'Export CSV'}
-          </Button>
+          <>
+            <Select
+              value={sheetPaper}
+              items={[
+                { value: 'long', label: 'Long (8.5 × 13 in)' },
+                { value: 'letter', label: 'Letter (8.5 × 11 in)' },
+              ]}
+              onValueChange={(v) => setSheetPaper(v as SheetPaper)}
+            >
+              <SelectTrigger aria-label="Attendance sheet paper size" className="w-40 font-mono text-xs">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectGroup>
+                  <SelectItem value="long">Long (8.5 × 13 in)</SelectItem>
+                  <SelectItem value="letter">Letter (8.5 × 11 in)</SelectItem>
+                </SelectGroup>
+              </SelectContent>
+            </Select>
+            <Tip label={filters.schedule_id ? undefined : 'Pick a class first'} wrap>
+            <Button
+              variant="outline"
+              onClick={handleSheet}
+              disabled={printing || !filters.schedule_id}
+              className="font-mono text-xs gap-2 shadow-sm cursor-pointer"
+            >
+              <FileText className="w-3.5 h-3.5" />
+              {printing ? 'Preparing...' : 'Attendance Sheet (PDF)'}
+            </Button>
+            </Tip>
+            <Button variant="primary" onClick={handleExport} disabled={exporting} className="font-mono text-xs gap-2 shadow-sm cursor-pointer">
+              <Download className="w-3.5 h-3.5" />
+              {exporting ? 'Exporting...' : 'Export CSV'}
+            </Button>
+          </>
         }
       />
 
       <div className="p-4 bg-surface rounded-xl border border-hairline shadow-xs grid grid-cols-1 sm:grid-cols-12 gap-3 items-end">
-        <div className="sm:col-span-6">
+        <div className="sm:col-span-4">
+          <Label htmlFor="logs-semester" className="block text-xs font-mono uppercase text-ink-muted mb-1 font-semibold">Semester</Label>
+          <Select
+            value={semesterSelectValue}
+            items={[
+              ...(semestersQuery.data?.items ?? []).map((sem) => ({
+                value: sem.id,
+                label: `${sem.name} ${sem.is_active ? '(Active)' : '(Archived)'}`,
+              })),
+              { value: 'all', label: 'All Semesters' },
+            ]}
+            onValueChange={(v) => {
+              setSelectedSemesterId(v || 'all');
+              setScheduleId('ALL');
+              st.reset();
+            }}
+          >
+            <SelectTrigger id="logs-semester" className="w-full text-xs font-mono h-8 bg-surface border-outline text-ink">
+              <SelectValue placeholder="Semester" />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectGroup>
+                {(semestersQuery.data?.items ?? []).map((sem) => (
+                  <SelectItem key={sem.id} value={sem.id}>
+                    {sem.name} {sem.is_active ? '(Active)' : '(Archived)'}
+                  </SelectItem>
+                ))}
+                <SelectItem value="all">All Semesters</SelectItem>
+              </SelectGroup>
+            </SelectContent>
+          </Select>
+        </div>
+        <div className="sm:col-span-4">
           <Label htmlFor="logs-class" className="block text-xs font-mono uppercase text-ink-muted mb-1 font-semibold">Class</Label>
-          <Select value={scheduleId} onValueChange={(v) => reset(setScheduleId)(v || 'ALL')}>
+          <Select value={scheduleId} items={classItems} onValueChange={(v) => reset(setScheduleId)(v || 'ALL')}>
             <SelectTrigger id="logs-class" className="w-full text-xs font-mono h-8 bg-surface border-outline text-ink">
               <SelectValue placeholder="All my classes" />
             </SelectTrigger>
             <SelectContent>
               <SelectGroup>
-                <SelectItem value="ALL">All my classes</SelectItem>
-                {schedules.data?.items.map((s) => (
-                  <SelectItem key={s.id} value={s.id}>
-                    {s.subject_code} · {DAYS[s.day_of_week]} {s.start_time.slice(0, 5)} – {s.end_time.slice(0, 5)}
+                {classItems.map((c) => (
+                  <SelectItem key={c.value} value={c.value}>
+                    {c.label}
                   </SelectItem>
                 ))}
               </SelectGroup>
             </SelectContent>
           </Select>
         </div>
-        <div className="sm:col-span-6">
+        <div className="sm:col-span-4">
           <Label htmlFor="logs-date-range" className="block text-xs font-mono uppercase text-ink-muted mb-1 font-semibold">Date Range</Label>
           <Popover>
             <PopoverTrigger
@@ -220,6 +317,25 @@ export const InstructorLogsPage: React.FC = () => {
             </PopoverContent>
           </Popover>
         </div>
+        {(selectedSemesterId !== '' || scheduleId !== 'ALL' || from !== '' || to !== '') && (
+          <div className="sm:col-span-12 flex justify-end">
+            <Button
+              type="button"
+              variant="ghost"
+              size="xs"
+              className="text-xs text-ink-muted hover:text-ink"
+              onClick={() => {
+                setSelectedSemesterId('');
+                setScheduleId('ALL');
+                setFrom('');
+                setTo('');
+                st.reset();
+              }}
+            >
+              Reset filters
+            </Button>
+          </div>
+        )}
       </div>
 
       <DataTable

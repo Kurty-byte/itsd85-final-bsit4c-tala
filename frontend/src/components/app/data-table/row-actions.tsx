@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react';
 import { MoreHorizontal } from 'lucide-react';
 import { Button } from '@/components/ui/button';
+import { Tip } from '@/components/app/tip';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 
 export interface RowActionItem {
@@ -21,9 +22,11 @@ export function RowActions({ label, items }: { label: string; items: RowActionIt
   return (
     <div className="flex justify-end">
       <DropdownMenu>
-        <DropdownMenuTrigger render={<Button type="button" variant="ghost" size="icon-sm" aria-label={`Actions for ${label}`} />}>
-          <MoreHorizontal className="size-4" />
-        </DropdownMenuTrigger>
+        <Tip label="More actions">
+          <DropdownMenuTrigger render={<Button type="button" variant="ghost" size="icon-sm" aria-label={`Actions for ${label}`} />}>
+            <MoreHorizontal className="size-4" />
+          </DropdownMenuTrigger>
+        </Tip>
         <DropdownMenuContent align="end" className="min-w-44">
           {shown.map((item, i) => (
             <div key={item.label}>

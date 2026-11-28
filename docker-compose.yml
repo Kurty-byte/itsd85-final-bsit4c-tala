@@ -1,19 +1,21 @@
+name: tala
+
 services:
   postgres:
     image: postgres:17
-    container_name: smartlab-postgres
+    container_name: tala-postgres
     restart: unless-stopped
     environment:
-      POSTGRES_USER: smartlab
+      POSTGRES_USER: tala
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
-      POSTGRES_DB: smartlab
+      POSTGRES_DB: tala
     ports:
       # Loopback only: for running the backend and its tests from the host (npm run dev / npm test).
       - "127.0.0.1:5432:5432"
     volumes:
       - pgdata:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U smartlab -d smartlab"]
+      test: ["CMD-SHELL", "pg_isready -U tala -d tala"]
       interval: 5s
       timeout: 5s
       retries: 10
@@ -29,7 +31,7 @@ services:
 
   backend:
     build: .
-    container_name: smartlab-backend
+    container_name: tala-backend
     restart: unless-stopped
     depends_on:
       postgres:
@@ -39,7 +41,7 @@ services:
     environment:
       NODE_ENV: production
       PORT: 3000
-      DATABASE_URL: postgres://smartlab:${POSTGRES_PASSWORD}@postgres:5432/smartlab
+      DATABASE_URL: postgres://tala:${POSTGRES_PASSWORD}@postgres:5432/tala
       MQTT_URL: mqtt://mosquitto:1883
       MQTT_USERNAME: ${MQTT_USERNAME:-}
       MQTT_PASSWORD: ${MQTT_PASSWORD:-}

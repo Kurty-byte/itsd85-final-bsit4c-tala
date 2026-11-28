@@ -2,6 +2,30 @@ import React from 'react';
 import type { PcStatus, SessionStatus, ReviewState, AttendanceResult } from '../../types/api';
 import { cn } from '../../lib/utils';
 import { Badge } from '../ui/badge';
+import { Tip } from './tip';
+
+// Hover help for the states whose meaning is not obvious from the label.
+const DESCRIPTIONS: Partial<Record<BadgeType, string>> = {
+  AVAILABLE: 'Free for a student to claim by scanning its QR code.',
+  OCCUPIED: 'A student is seated at this PC.',
+  MAINTENANCE: 'Out of service. Students cannot claim it.',
+  PENDING_SEAT: 'Tapped in at the door but has not scanned a PC yet. Expires after 10 minutes.',
+  AWAITING_TIMEOUT: 'Class ended. The student has 30 minutes to confirm leaving with Remote Time-Out.',
+  COMPLETED: 'Checked out normally.',
+  UNVERIFIED_EXIT: 'Left without a verified time-out. Needs instructor or custodian review.',
+  EXPIRED: 'Tapped in but never claimed a PC within 10 minutes.',
+  PRESENT: 'Tapped in up to 10 minutes after class start.',
+  LATE: 'Tapped in 10 to 30 minutes after class start.',
+  ABSENT: 'Tapped in more than 30 minutes after class start, or did not attend.',
+  PENDING_REVIEW: 'Waiting for an instructor or custodian to approve or reject.',
+  APPROVED: 'Reviewed and accepted.',
+  REJECTED: 'Reviewed and rejected. Result set to Absent.',
+  NONE: 'No review needed.',
+  UNCLAIMED_SEAT_EXIT: 'Tapped out at the door without ever claiming a PC.',
+  RAPID_CADENCE_PROXY: 'Taps less than 2 seconds apart. Possible proxy tapping.',
+  GEOFENCE_CLAIM_EXCEEDED: 'PC claim was attempted outside the lab geofence.',
+  GEOFENCE_TIMEOUT_EXCEEDED: 'Remote Time-Out was attempted outside the lab geofence.',
+};
 
 export type BadgeType =
   | PcStatus
@@ -114,6 +138,7 @@ export const StatusBadge: React.FC<StatusBadgeProps> = ({
   };
 
   return (
+    <Tip label={DESCRIPTIONS[status]}>
     <Badge
       variant="outline"
       className={cn(
@@ -133,5 +158,6 @@ export const StatusBadge: React.FC<StatusBadgeProps> = ({
       />
       <span>{displayLabel}</span>
     </Badge>
+    </Tip>
   );
 };

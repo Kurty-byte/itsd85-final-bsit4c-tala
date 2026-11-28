@@ -12,7 +12,7 @@ interface LabValue {
 }
 
 const LabContext = createContext<LabValue | null>(null);
-const KEY = 'smartlab_lab';
+const KEY = 'tala_lab';
 
 const readStored = () => {
   try { return sessionStorage.getItem(KEY) ?? undefined; } catch { return undefined; }

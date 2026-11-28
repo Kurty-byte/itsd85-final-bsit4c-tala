@@ -43,7 +43,7 @@ export interface DataTableProps<T> {
   columns: ColumnDef<T>[];
   data: T[];
   getRowId: (row: T) => string;
-  /** Key for the remembered column visibility (localStorage `smartlab_cols_<tableId>`). */
+  /** Key for the remembered column visibility (localStorage `tala_cols_<tableId>`). */
   tableId: string;
   /** Server-side paging, sorting and filtering; pass the matching `total`. Omit for a client-side table. */
   server?: ServerTable;
@@ -72,7 +72,7 @@ export interface DataTableProps<T> {
   bare?: boolean;
 }
 
-const visibilityKey = (id: string) => `smartlab_cols_${id}`;
+const visibilityKey = (id: string) => `tala_cols_${id}`;
 const readVisibility = (id: string): VisibilityState => {
   try {
     return JSON.parse(localStorage.getItem(visibilityKey(id)) ?? '{}') as VisibilityState;

@@ -179,6 +179,12 @@ describe("REST API end to end (inject)", { skip: dbSkip }, () => {
     const report = await call(gil, "GET", `/api/v1/class-schedules/${w.ids.cs101}/absences?date=2026-11-16`);
     assert.deepEqual(report.json().absent.map((a: { reason: string }) => a.reason), ["NO_TAP"]);
     assert.equal((await call(gil, "GET", `/api/v1/class-schedules/${w.ids.cs101}/absences?date=2026-11-17`)).statusCode, 422);
+
+    const sheet = await call(gil, "GET", `/api/v1/class-schedules/${w.ids.cs101}/attendance-sheet`);
+    assert.equal(sheet.statusCode, 200);
+    assert.deepEqual(sheet.json().dates, ["2026-11-16"]);
+    assert.equal((await call(hana, "GET", `/api/v1/class-schedules/${w.ids.cs101}/attendance-sheet`)).statusCode, 403);
+    assert.equal((await call(await login("ana@t.test"), "GET", `/api/v1/class-schedules/${w.ids.cs101}/attendance-sheet`)).statusCode, 403);
   });
 
   test("laboratories: custodian create, move the kiosk, delete with 409 reasons; schedules need a roster", async () => {

@@ -69,23 +69,24 @@ describe("identity: auth, users, RFID, CSV import", { skip: dbSkip }, () => {
       assert.equal((await w.identity.login("new@t.test", r.value.temporary_password)).ok, true);
     });
 
-    test("duplicates map to typed conflicts; a card on an instructor is NOT_A_STUDENT", async () => {
+    test("duplicates map to typed conflicts; sections on an instructor are NOT_A_STUDENT while instructor cards are allowed", async () => {
       const code = async (p: Promise<{ ok: boolean; error?: { code: string } }>) => (await p).error?.code ?? "OK";
       assert.equal(await code(w.identity.users.create({ ...input, email: "ana@t.test" })), "EMAIL_TAKEN");
       assert.equal(await code(w.identity.users.create({ ...input, student_id: "S-1" })), "STUDENT_ID_TAKEN");
       assert.equal(await code(w.identity.users.create({ ...input, rfid_uid: UIDS.ana })), "CARD_TAKEN");
-      assert.equal(await code(w.identity.users.create({ ...input, role: "INSTRUCTOR", rfid_uid: "04AABBCC" })), "NOT_A_STUDENT");
+      assert.equal(await code(w.identity.users.create({ ...input, email: "inst2@t.test", student_id: null, role: "INSTRUCTOR", rfid_uid: "04AABBCC" })), "OK");
+      assert.equal(await code(w.identity.users.create({ ...input, email: "inst3@t.test", student_id: null, role: "INSTRUCTOR", section_ids: [w.ids.sectionId] })), "NOT_A_STUDENT");
       assert.equal(await code(w.identity.users.create({ ...input, rfid_uid: "xyz" })), "INVALID_UID");
     });
 
-    test("update edits fields, deactivates, and refuses to touch custodian accounts", async () => {
-      const r = await w.identity.users.update(w.ids.ana, { f_name: "Anna", is_active: false });
+    test("update edits fields, deactivates, refuses to touch custodian accounts, and blocks role change when section-bound", async () => {
+      const r = await w.identity.users.update(w.ids.ana, { f_name: "Anna", is_active: false, section_ids: [w.ids.sectionId] });
       assert.ok(r.ok);
       assert.deepEqual([r.value.full_name, r.value.is_active], ["Anna Reyes", false]);
       const c = await w.identity.users.update(w.ids.custodian, { is_active: false });
       assert.ok(!c.ok && c.error.code === "FORBIDDEN");
       const role = await w.identity.users.update(w.ids.ana, { role: "INSTRUCTOR" });
-      assert.ok(!role.ok && role.error.code === "NOT_A_STUDENT", "a student with a card cannot become an instructor");
+      assert.ok(!role.ok && role.error.code === "NOT_A_STUDENT", "a student bound to a section cannot become an instructor");
     });
 
     test("delete works for a user with no history and returns HAS_HISTORY otherwise", async () => {
@@ -101,8 +102,21 @@ describe("identity: auth, users, RFID, CSV import", { skip: dbSkip }, () => {
     test("list filters by role and search and paginates", async () => {
       assert.equal((await w.identity.users.list({ role: "STUDENT", limit: 50, offset: 0 })).total, 3);
       assert.deepEqual((await w.identity.users.list({ q: "santos", limit: 50, offset: 0 })).items.map((u) => u.email), ["ben@t.test"]);
+      assert.equal((await w.identity.users.list({ q: "%", limit: 50, offset: 0 })).total, 0, "literal % must not act as a wildcard");
+      assert.equal((await w.identity.users.listDirectory({ q: "____", limit: 50, offset: 0 })).total, 0, "literal _ must not act as a wildcard");
       const p = await w.identity.users.list({ limit: 2, offset: 0 });
       assert.deepEqual([p.items.length, p.total], [2, 6]);
+    });
+
+    test("invalid section_ids in create or update returns VALIDATION_ERROR without committing the user mutation", async () => {
+      const badSec = "00000000-0000-4000-8000-000000000099";
+      const created = await w.identity.users.create({ ...input, email: "ghost-sec@t.test", student_id: "S-999", section_ids: [badSec] });
+      assert.ok(!created.ok && created.error.code === "VALIDATION_ERROR");
+      assert.equal((await db.query("SELECT 1 FROM users WHERE email = 'ghost-sec@t.test'")).rowCount, 0);
+
+      const updated = await w.identity.users.update(w.ids.ana, { f_name: "ShouldNotStick", section_ids: [badSec] });
+      assert.ok(!updated.ok && updated.error.code === "VALIDATION_ERROR");
+      assert.equal((await w.identity.users.getUser(w.ids.ana))?.f_name, "Ana");
     });
 
     test("reset-password returns a new one-time password and forces a change", async () => {
@@ -130,7 +144,7 @@ describe("identity: auth, users, RFID, CSV import", { skip: dbSkip }, () => {
       const taken = await w.identity.users.bindRfid(w.ids.ben, UIDS.ana);
       assert.ok(!taken.ok && taken.error.code === "CARD_TAKEN");
       const prof = await w.identity.users.bindRfid(w.ids.instructor, "04AABBCC");
-      assert.ok(!prof.ok && prof.error.code === "NOT_A_STUDENT");
+      assert.ok(prof.ok && prof.value.has_rfid);
     });
 
     test("block keeps the card bound and rejected at the kiosk; unblock restores it; a new card clears the block", async () => {
@@ -190,6 +204,46 @@ describe("identity: auth, users, RFID, CSV import", { skip: dbSkip }, () => {
       assert.ok(!noCol.ok && noCol.errors[0].field === "header");
       const empty = await w.identity.importStudents(header);
       assert.ok(!empty.ok);
+    });
+
+    describe("generated emails", () => {
+      const hdr = "First Name,Middle Name,Last Name,Suffix,Email,Student ID\n";
+
+      test("blank Email cells get generated, unique emails; filled ones are kept", async () => {
+        const first = await w.identity.importStudents(`${hdr}Juan,,Cruz,,,S-30\n`);
+        assert.ok(first.ok);
+        assert.equal(first.created[0].email, "s.cruz.j@tala.cisc.edu");
+        const r = await w.identity.importStudents(
+          `${hdr}Jose,,Cruz,,s.cruz.j2@tala.cisc.edu,S-31\nJuana,,Cruz,,,S-32\nKurt Vincent,Mendoza,Velasco,,,S-33\nLea,,Lim,Jr.,lea@t.test,S-34\n`,
+        );
+        assert.ok(r.ok, r.ok ? "" : JSON.stringify(r.errors));
+        assert.deepEqual(
+          r.created.map((c) => c.email),
+          ["s.cruz.j2@tala.cisc.edu", "s.cruz.j3@tala.cisc.edu", "s.velasco.kv@tala.cisc.edu", "lea@t.test"],
+        );
+        assert.equal((await w.identity.login("s.velasco.kv@tala.cisc.edu", r.created[2].temporary_password)).ok, true);
+      });
+
+      test("an un-generatable name with blank Email is a row error and nothing is created", async () => {
+        const r = await w.identity.importStudents(`${hdr}李,,王,,,S-40\nAna,,Reyes,,,S-41\n`);
+        assert.ok(!r.ok && r.errors.some((e) => e.row === 2 && e.field === "email"));
+        assert.equal(await count(), 6);
+      });
+
+      test("a file without an Email column is accepted", async () => {
+        const r = await w.identity.importStudents("First Name,Last Name,Student ID\nLea,Lim,S-50\n");
+        assert.ok(r.ok);
+        assert.equal(r.created[0].email, "s.lim.l@tala.cisc.edu");
+      });
+
+      test("instructor blank Email becomes f.<first>.<last>@tala.cisc.edu, numbered on collision", async () => {
+        const r = await w.identity.importInstructors("First Name,Last Name,Email\nMaria,Santos,\nMaria,Santos,\nLea,Lim,lea.lim@t.test\n");
+        assert.ok(r.ok, r.ok ? "" : JSON.stringify(r.errors));
+        assert.deepEqual(r.created.map((c) => c.email), ["f.maria.santos@tala.cisc.edu", "f.maria.santos2@tala.cisc.edu", "lea.lim@t.test"]);
+        const noCol = await w.identity.importInstructors("First Name,Last Name\nMaria,Santos\n");
+        assert.ok(noCol.ok);
+        assert.equal(noCol.created[0].email, "f.maria.santos3@tala.cisc.edu");
+      });
     });
   });
 });

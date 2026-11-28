@@ -11,6 +11,7 @@ const ListQuery = Type.Object({
   ...Page,
   me: Type.Optional(Type.Boolean()),
   active: Type.Optional(Type.Boolean()),
+  semester_id: Type.Optional(Type.Union([Uuid, Type.Literal("all")])),
   workstation_id: Type.Optional(Uuid),
   schedule_id: Type.Optional(Uuid),
   from: Type.Optional(IsoDate),

@@ -1,4 +1,4 @@
-# SmartLab backend image. Build context is the repo root: docker build -t smartlab-backend .
+# Tala backend image. Build context is the repo root: docker build -t tala-backend .
 # Single Node process (ticker and WebSocket hub are in-process): never run more than one replica.
 
 FROM node:22-slim AS build

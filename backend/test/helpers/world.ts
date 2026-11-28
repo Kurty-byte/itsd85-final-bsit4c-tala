@@ -26,7 +26,7 @@ export async function makeWorld(db: pg.Pool, startAt = "08:00") {
   const deps = { db, clock, events, log: { info() {}, warn() {} }, rfidSecret: config.rfidHmacSecret, labTz: config.labTz };
   const attendance = createAttendance(deps);
   const identity = createIdentity({ db, rfidSecret: config.rfidHmacSecret });
-  const facilities = createFacilities({ db, events });
+  const facilities = createFacilities({ db, events, clock, labTz: config.labTz });
 
   const pw = await hashPassword("password1");
   const user = async (fName: string, lName: string, email: string, role: string, uid: string | null, sid: string | null = null) =>
@@ -44,6 +44,7 @@ export async function makeWorld(db: pg.Pool, startAt = "08:00") {
   const ben = await user("Ben", "Santos", "ben@t.test", "STUDENT", UIDS.ben, "S-2");
   const carla = await user("Carla", "Cruz", "carla@t.test", "STUDENT", UIDS.carla, "S-3");
 
+  await db.query("INSERT INTO kiosks (kiosk_id, name) VALUES ('lab-1', 'Lab 25 – Entrance') ON CONFLICT DO NOTHING");
   const lab = (
     await db.query<{ id: string }>("INSERT INTO laboratories (kiosk_id, room_name, location_lat, location_lng) VALUES ('lab-1','Lab 25', 7.8596, 125.0515) RETURNING id")
   ).rows[0].id;
@@ -54,12 +55,15 @@ export async function makeWorld(db: pg.Pool, startAt = "08:00") {
     pcs.push({ id, token, n });
   }
   // Every class needs a roster, so the three students are enrolled in each. Tests that need an outsider remove them.
+  const semesterId = (
+    await db.query<{ id: string }>("INSERT INTO semesters (name, is_active) VALUES ('Test Semester', TRUE) RETURNING id")
+  ).rows[0].id;
   const subject = async (code: string, title: string) => (await db.query<{ id: string }>("INSERT INTO subjects (code, title) VALUES ($1,$2) RETURNING id", [code, title])).rows[0].id;
   const cs101Subject = await subject("CS101", "Intro to Computing");
   const cs102Subject = await subject("CS102", "Data Structures");
   const sectionId = (await db.query<{ id: string }>("INSERT INTO sections (name) VALUES ('ZZ-1') RETURNING id")).rows[0].id;
   const schedule = async (subjectId: string, start: string, end: string, instr = instructor) => {
-    const id = (await db.query<{ id: string }>("INSERT INTO class_schedules (instructor_id, lab_id, subject_id, section_id, day_of_week, start_time, end_time) VALUES ($1,$2,$3,$6,1,$4,$5) RETURNING id", [instr, lab, subjectId, start, end, sectionId])).rows[0].id;
+    const id = (await db.query<{ id: string }>("INSERT INTO class_schedules (semester_id, instructor_id, lab_id, subject_id, section_id, day_of_week, start_time, end_time) VALUES ($7,$1,$2,$3,$6,1,$4,$5) RETURNING id", [instr, lab, subjectId, start, end, sectionId, semesterId])).rows[0].id;
     await db.query("INSERT INTO class_enrollments (schedule_id, user_id) SELECT $1::uuid, unnest($2::uuid[])", [id, [ana, ben, carla]]);
     return id;
   };
@@ -68,15 +72,15 @@ export async function makeWorld(db: pg.Pool, startAt = "08:00") {
 
   const principal = (id: string, role: "STUDENT" | "INSTRUCTOR" | "CUSTODIAN") => ({ id, role });
   /** A live tap at `hhmm`: the server clock moves there first, so the tap is not clock-skewed. */
-  const tapAt = async (uid: string, hhmm: string) => {
-    clock.set(at(hhmm));
-    return attendance.tap({ kioskId: "lab-1", rawUid: uid, recordedAtMs: ms(hhmm) });
+  const tapAt = async (uid: string, hhmm: string, date = MONDAY) => {
+    clock.set(at(hhmm, date));
+    return attendance.tap({ kioskId: "lab-1", rawUid: uid, recordedAtMs: ms(hhmm, date) });
   };
   const sessionsOf = async (userId: string) => (await db.query("SELECT * FROM attendance_sessions WHERE user_id = $1 ORDER BY time_in", [userId])).rows;
 
   return {
     db, clock, events, attendance, identity, facilities, deps,
-    ids: { custodian, instructor, otherInstructor, ana, ben, carla, lab, cs101, cs102, cs101Subject, cs102Subject, sectionId },
+    ids: { custodian, instructor, otherInstructor, ana, ben, carla, lab, semesterId, cs101, cs102, cs101Subject, cs102Subject, sectionId },
     pcs, principal, tapAt, sessionsOf,
     liveTap: tapAt,
   };

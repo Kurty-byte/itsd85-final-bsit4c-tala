@@ -5,11 +5,18 @@ import type { Conn, Db } from "../db/pool.js";
 import { isUniqueViolation, tx } from "../db/tx.js";
 import { MAX_IMPORT_ROWS } from "../identity/csv-import.js";
 import type { ImportError } from "../identity/types.js";
+import { normalizeHeader } from "../shared/csv-headers.js";
 import { fail, ok, type Failure, type Result } from "../shared/result.js";
-import type { Section, Subject } from "./types.js";
+import type { RosterStudent, Section, Subject } from "./types.js";
 
 type Import<T> = { ok: true; created: T[] } | { ok: false; errors: ImportError[] };
 type Field = { name: string; column: string; max: number }; // `name` is the key in the record, `column` the DB column
+
+const CATALOG_HEADER_ALIASES: Record<string, string> = {
+  subject_code: "code",
+  subject_title: "title",
+  section_name: "name",
+};
 
 /**
  * Subjects and sections are the same shape: a unique (case-insensitive) first field plus optional extras.
@@ -19,26 +26,34 @@ function createCatalog<T extends { id: string }>(db: Db, cfg: { table: string; t
   const { table, takenCode, label, fields, search } = cfg;
   const key = fields[0];
   const cols = fields.map((f) => f.column).join(", ");
+  const fk = table === "subjects" ? "subject_id" : "section_id";
+  const activeCountExpr = `(SELECT count(*)::int FROM class_schedules cs JOIN semesters sem ON sem.id = cs.semester_id WHERE cs.${fk} = t.id AND sem.is_active = TRUE)`;
+  const totalCountExpr = `(SELECT count(*)::int FROM class_schedules cs WHERE cs.${fk} = t.id)`;
+  const studentCountExpr = table === "sections" ? ", (SELECT count(*)::int FROM section_members sm WHERE sm.section_id = t.id) AS student_count" : "";
   const SELECT = `SELECT t.id, ${fields.map((f) => `t.${f.column} AS ${f.name}`).join(", ")},
-    (SELECT count(*)::int FROM class_schedules cs WHERE cs.${table === "subjects" ? "subject_id" : "section_id"} = t.id) AS schedule_count FROM ${table} t`;
+    ${activeCountExpr} AS schedule_count, ${totalCountExpr} AS total_schedule_count${studentCountExpr}
+    FROM ${table} t`;
   const taken = () => fail(takenCode, `${label} ${key.name} already exists`);
   const get = async (id: string) => (await db.query<T>(`${SELECT} WHERE t.id = $1`, [id])).rows[0] ?? null;
   const SORT: Record<string, string> = {
     ...Object.fromEntries(fields.map((f) => [f.name, `lower(t.${f.column})`])),
-    schedule_count: "(SELECT count(*) FROM class_schedules cs WHERE cs." + (table === "subjects" ? "subject_id" : "section_id") + " = t.id)",
+    schedule_count: activeCountExpr,
   };
   const order = (sort?: string, dir?: "asc" | "desc") => orderBy(SORT, sort, dir, `lower(t.${key.column}), t.id`, "t.id");
   const clean = (v: unknown) => (typeof v === "string" ? v.trim() : "");
 
   async function remove(id: string, conn: Conn = db): Promise<Result<null, Failure>> {
-    const fk = table === "subjects" ? "subject_id" : "section_id";
     try {
       const used = await conn.query<{ n: number }>(`SELECT count(*)::int AS n FROM class_schedules WHERE ${fk} = $1`, [id]);
       if (used.rows[0].n) return fail("IN_USE", `used by ${used.rows[0].n} schedule(s); edit or delete them first`);
+      if (table === "sections") {
+        const bound = await conn.query<{ n: number }>("SELECT count(*)::int AS n FROM section_members WHERE section_id = $1", [id]);
+        if (bound.rows[0].n) return fail("IN_USE", `has ${bound.rows[0].n} bound student(s); unbind them first`);
+      }
       const r = await conn.query(`DELETE FROM ${table} WHERE id = $1`, [id]);
       return r.rowCount ? ok(null) : fail("NOT_FOUND", `${label} not found`);
     } catch (err) {
-      if ((err as { code?: string }).code === "23503") return fail("IN_USE", "used by a schedule; edit or delete it first"); // a schedule appeared meanwhile
+      if ((err as { code?: string }).code === "23503") return fail("IN_USE", `in use by a schedule or bound student`);
       throw err;
     }
   }
@@ -98,7 +113,12 @@ function createCatalog<T extends { id: string }>(db: Db, cfg: { table: string; t
     async import(csv: string): Promise<Import<T>> {
       let records: Record<string, string>[];
       try {
-        records = parse(csv, { columns: (h: string[]) => h.map((x) => x.trim().toLowerCase()), skip_empty_lines: true, trim: true, bom: true });
+        records = parse(csv, {
+          columns: (h: string[]) => h.map((x) => normalizeHeader(x, CATALOG_HEADER_ALIASES)),
+          skip_empty_lines: true,
+          trim: true,
+          bom: true,
+        });
       } catch (err) {
         return { ok: false, errors: [{ row: 1, field: "file", message: `cannot parse CSV: ${(err as Error).message}` }] };
       }
@@ -139,7 +159,10 @@ function createCatalog<T extends { id: string }>(db: Db, cfg: { table: string; t
           }
           return out;
         });
-        return { ok: true, created: (await Promise.all(created.map((c) => get(c.id)))) as T[] };
+        const createdIds = created.map((c) => c.id);
+        const fetched = (await db.query<T>(`${SELECT} WHERE t.id = ANY($1::uuid[])`, [createdIds])).rows;
+        const byId = new Map(fetched.map((row) => [row.id, row]));
+        return { ok: true, created: createdIds.map((id) => byId.get(id)!) };
       } catch (err) {
         if (isUniqueViolation(err)) return { ok: false, errors: [{ row: 1, field: "file", message: "a value conflicts with one created meanwhile; retry" }] };
         throw err;
@@ -157,5 +180,53 @@ export const createSubjects = (db: Db) =>
     search: ["code", "title"],
   });
 
-export const createSections = (db: Db) =>
-  createCatalog<Section>(db, { table: "sections", takenCode: "SECTION_TAKEN", label: "section", fields: [{ name: "name", column: "name", max: 50 }], search: ["name"] });
+export const createSections = (db: Db) => {
+  const base = createCatalog<Section>(db, {
+    table: "sections",
+    takenCode: "SECTION_TAKEN",
+    label: "section",
+    fields: [{ name: "name", column: "name", max: 50 }],
+    search: ["name"],
+  });
+
+  const readStudents = async (sectionId: string, conn: Conn = db) =>
+    (
+      await conn.query<RosterStudent>(
+        `SELECT u.id, u.f_name, u.m_name, u.l_name, u.suffix, u.full_name, u.student_id, u.email
+         FROM section_members sm JOIN users u ON u.id = sm.user_id
+         WHERE sm.section_id = $1
+         ORDER BY lower(u.l_name), lower(u.f_name), lower(coalesce(u.m_name, '')), u.id`,
+        [sectionId],
+      )
+    ).rows;
+
+  return {
+    ...base,
+
+    async listStudents(sectionId: string): Promise<Result<RosterStudent[], Failure>> {
+      const exists = await db.query("SELECT 1 FROM sections WHERE id = $1", [sectionId]);
+      if (!exists.rowCount) return fail("NOT_FOUND", "section not found");
+      return ok(await readStudents(sectionId));
+    },
+
+    /** Replaces the students bound to a section (active STUDENT accounts only; empty [] unbinds all). */
+    async replaceStudents(sectionId: string, userIds: string[]): Promise<Result<RosterStudent[], Failure>> {
+      const ids = [...new Set(userIds)];
+      return tx(db, async (c) => {
+        const exists = await c.query("SELECT 1 FROM sections WHERE id = $1 FOR UPDATE", [sectionId]);
+        if (!exists.rowCount) return fail("NOT_FOUND", "section not found");
+        if (ids.length) {
+          const good = await c.query<{ id: string }>("SELECT id FROM users WHERE id = ANY($1::uuid[]) AND role = 'STUDENT' AND is_active", [ids]);
+          const goodSet = new Set(good.rows.map((r) => r.id));
+          const bad = ids.filter((id) => !goodSet.has(id));
+          if (bad.length) return fail("VALIDATION_ERROR", "section bindings accept active students only", { user_ids: bad });
+        }
+        await c.query("DELETE FROM section_members WHERE section_id = $1", [sectionId]);
+        if (ids.length) {
+          await c.query("INSERT INTO section_members (section_id, user_id) SELECT $1::uuid, unnest($2::uuid[])", [sectionId, ids]);
+        }
+        return ok(await readStudents(sectionId, c));
+      });
+    },
+  };
+};

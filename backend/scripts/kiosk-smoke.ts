@@ -27,7 +27,7 @@ const runStart = new Date(Date.now() - 1000);
 const login = await fetch(`${API}/api/v1/auth/login`, {
   method: "POST",
   headers: { "content-type": "application/json" },
-  body: JSON.stringify({ email: "custodian@smartlab.test", password: "smartlab123" }),
+  body: JSON.stringify({ email: "custodian@tala.test", password: "tala1234" }),
 });
 if (!login.ok) throw new Error(`login failed: ${login.status}`);
 const { token } = (await login.json()) as { token: string };
@@ -42,7 +42,7 @@ const arm = () => ws.send(JSON.stringify({ event: "ENROLL_LISTEN", payload: { ki
 arm();
 
 const kiosk = await mqtt.connectAsync(BROKER, { clientId: `${KIOSK}-smoke`, username: KIOSK, password: env.KIOSK_MQTT_PASSWORD });
-const ackTopic = `smartlab/kiosk/${KIOSK}/ack`;
+const ackTopic = `tala/kiosk/${KIOSK}/ack`;
 const acks: ((at: number, ack: { status: string }) => void)[] = [];
 kiosk.on("message", (_t, p) => acks.shift()?.(performance.now(), JSON.parse(p.toString())));
 await kiosk.subscribeAsync(ackTopic, { qos: 1 });
@@ -58,7 +58,7 @@ for (let i = 0; i < ROUNDS; i++) {
   const gotAck = new Promise<[number, { status: string }]>((res) => acks.push((at, a) => res([at, a])));
   const gotTap = new Promise<number>((res) => cardTapped.push(res));
   const t0 = performance.now();
-  await kiosk.publishAsync(`smartlab/kiosk/${KIOSK}/tap`, JSON.stringify({ kiosk_id: KIOSK, rfid_uid: uid, recorded_at_ms: Date.now() }), { qos: 1 });
+  await kiosk.publishAsync(`tala/kiosk/${KIOSK}/tap`, JSON.stringify({ kiosk_id: KIOSK, rfid_uid: uid, recorded_at_ms: Date.now() }), { qos: 1 });
   const [ackAt, ack] = await timeout(gotAck, "ack");
   const tapAt = await timeout(gotTap, "CARD_TAPPED");
   if (ack.status !== "INVALID_CARD") throw new Error(`expected INVALID_CARD for an unbound card, got ${ack.status}`);
@@ -81,7 +81,7 @@ if (process.env.DATABASE_URL) {
   const ins = await fetch(`${API}/api/v1/auth/login`, {
     method: "POST",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify({ email: "instructor@smartlab.test", password: "smartlab123" }),
+    body: JSON.stringify({ email: "instructor@tala.test", password: "tala1234" }),
   });
   const { token: itoken } = (await ins.json()) as { token: string };
   const iws = new WebSocket(`${API.replace("http", "ws")}/api/v1/iot/live?token=${itoken}`);
@@ -91,11 +91,11 @@ if (process.env.DATABASE_URL) {
   });
   try {
     for (let i = 0; i < ROUNDS; i++) {
-      await db.query("DELETE FROM attendance_sessions WHERE user_id = (SELECT id FROM users WHERE email = 'student1@smartlab.test')");
+      await db.query("DELETE FROM attendance_sessions WHERE user_id = (SELECT id FROM users WHERE email = 'student1@tala.test')");
       const gotAck = new Promise<[number, { status: string }]>((res) => acks.push((at, a) => res([at, a])));
       const gotSession = new Promise<number>((res) => sessionWaiters.push(res));
       const t0 = performance.now();
-      await kiosk.publishAsync(`smartlab/kiosk/${KIOSK}/tap`, JSON.stringify({ kiosk_id: KIOSK, rfid_uid: STUDENT_UID, recorded_at_ms: Date.now() }), { qos: 1 });
+      await kiosk.publishAsync(`tala/kiosk/${KIOSK}/tap`, JSON.stringify({ kiosk_id: KIOSK, rfid_uid: STUDENT_UID, recorded_at_ms: Date.now() }), { qos: 1 });
       const [, ack] = await timeout(gotAck, "ack");
       if (ack.status !== "CHECKED_IN") throw new Error(`expected CHECKED_IN (is the DEMO101 window active? re-run npm run seed), got ${ack.status}`);
       sessionMs.push((await timeout(gotSession, "SESSION_UPDATED")) - t0);
@@ -103,7 +103,7 @@ if (process.env.DATABASE_URL) {
     console.log(`publish -> SESSION_UPDATED p50=${pct(sessionMs, 0.5)}ms p95=${pct(sessionMs, 0.95)}ms (NFR-01 budget ${BUDGET_MS}ms)`);
     if (Number(pct(sessionMs, 0.95)) > BUDGET_MS) failed = true;
   } finally {
-    await db.query("DELETE FROM attendance_sessions WHERE user_id = (SELECT id FROM users WHERE email = 'student1@smartlab.test')");
+    await db.query("DELETE FROM attendance_sessions WHERE user_id = (SELECT id FROM users WHERE email = 'student1@tala.test')");
     await db.query("DELETE FROM telemetry_logs WHERE kiosk_id = $1 AND ingested_at >= $2", [KIOSK, runStart]);
     await db.end();
     iws.close();

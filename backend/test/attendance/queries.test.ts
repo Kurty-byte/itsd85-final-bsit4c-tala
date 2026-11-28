@@ -133,6 +133,48 @@ describe("listSessions, exportSessions, absences", { skip: dbSkip }, () => {
     });
   });
 
+  describe("attendanceSheet", () => {
+    test("rows are the roster in name order; columns are the days the class met; best result per day; missing is A", async () => {
+      await w.tapAt(UIDS.ana, "08:00"); // Mon 16 PRESENT
+      await w.tapAt(UIDS.ben, "08:20"); // Mon 16 LATE
+      const [s] = await w.sessionsOf(w.ids.ana);
+      await db.query("UPDATE attendance_sessions SET status = 'COMPLETED', time_out = $2 WHERE id = $1", [s.id, at("10:00")]);
+      await w.tapAt(UIDS.ana, "08:45", "2026-11-23"); // Mon 23 ABSENT (after start + 30)
+      const r = await w.attendance.attendanceSheet(instructor(), w.ids.cs101);
+      assert.ok(r.ok, r.ok ? "" : r.error.message);
+      assert.deepEqual(r.value.dates, ["2026-11-16", "2026-11-23"]);
+      assert.deepEqual(r.value.students.map((u) => u.l_name), ["Cruz", "Reyes", "Santos"]);
+      assert.deepEqual(Object.fromEntries(r.value.students.map((u) => [u.l_name, u.marks])), {
+        Cruz: { "2026-11-16": "A", "2026-11-23": "A" },
+        Reyes: { "2026-11-16": "P", "2026-11-23": "A" },
+        Santos: { "2026-11-16": "L", "2026-11-23": "A" },
+      });
+      assert.equal(r.value.schedule.subject_code, "CS101");
+      assert.equal(r.value.schedule.start_time, "08:00:00");
+    });
+
+    test("several sessions on one day: the best result wins, and set_result overrides count", async () => {
+      await w.tapAt(UIDS.ben, "08:20"); // LATE
+      const [s] = await w.sessionsOf(w.ids.ben);
+      const set = await w.attendance.setResult(instructor(), s.id, "PRESENT");
+      assert.ok(set.ok);
+      await db.query("UPDATE attendance_sessions SET status = 'COMPLETED', time_out = $2 WHERE id = $1", [s.id, at("09:00")]);
+      await w.tapAt(UIDS.ben, "09:10"); // re-entry
+      const r = await w.attendance.attendanceSheet(custodian(), w.ids.cs101);
+      assert.ok(r.ok);
+      assert.equal(r.value.students.find((u) => u.l_name === "Santos")?.marks["2026-11-16"], "P");
+    });
+
+    test("only the custodian or the owning instructor may read it; unknown id is NOT_FOUND", async () => {
+      const other = await w.attendance.attendanceSheet(w.principal(w.ids.otherInstructor, "INSTRUCTOR"), w.ids.cs101);
+      assert.ok(!other.ok && other.error.code === "FORBIDDEN");
+      const missing = await w.attendance.attendanceSheet(custodian(), "00000000-0000-0000-0000-000000000000");
+      assert.ok(!missing.ok && missing.error.code === "NOT_FOUND");
+      const empty = await w.attendance.attendanceSheet(custodian(), w.ids.cs101);
+      assert.ok(empty.ok && empty.value.dates.length === 0 && empty.value.students.length === 3);
+    });
+  });
+
   describe("classesForLiveMap", () => {
     const codes = async (who: ReturnType<typeof instructor>, kind: "current" | "upcoming", hhmm: string) => {
       w.clock.set(at(hhmm));

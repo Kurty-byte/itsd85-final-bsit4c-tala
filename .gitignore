@@ -7,3 +7,6 @@ broker/config/passwd
 broker/config/acl
 /graphify-out
 /docs/temp
+/docs/layout/document
+/brag*
+/docs/reqs

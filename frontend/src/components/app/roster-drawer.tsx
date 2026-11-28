@@ -48,8 +48,8 @@ export const RosterDrawer: React.FC<{ schedule: Schedule | null; onClose: () => 
           ) : (
             <StudentPicker
               value={members}
-              canSearch={user?.role === 'CUSTODIAN' || user?.role === 'INSTRUCTOR'}
-              disabled={putRoster.isPending}
+              canSearch={schedule.semester_is_active && (user?.role === 'CUSTODIAN' || user?.role === 'INSTRUCTOR')}
+              disabled={putRoster.isPending || !schedule.semester_is_active}
               keepOne
               excludeScheduleId={schedule.id}
               onChange={(next) => {

@@ -10,8 +10,11 @@ import { catalogRoutes } from "./adapters/http/routes/catalog.js";
 import { classScheduleRoutes } from "./adapters/http/routes/class-schedules.js";
 import { healthRoutes } from "./adapters/http/routes/health.js";
 import { iotRoutes } from "./adapters/http/routes/iot.js";
+import { kioskRoutes } from "./adapters/http/routes/kiosks.js";
 import { laboratoryRoutes } from "./adapters/http/routes/laboratories.js";
 import { enrollmentBatchRoutes } from "./adapters/http/routes/enrollment-batches.js";
+import { roomUseRequestRoutes } from "./adapters/http/routes/room-use-requests.js";
+import { semesterRoutes } from "./adapters/http/routes/semesters.js";
 import { userRoutes } from "./adapters/http/routes/users.js";
 import { workstationRoutes } from "./adapters/http/routes/workstations.js";
 import { mqttPlugin } from "./adapters/mqtt/plugin.js";
@@ -50,12 +53,10 @@ export async function buildApp(opts: BuildAppOptions = {}) {
   if (!opts.db) app.addHook("onClose", async () => db.end());
 
   const presence = createKioskPresence();
-  const kioskIds = async () => (await facilities.laboratories.list()).flatMap((l) => (l.kiosk_id ? [l.kiosk_id] : []));
-  const resolveLabId = async (kioskId: string) => (await facilities.laboratories.list()).find((l) => l.kiosk_id === kioskId)?.id ?? null;
-  const hub = opts.hub ?? createHub({ clock, isKnownKiosk: async (id) => (await kioskIds()).includes(id) });
+  const hub = opts.hub ?? createHub({ clock, isKnownKiosk: (id) => facilities.kiosks.exists(id) });
   const events = opts.events ?? hub.events;
   const identity = createIdentity({ db, rfidSecret: config.rfidHmacSecret });
-  const facilities = createFacilities({ db, events, presence });
+  const facilities = createFacilities({ db, events, presence, clock, labTz: config.labTz });
   const attendance = createAttendance({ db, clock, events, log: app.log, rfidSecret: config.rfidHmacSecret, labTz: config.labTz });
   const services: Services = { config, db, attendance, identity, facilities };
 
@@ -65,7 +66,7 @@ export async function buildApp(opts: BuildAppOptions = {}) {
   await app.register(authPlugin, { services });
 
   await app.register(healthRoutes, { db, commit: config.gitSha });
-  for (const routes of [authRoutes, userRoutes, enrollmentBatchRoutes, laboratoryRoutes, workstationRoutes, classScheduleRoutes, catalogRoutes, attendanceSessionRoutes, iotRoutes]) {
+  for (const routes of [authRoutes, userRoutes, enrollmentBatchRoutes, kioskRoutes, laboratoryRoutes, semesterRoutes, workstationRoutes, classScheduleRoutes, catalogRoutes, roomUseRequestRoutes, attendanceSessionRoutes, iotRoutes]) {
     await app.register(routes, { services });
   }
   await app.register(wsPlugin, { hub });
@@ -80,8 +81,8 @@ export async function buildApp(opts: BuildAppOptions = {}) {
       identity,
       hub,
       presence,
-      resolveLabId,
-      kioskIds,
+      upsertKiosk: (kioskId) => facilities.kiosks.upsertFromHeartbeat(kioskId),
+      kioskIds: () => facilities.kiosks.allIds(),
     });
   }
   if (opts.ticker !== false) await app.register(tickerPlugin, { attendance, clock });

@@ -27,11 +27,15 @@ export async function setRoster(c: Conn, scheduleId: string, ids: string[]) {
 
 export function createRosters(db: Db) {
   /** Custodian, or the instructor who owns the schedule. */
-  async function authorize(scheduleId: string, who: Principal): R<null> {
-    const { rows } = await db.query<{ instructor_id: string }>("SELECT instructor_id FROM class_schedules WHERE id = $1", [scheduleId]);
+  async function authorize(scheduleId: string, who: Principal, requireActiveSemester = false): R<null> {
+    const { rows } = await db.query<{ instructor_id: string; is_active: boolean }>(
+      "SELECT cs.instructor_id, sem.is_active FROM class_schedules cs JOIN semesters sem ON sem.id = cs.semester_id WHERE cs.id = $1",
+      [scheduleId],
+    );
     if (!rows[0]) return fail("NOT_FOUND", "schedule not found");
-    if (who.role === "CUSTODIAN" || (who.role === "INSTRUCTOR" && rows[0].instructor_id === who.id)) return ok(null);
-    return fail("FORBIDDEN", "not your class");
+    if (!(who.role === "CUSTODIAN" || (who.role === "INSTRUCTOR" && rows[0].instructor_id === who.id))) return fail("FORBIDDEN", "not your class");
+    if (requireActiveSemester && !rows[0].is_active) return fail("SCHEDULE_ARCHIVED", "archived-semester rosters are read-only");
+    return ok(null);
   }
 
   const read = async (scheduleId: string, conn: Conn = db) =>
@@ -53,7 +57,7 @@ export function createRosters(db: Db) {
 
     /** Replaces the roster. It can never be emptied: every class needs at least one student. */
     async replace(scheduleId: string, who: Principal, userIds: string[]): R<RosterStudent[]> {
-      const auth = await authorize(scheduleId, who);
+      const auth = await authorize(scheduleId, who, true);
       if (!auth.ok) return auth;
       return tx(db, async (c) => {
         const checked = await checkRoster(c, userIds);

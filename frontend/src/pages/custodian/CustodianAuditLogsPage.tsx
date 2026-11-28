@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { useLab } from '@/lib/lab';
 import { downloadBlob, errorMessage } from '@/lib/api';
-import { exportSessionsCsv, useSessions, useWorkstations } from '@/lib/queries';
+import { exportSessionsCsv, useSemesters, useSessions, useWorkstations } from '@/lib/queries';
 import { Button } from '@/components/ui/button';
 import { PageHeader } from '@/components/app/page-header';
 import { Calendar } from '@/components/ui/calendar';
@@ -51,6 +51,15 @@ const toIso = (d?: Date): string =>
 export const CustodianAuditLogsPage: React.FC = () => {
   const { currentLab } = useLab();
 
+  const semestersQuery = useSemesters();
+  const [selectedSemesterId, setSelectedSemesterId] = useState<string>('');
+  const effectiveSemesterId =
+    selectedSemesterId === 'all'
+      ? 'all'
+      : selectedSemesterId || semestersQuery.data?.active_semester_id || undefined;
+  const semesterSelectValue =
+    selectedSemesterId || semestersQuery.data?.active_semester_id || 'all';
+
   const [selectedWorkstationId, setSelectedWorkstationId] = useState<string>('ALL');
   const [dateFrom, setDateFrom] = useState('');
   const [dateTo, setDateTo] = useState('');
@@ -61,6 +70,7 @@ export const CustodianAuditLogsPage: React.FC = () => {
   const labWorkstations = wsQuery.data?.items ?? [];
 
   const sessionsQuery = useSessions({
+    semester_id: effectiveSemesterId,
     workstation_id: selectedWorkstationId === 'ALL' ? undefined : selectedWorkstationId,
     from: dateFrom,
     to: dateTo,
@@ -149,6 +159,7 @@ export const CustodianAuditLogsPage: React.FC = () => {
     setExporting(true);
     try {
       const blob = await exportSessionsCsv({
+        semester_id: effectiveSemesterId,
         workstation_id: selectedWorkstationId === 'ALL' ? undefined : selectedWorkstationId,
         from: dateFrom || undefined,
         to: dateTo || undefined,
@@ -156,7 +167,7 @@ export const CustodianAuditLogsPage: React.FC = () => {
         status: st.facet('status') as SessionStatus[],
         review_status: st.facet('review_status') as ReviewState[],
       });
-      downloadBlob(blob, `smartlab_hardware_audit${dateFrom ? `_from-${dateFrom}` : ''}${dateTo ? `_to-${dateTo}` : ''}.csv`);
+      downloadBlob(blob, `tala_hardware_audit${dateFrom ? `_from-${dateFrom}` : ''}${dateTo ? `_to-${dateTo}` : ''}.csv`);
       toast.success('Equipment audit logs exported to CSV!');
     } catch (err) {
       toast.error(errorMessage(err));
@@ -186,8 +197,43 @@ export const CustodianAuditLogsPage: React.FC = () => {
       {/* Filter Bar */}
       <div className="p-4 bg-surface rounded-xl border border-hairline shadow-xs space-y-3">
         <div className="grid grid-cols-1 sm:grid-cols-12 gap-3">
+          {/* Semester Selector */}
+          <div className="sm:col-span-4">
+            <Label htmlFor="audit-semester" className="block text-xs uppercase text-ink-muted mb-1 font-semibold">
+              Semester
+            </Label>
+            <Select
+              value={semesterSelectValue}
+              items={[
+                ...(semestersQuery.data?.items ?? []).map((sem) => ({
+                  value: sem.id,
+                  label: `${sem.name} ${sem.is_active ? '(Active)' : '(Archived)'}`,
+                })),
+                { value: 'all', label: 'All Semesters' },
+              ]}
+              onValueChange={(val) => {
+                setSelectedSemesterId(val || 'all');
+                st.reset();
+              }}
+            >
+              <SelectTrigger id="audit-semester" className="w-full text-xs h-8 bg-surface border-outline text-ink">
+                <SelectValue placeholder="Semester" />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectGroup>
+                  {(semestersQuery.data?.items ?? []).map((sem) => (
+                    <SelectItem key={sem.id} value={sem.id}>
+                      {sem.name} {sem.is_active ? '(Active)' : '(Archived)'}
+                    </SelectItem>
+                  ))}
+                  <SelectItem value="all">All Semesters</SelectItem>
+                </SelectGroup>
+              </SelectContent>
+            </Select>
+          </div>
+
           {/* Workstation Selector */}
-          <div className="sm:col-span-6">
+          <div className="sm:col-span-4">
             <Label htmlFor="audit-workstation" className="block text-xs uppercase text-ink-muted mb-1 font-semibold">
               Filter by Workstation
             </Label>
@@ -214,7 +260,7 @@ export const CustodianAuditLogsPage: React.FC = () => {
           </div>
 
           {/* Date Range Picker */}
-          <div className="sm:col-span-6">
+          <div className="sm:col-span-4">
             <label htmlFor="audit-date-range" className="block text-xs uppercase text-ink-muted mb-1 font-semibold">
               Date Range
             </label>
@@ -246,8 +292,26 @@ export const CustodianAuditLogsPage: React.FC = () => {
               </PopoverContent>
             </Popover>
           </div>
-
         </div>
+        {(selectedSemesterId !== '' || selectedWorkstationId !== 'ALL' || dateFrom !== '' || dateTo !== '') && (
+          <div className="flex justify-end">
+            <Button
+              type="button"
+              variant="ghost"
+              size="xs"
+              className="text-xs text-ink-muted hover:text-ink"
+              onClick={() => {
+                setSelectedSemesterId('');
+                setSelectedWorkstationId('ALL');
+                setDateFrom('');
+                setDateTo('');
+                st.reset();
+              }}
+            >
+              Reset filters
+            </Button>
+          </div>
+        )}
       </div>
 
       {/* Audit Data Table */}
