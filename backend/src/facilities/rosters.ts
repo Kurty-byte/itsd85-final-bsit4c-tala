@@ -22,9 +22,10 @@ export async function checkRoster(c: Conn, userIds: string[]): Promise<Result<st
   return ok(ids);
 }
 
+/** Replaces a roster, keeping `enrolled_at` for students who stay (the student calendar hides meetings before it). */
 export async function setRoster(c: Conn, scheduleId: string, ids: string[]) {
-  await c.query("DELETE FROM class_enrollments WHERE schedule_id = $1", [scheduleId]);
-  await c.query("INSERT INTO class_enrollments (schedule_id, user_id) SELECT $1::uuid, unnest($2::uuid[])", [scheduleId, ids]);
+  await c.query("DELETE FROM class_enrollments WHERE schedule_id = $1 AND NOT (user_id = ANY($2::uuid[]))", [scheduleId, ids]);
+  await c.query("INSERT INTO class_enrollments (schedule_id, user_id) SELECT $1::uuid, unnest($2::uuid[]) ON CONFLICT DO NOTHING", [scheduleId, ids]);
 }
 
 export function createRosters(db: Db) {

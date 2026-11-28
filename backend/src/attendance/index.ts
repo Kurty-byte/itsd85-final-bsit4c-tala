@@ -27,6 +27,8 @@ export function createAttendance(deps: AttendanceDeps) {
     listSessions: (who: Principal, f: SessionFilters) => queries.listSessions(deps, who, f),
     exportSessions: (who: Principal, f: Omit<SessionFilters, "limit" | "offset">) => queries.exportSessions(deps, who, f),
     classesForLiveMap: (who: Principal, kind: "current" | "upcoming") => queries.classesForLiveMap(deps, who, kind),
+    myClasses: (who: Principal) => queries.myClasses(deps, who),
+    myAttendanceCalendar: (who: Principal, month: string, scheduleId?: string) => queries.myAttendanceCalendar(deps, who, month, scheduleId),
     absences: (who: Principal, scheduleId: string, date?: string) => queries.absences(deps, who, scheduleId, date),
     attendanceSheet: (who: Principal, scheduleId: string) => queries.attendanceSheet(deps, who, scheduleId),
   };

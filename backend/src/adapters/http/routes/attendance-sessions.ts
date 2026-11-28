@@ -70,8 +70,23 @@ const ACTION_ROLES: Record<Static<typeof ActionBody>["action"], Role[]> = {
   reassign_pc: ["INSTRUCTOR", "CUSTODIAN"],
 };
 
+const CalendarQuery = Type.Object({
+  month: Type.String({ pattern: "^\\d{4}-(0[1-9]|1[0-2])$" }),
+  schedule_id: Type.Optional(Uuid),
+});
+
 export const attendanceSessionRoutes: FastifyPluginAsync<{ services: Services }> = async (app, { services: { attendance } }) => {
   const nonAdmin = app.requireRole("STUDENT", "INSTRUCTOR", "CUSTODIAN");
+
+  // Student home: today and the next 24 hours of roster classes, with the student's own check-in state.
+  app.get("/api/v1/me/classes", { preHandler: app.requireRole("STUDENT") }, (req) => attendance.myClasses(req.principal));
+
+  // Student History calendar: one month of class meetings with the student's own marks.
+  app.get<{ Querystring: Static<typeof CalendarQuery> }>(
+    "/api/v1/me/attendance-calendar",
+    { preHandler: app.requireRole("STUDENT"), schema: { querystring: CalendarQuery } },
+    (req) => attendance.myAttendanceCalendar(req.principal, req.query.month, req.query.schedule_id),
+  );
 
   app.get<{ Querystring: Static<typeof ListQuery> }>(
     "/api/v1/attendance-sessions",

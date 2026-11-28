@@ -229,3 +229,184 @@ export async function classesForLiveMap(deps: AttendanceDeps, who: Principal, ki
   );
   return { items: rows, total: rows.length };
 }
+
+/** Where a student stands with one class meeting (computed from the clock and their own session). */
+export type MyClassState = "UPCOMING" | "OPEN" | "NOT_CHECKED_IN" | "CHECKED_IN" | "DONE" | "MISSED";
+
+export interface MyClass {
+  schedule_id: string;
+  /** Lab-local date of this meeting (YYYY-MM-DD): today, or tomorrow for a meeting inside the next 24 hours. */
+  date: string;
+  subject_code: string;
+  subject_title: string;
+  section: string;
+  room_name: string;
+  instructor_name: string;
+  start_at: string;
+  end_at: string;
+  /** Tap-in results by time (SPEC rule 12): PRESENT until present_until, LATE until late_until, ABSENT after. */
+  present_until: string;
+  late_until: string;
+  state: MyClassState;
+  session: { id: string; status: string; result: string; time_in: string } | null;
+}
+
+const LIVE_STATUSES = new Set(["PENDING_SEAT", "OCCUPIED", "AWAITING_TIMEOUT"]);
+
+/**
+ * A student's active-semester class meetings from the start of today (LAB_TZ) to 24 hours from now:
+ * all of today's, plus tomorrow's that start within 24 hours. Roster membership only, each with the
+ * latest session they have for it on that date. Only the caller's own data: no roster or other students.
+ */
+export async function myClasses(deps: AttendanceDeps, who: Principal): Promise<{ items: MyClass[] }> {
+  if (who.role !== "STUDENT") return { items: [] };
+  const now = deps.clock.now();
+  const { rows } = await deps.db.query<{
+    schedule_id: string; date: string; subject_code: string; subject_title: string; section: string; room_name: string; instructor_name: string;
+    start_at: Date; end_at: Date; session_id: string | null; session_status: string | null; session_result: string | null; time_in: Date | null;
+  }>(
+    `WITH x AS (SELECT $1::timestamptz AT TIME ZONE $2 AS lt),
+          d AS (SELECT (x.lt::date + n) AS day FROM x, generate_series(0, 1) AS n)
+     SELECT cs.id AS schedule_id, d.day::text AS date, sj.code AS subject_code, sj.title AS subject_title, sc.name AS section, l.room_name,
+            u.full_name AS instructor_name,
+            (d.day + cs.start_time) AT TIME ZONE $2 AS start_at,
+            (d.day + cs.end_time) AT TIME ZONE $2 AS end_at,
+            ss.id AS session_id, ss.status::text AS session_status, ss.result::text AS session_result, ss.time_in
+     FROM x
+     CROSS JOIN d
+     JOIN class_enrollments e ON e.user_id = $3
+     JOIN class_schedules cs ON cs.id = e.schedule_id AND cs.day_of_week = EXTRACT(DOW FROM d.day)::int
+     JOIN semesters sem ON sem.id = cs.semester_id AND sem.is_active = TRUE
+     JOIN subjects sj ON sj.id = cs.subject_id
+     JOIN sections sc ON sc.id = cs.section_id
+     JOIN laboratories l ON l.id = cs.lab_id
+     JOIN users u ON u.id = cs.instructor_id
+     LEFT JOIN LATERAL (
+       SELECT s.id, s.status, s.result, s.time_in FROM attendance_sessions s
+       WHERE s.user_id = $3 AND s.schedule_id = cs.id
+         AND s.time_in >= d.day::timestamp AT TIME ZONE $2 AND s.time_in < (d.day + 1)::timestamp AT TIME ZONE $2
+       ORDER BY s.time_in DESC LIMIT 1
+     ) ss ON TRUE
+     WHERE d.day = x.lt::date OR (d.day + cs.start_time) < x.lt + interval '24 hours'
+     ORDER BY d.day, cs.start_time, sj.code`,
+    [now, deps.labTz, who.id],
+  );
+  const t = now.getTime();
+  const plus = (d: Date, min: number) => new Date(d.getTime() + min * 60_000).toISOString();
+  return {
+    items: rows.map((r) => {
+      const start = r.start_at.getTime();
+      const state: MyClassState = r.session_id
+        ? LIVE_STATUSES.has(r.session_status!) ? "CHECKED_IN" : "DONE"
+        : t < start - EARLY_WINDOW_MIN * 60_000 ? "UPCOMING"
+        : t < start ? "OPEN"
+        : t < r.end_at.getTime() ? "NOT_CHECKED_IN"
+        : "MISSED";
+      return {
+        schedule_id: r.schedule_id,
+        date: r.date,
+        subject_code: r.subject_code,
+        subject_title: r.subject_title,
+        section: r.section,
+        room_name: r.room_name,
+        instructor_name: r.instructor_name,
+        start_at: r.start_at.toISOString(),
+        end_at: r.end_at.toISOString(),
+        present_until: plus(r.start_at, 10),
+        late_until: plus(r.start_at, 30),
+        state,
+        session: r.session_id ? { id: r.session_id, status: r.session_status!, result: r.session_result!, time_in: r.time_in!.toISOString() } : null,
+      };
+    }),
+  };
+}
+
+/** One scheduled meeting on the student calendar. NO_CLASS: nobody in the class tapped that day (likely no meeting). */
+export type CalendarMark = "PRESENT" | "LATE" | "ABSENT" | "NO_CLASS" | "PENDING";
+
+export interface AttendanceCalendar {
+  month: string;
+  classes: { schedule_id: string; subject_code: string; subject_title: string; section: string }[];
+  meetings: { date: string; schedule_id: string; subject_code: string; section: string; start_at: string; end_at: string; mark: CalendarMark }[];
+}
+
+/**
+ * A student's class meetings in one month (`YYYY-MM`, LAB_TZ): every date whose weekday matches a class
+ * they are on the roster of, inside that class's semester (start .. ended_at) and from the day they joined
+ * the roster. Start and join dates fall back to the first recorded session when that is earlier. Each gets their best result
+ * that day; with no session it is PENDING until the class ends, then ABSENT if anyone in the class
+ * tapped that day, else NO_CLASS. Only the caller's own data leaves the query.
+ */
+export async function myAttendanceCalendar(deps: AttendanceDeps, who: Principal, month: string, scheduleId?: string): Promise<AttendanceCalendar> {
+  if (who.role !== "STUDENT") return { month, classes: [], meetings: [] };
+  const params = [deps.labTz, `${month}-01`, who.id, scheduleId ?? null];
+  const classesSql = `
+    SELECT cs.id, cs.day_of_week, cs.start_time, cs.end_time, sj.code AS subject_code, sj.title AS subject_title, sc.name AS section,
+           -- Backdated or imported sessions can predate the rows that record when a roster or term began.
+           least((e.enrolled_at AT TIME ZONE $1)::date,
+                 (SELECT min(s.time_in AT TIME ZONE $1)::date FROM attendance_sessions s WHERE s.schedule_id = cs.id AND s.user_id = e.user_id)) AS joined,
+           least((sem.created_at AT TIME ZONE $1)::date,
+                 (SELECT min(s.time_in AT TIME ZONE $1)::date FROM attendance_sessions s JOIN class_schedules x ON x.id = s.schedule_id
+                  WHERE x.semester_id = sem.id)) AS sem_start,
+           coalesce((sem.ended_at AT TIME ZONE $1)::date, 'infinity'::date) AS sem_end
+    FROM class_enrollments e
+    JOIN class_schedules cs ON cs.id = e.schedule_id
+    JOIN semesters sem ON sem.id = cs.semester_id
+    JOIN subjects sj ON sj.id = cs.subject_id
+    JOIN sections sc ON sc.id = cs.section_id
+    WHERE e.user_id = $3`;
+  const monthSql = `m AS (SELECT $2::date AS first, ($2::date + interval '1 month')::date AS next)`;
+
+  const [classes, meetings] = await Promise.all([
+    // Chips: every class whose semester overlaps the month (not narrowed by the chosen class).
+    deps.db.query<{ schedule_id: string; subject_code: string; subject_title: string; section: string }>(
+      `WITH ${monthSql}, c AS (${classesSql})
+       SELECT c.id AS schedule_id, c.subject_code, c.subject_title, c.section FROM c, m
+       WHERE c.sem_start < m.next AND c.sem_end >= m.first
+       ORDER BY c.subject_code, c.section, c.id`,
+      params.slice(0, 3),
+    ),
+    deps.db.query<{ schedule_id: string; date: string; subject_code: string; section: string; start_at: Date; end_at: Date; best: number | null; anyone: boolean }>(
+      `WITH ${monthSql},
+            c AS (${classesSql} AND ($4::uuid IS NULL OR cs.id = $4::uuid)),
+            meet AS (
+              SELECT c.*, d::date AS day
+              FROM c, m, generate_series(m.first, m.next - 1, interval '1 day') AS d
+              WHERE EXTRACT(DOW FROM d)::int = c.day_of_week AND d::date BETWEEN c.sem_start AND c.sem_end
+            ),
+            scored AS (
+              SELECT meet.*,
+                     (SELECT min(CASE s.result WHEN 'PRESENT' THEN 1 WHEN 'LATE' THEN 2 ELSE 3 END)
+                      FROM attendance_sessions s
+                      WHERE s.user_id = $3 AND s.schedule_id = meet.id
+                        AND s.time_in >= meet.day::timestamp AT TIME ZONE $1 AND s.time_in < (meet.day + 1)::timestamp AT TIME ZONE $1) AS best,
+                     EXISTS (SELECT 1 FROM attendance_sessions s
+                             WHERE s.schedule_id = meet.id
+                               AND s.time_in >= meet.day::timestamp AT TIME ZONE $1 AND s.time_in < (meet.day + 1)::timestamp AT TIME ZONE $1) AS anyone
+              FROM meet
+            )
+       SELECT id AS schedule_id, day::text AS date, subject_code, section,
+              (day + start_time) AT TIME ZONE $1 AS start_at, (day + end_time) AT TIME ZONE $1 AS end_at, best, anyone
+       FROM scored
+       WHERE day >= joined
+       ORDER BY day, start_time, subject_code`,
+      params,
+    ),
+  ]);
+
+  const now = deps.clock.now().getTime();
+  const MARKS: CalendarMark[] = ["PRESENT", "LATE", "ABSENT"];
+  return {
+    month,
+    classes: classes.rows,
+    meetings: meetings.rows.map((r) => ({
+      date: r.date,
+      schedule_id: r.schedule_id,
+      subject_code: r.subject_code,
+      section: r.section,
+      start_at: r.start_at.toISOString(),
+      end_at: r.end_at.toISOString(),
+      mark: r.best !== null ? MARKS[r.best - 1] : now < r.end_at.getTime() ? "PENDING" : r.anyone ? "ABSENT" : "NO_CLASS",
+    })),
+  };
+}
