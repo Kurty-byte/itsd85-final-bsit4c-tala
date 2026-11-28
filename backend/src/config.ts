@@ -1,3 +1,6 @@
+import { fileURLToPath } from "node:url";
+import { parseKey } from "./backup/crypto.js";
+
 export interface Config {
   nodeEnv: string;
   port: number;
@@ -13,9 +16,17 @@ export interface Config {
   labTz: string;
   corsOrigins: string[];
   gitSha: string;
+  /** null disables backups (dev/test); required in production. */
+  backupKey: Buffer | null;
+  backupDir: string;
+  /** Folder with pg_dump/pg_restore 17; PATH when unset. */
+  pgBinDir?: string;
 }
 
-const REQUIRED_IN_PRODUCTION = ["DATABASE_URL", "JWT_SECRET", "RFID_HMAC_SECRET", "KIOSK_SECRET"] as const;
+const REQUIRED_IN_PRODUCTION = ["DATABASE_URL", "JWT_SECRET", "RFID_HMAC_SECRET", "KIOSK_SECRET", "BACKUP_ENCRYPTION_KEY"] as const;
+
+// Repo-root ./backups for host runs (npm scripts run from backend/); the container sets BACKUP_DIR=/app/backups.
+const DEFAULT_BACKUP_DIR = fileURLToPath(new URL("../../backups", import.meta.url));
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   const prod = env.NODE_ENV === "production";
@@ -38,5 +49,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     labTz: env.LAB_TZ ?? "Asia/Manila",
     corsOrigins: (env.CORS_ORIGINS ?? "http://localhost:5173").split(",").map((s) => s.trim()).filter(Boolean),
     gitSha: env.GIT_SHA ?? "dev",
+    backupKey: env.BACKUP_ENCRYPTION_KEY ? parseKey(env.BACKUP_ENCRYPTION_KEY) : null,
+    backupDir: env.BACKUP_DIR || DEFAULT_BACKUP_DIR,
+    pgBinDir: env.PG_BIN_DIR || undefined,
   };
 }
