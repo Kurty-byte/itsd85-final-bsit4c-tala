@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router';
-import { useSessions, useRemoteTimeout } from '../../lib/queries';
+import { useMyClasses, useSessions, useRemoteTimeout } from '../../lib/queries';
+import { TodayClasses } from './TodayClasses';
 import { useLab } from '../../lib/lab';
 import { errorMessage } from '../../lib/api';
 import { noteLabel } from '../../lib/utils';
@@ -22,6 +23,13 @@ export const StudentSessionPage: React.FC = () => {
   const { currentLab } = useLab();
   const sessionsQ = useSessions({ me: true, active: true, limit: 1 }, { refetchInterval: 5000 });
   const activeStudentSession = sessionsQ.data?.items[0];
+  const classesQ = useMyClasses();
+  // A tap or a timeout changes a class's state: refresh the list as soon as the session changes.
+  const sessionKey = `${activeStudentSession?.id ?? ''}:${activeStudentSession?.status ?? ''}`;
+  const refetchClasses = classesQ.refetch;
+  useEffect(() => {
+    void refetchClasses();
+  }, [sessionKey, refetchClasses]);
   const remoteTimeout = useRemoteTimeout();
 
   const [now, setNow] = useState(() => Date.now());
@@ -101,24 +109,22 @@ export const StudentSessionPage: React.FC = () => {
 
       {chips}
 
-      {/* STATE 1: IDLE (No Active Session) */}
-      {sessionsQ.isSuccess && !s && (
-        <div className="space-y-4">
-          <Card className="border border-hairline shadow-sm overflow-hidden">
-            <div className="p-5 text-center space-y-3">
-              <div className="size-12 rounded-full bg-navy-tint text-navy mx-auto flex items-center justify-center">
-                <Clock className="size-6 text-action" />
-              </div>
-              <div className="space-y-1">
-                <h2 className="font-display font-semibold text-base text-ink">Ready for Check-In</h2>
-                <p className="text-xs text-ink-secondary leading-relaxed">
-                  Tap your RFID card at the laboratory door kiosk to register your attendance and begin claiming your PC.
-                </p>
-              </div>
+      {/* STATE 1: IDLE (No Active Session): today's classes take the place of the generic card */}
+      {sessionsQ.isSuccess && !s && classesQ.isSuccess && <TodayClasses items={classesQ.data.items} now={now} />}
+      {sessionsQ.isSuccess && !s && classesQ.isError && (
+        <Card className="border border-hairline shadow-sm overflow-hidden">
+          <div className="p-5 text-center space-y-3">
+            <div className="size-12 rounded-full bg-navy-tint text-navy mx-auto flex items-center justify-center">
+              <Clock className="size-6 text-action" />
             </div>
-          </Card>
-
-        </div>
+            <div className="space-y-1">
+              <h2 className="font-display font-semibold text-base text-ink">Ready for Check-In</h2>
+              <p className="text-xs text-ink-secondary leading-relaxed">
+                Tap your RFID card at the laboratory door kiosk to register your attendance and begin claiming your PC.
+              </p>
+            </div>
+          </div>
+        </Card>
       )}
 
       {/* STATE 2: PENDING_SEAT (10-minute timer) */}
@@ -254,6 +260,9 @@ export const StudentSessionPage: React.FC = () => {
           </div>
         </Card>
       )}
+
+      {/* With a session open, the rest of today's classes follow below it */}
+      {s && classesQ.isSuccess && classesQ.data.items.length > 1 && <TodayClasses items={classesQ.data.items} now={now} />}
 
       <ConfirmDialog
         open={confirmExit}

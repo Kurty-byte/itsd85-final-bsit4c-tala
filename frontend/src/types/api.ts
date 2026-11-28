@@ -485,3 +485,31 @@ export type BackupsResponse = { items: BackupItem[] } & (
     }
 );
 
+export type MyClassState = 'UPCOMING' | 'OPEN' | 'NOT_CHECKED_IN' | 'CHECKED_IN' | 'DONE' | 'MISSED';
+
+/** GET /api/v1/me/classes: one class meeting (today, or within the next 24 hours) with the student's own check-in state. */
+export interface MyClass {
+  schedule_id: string;
+  /** Lab-local date of the meeting, YYYY-MM-DD. */
+  date: string;
+  subject_code: string;
+  subject_title: string;
+  section: string;
+  room_name: string;
+  instructor_name: string;
+  start_at: string;
+  end_at: string;
+  present_until: string;
+  late_until: string;
+  state: MyClassState;
+  session: { id: string; status: SessionStatus; result: AttendanceResult; time_in: string } | null;
+}
+
+export type CalendarMark = 'PRESENT' | 'LATE' | 'ABSENT' | 'NO_CLASS' | 'PENDING';
+
+/** GET /api/v1/me/attendance-calendar: one month of the student's class meetings with their marks. */
+export interface AttendanceCalendar {
+  month: string;
+  classes: { schedule_id: string; subject_code: string; subject_title: string; section: string }[];
+  meetings: { date: string; schedule_id: string; subject_code: string; section: string; start_at: string; end_at: string; mark: CalendarMark }[];
+}

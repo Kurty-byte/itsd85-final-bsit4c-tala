@@ -1,6 +1,6 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type {
-  AbsenceReport, AttendanceResult, AttendanceSheet, AuditAction, AuditActor, AuditLogRow, AuditTargetType, BackupItem, BackupsResponse,
+  AbsenceReport, AttendanceResult, AttendanceSheet, AuditAction, AuditActor, AuditLogRow, AuditTargetType, AttendanceCalendar, BackupItem, BackupsResponse, MyClass,
   EnrollmentBatchCreateResponse, EnrollmentBatchDetail, EnrollmentBatchStatus, EnrollmentBatchSummary,
   EnrollSchedulesResult, Kiosk, Laboratory, LabGeofence, Page, PcStatus, PublicUser, ResolveStudentsResult,
   Role, RoomRequestStatus, RoomUseCreateInput, RoomUseOptions, RoomUseRequest,
@@ -570,6 +570,24 @@ export function useAuditActors() {
   return useQuery({
     queryKey: ['admin', 'audit-logs', 'actors'],
     queryFn: () => api<{ items: AuditActor[] }>('GET', '/api/v1/admin/audit-logs/actors'),
+  });
+}
+
+/** Student home: today's classes; polled so a kiosk tap (or a late offline upload) shows up without a reload. */
+export function useMyClasses() {
+  return useQuery({
+    queryKey: ['me', 'classes', 'today'],
+    queryFn: () => api<{ items: MyClass[] }>('GET', '/api/v1/me/classes'),
+    refetchInterval: 30_000,
+  });
+}
+
+/** Student History calendar: one month (YYYY-MM), optionally one class. */
+export function useAttendanceCalendar(month: string, scheduleId?: string) {
+  return useQuery({
+    queryKey: ['me', 'attendance-calendar', month, scheduleId ?? 'all'],
+    queryFn: () => api<AttendanceCalendar>('GET', `/api/v1/me/attendance-calendar${qs({ month, schedule_id: scheduleId })}`),
+    placeholderData: keepPreviousData,
   });
 }
 
