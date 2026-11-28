@@ -51,8 +51,13 @@ services:
       LAB_TZ: ${LAB_TZ:-Asia/Manila}
       GIT_SHA: ${GIT_SHA:-dev}
       CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:5173}
+      BACKUP_ENCRYPTION_KEY: ${BACKUP_ENCRYPTION_KEY:?set BACKUP_ENCRYPTION_KEY in .env (openssl rand -hex 32)}
+      BACKUP_DIR: /app/backups
     ports:
       - "3000:3000"
+    volumes:
+      # Encrypted dumps land on the host (named volumes live inside the Docker VM). Create it first: mkdir -p backups
+      - ./backups:/app/backups
 
 volumes:
   pgdata:
