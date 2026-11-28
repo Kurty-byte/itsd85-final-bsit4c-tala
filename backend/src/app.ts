@@ -18,11 +18,13 @@ import { roomUseRequestRoutes } from "./adapters/http/routes/room-use-requests.j
 import { semesterRoutes } from "./adapters/http/routes/semesters.js";
 import { userRoutes } from "./adapters/http/routes/users.js";
 import { workstationRoutes } from "./adapters/http/routes/workstations.js";
+import { backupSchedulerPlugin } from "./adapters/backup-scheduler/plugin.js";
 import { mqttPlugin } from "./adapters/mqtt/plugin.js";
 import { tickerPlugin } from "./adapters/ticker/plugin.js";
 import { createHub, wsPlugin, type Hub } from "./adapters/ws/plugin.js";
 import { createAttendance } from "./attendance/index.js";
 import { createAudit } from "./audit/index.js";
+import { createBackups } from "./backup/index.js";
 import { loadConfig, type Config } from "./config.js";
 import { createPool, type Db } from "./db/pool.js";
 import { createFacilities } from "./facilities/index.js";
@@ -48,6 +50,7 @@ export interface BuildAppOptions {
   beforeRoutes?: (app: FastifyInstance) => void;
   mqtt?: boolean; // false in tests: no broker connection
   ticker?: boolean; // false in tests: drive attendance.tick() by hand
+  backupScheduler?: boolean; // false in tests: no nightly pg_dump; only runs when a backup key is configured
 }
 
 export async function buildApp(opts: BuildAppOptions = {}) {
@@ -68,7 +71,8 @@ export async function buildApp(opts: BuildAppOptions = {}) {
   const identity = createIdentity({ db, rfidSecret: config.rfidHmacSecret });
   const facilities = createFacilities({ db, events, presence, clock, labTz: config.labTz });
   const attendance = createAttendance({ db, clock, events, log: app.log, rfidSecret: config.rfidHmacSecret, labTz: config.labTz });
-  const services: Services = { config, db, clock, attendance, identity, facilities, audit, status, clientCount: () => hub.clientCount() };
+  const backups = createBackups({ db, databaseUrl: config.databaseUrl, dir: config.backupDir, key: config.backupKey, labTz: config.labTz, clock, pgBinDir: config.pgBinDir });
+  const services: Services = { config, db, clock, attendance, identity, facilities, audit, backups, status, clientCount: () => hub.clientCount() };
 
   installErrorHandler(app);
   await app.register(cors, { origin: config.corsOrigins, methods: ['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE'] });
@@ -97,5 +101,6 @@ export async function buildApp(opts: BuildAppOptions = {}) {
     });
   }
   if (opts.ticker !== false) await app.register(tickerPlugin, { attendance, clock, status });
+  if (opts.backupScheduler !== false && backups.enabled) await app.register(backupSchedulerPlugin, { backups, clock });
   return app;
 }
