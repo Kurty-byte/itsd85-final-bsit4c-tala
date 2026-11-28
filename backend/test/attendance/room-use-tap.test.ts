@@ -35,20 +35,20 @@ describe("room use request kiosk taps", { skip: dbSkip }, () => {
 
     // Non-requester student Ben is rejected at 13:05
     w.clock.set(at("13:05"));
-    const benTap = await w.attendance.tap({ kioskId: "lab-1", rawUid: UIDS.ben, recordedAtMs: ms("13:05"), mode: "LIVE" });
+    const benTap = await w.attendance.tap({ kioskId: "lab-1", rawUid: UIDS.ben, recordedAtMs: ms("13:05") });
     assert.equal(benTap.status, "NO_SCHEDULE");
     assert.equal(benTap.lcd_line_2, "NO CLASS NOW");
 
     // Requester Ana taps in at 13:05 -> ROOM USE IN (idempotent duplicate returns same ack)
-    const tapIn = await w.attendance.tap({ kioskId: "lab-1", rawUid: UIDS.ana, recordedAtMs: ms("13:05"), mode: "LIVE" });
+    const tapIn = await w.attendance.tap({ kioskId: "lab-1", rawUid: UIDS.ana, recordedAtMs: ms("13:05") });
     assert.equal(tapIn.status, "CHECKED_IN");
     assert.equal(tapIn.lcd_line_1, "ROOM USE IN");
-    const dupTap = await w.attendance.tap({ kioskId: "lab-1", rawUid: UIDS.ana, recordedAtMs: ms("13:05"), mode: "LIVE" });
+    const dupTap = await w.attendance.tap({ kioskId: "lab-1", rawUid: UIDS.ana, recordedAtMs: ms("13:05") });
     assert.deepEqual(dupTap, tapIn);
 
     // Ana taps out at 14:20 -> ROOM USE OUT
     w.clock.set(at("14:20"));
-    const tapOut = await w.attendance.tap({ kioskId: "lab-1", rawUid: UIDS.ana, recordedAtMs: ms("14:20"), mode: "LIVE" });
+    const tapOut = await w.attendance.tap({ kioskId: "lab-1", rawUid: UIDS.ana, recordedAtMs: ms("14:20") });
     assert.equal(tapOut.status, "CHECKED_OUT");
     assert.equal(tapOut.lcd_line_1, "ROOM USE OUT");
 
@@ -70,17 +70,17 @@ describe("room use request kiosk taps", { skip: dbSkip }, () => {
     await w.facilities.roomRequests.review(cust, instReq.value.id, { decision: "APPROVE" });
 
     w.clock.set(at("14:30"));
-    const tooEarly = await w.attendance.tap({ kioskId: "lab-1", rawUid: UIDS.prof, recordedAtMs: ms("14:30"), mode: "LIVE" });
+    const tooEarly = await w.attendance.tap({ kioskId: "lab-1", rawUid: UIDS.prof, recordedAtMs: ms("14:30") });
     assert.equal(tooEarly.status, "NO_SCHEDULE");
     assert.equal(tooEarly.lcd_line_2, "NO ROOM REQUEST");
 
     w.clock.set(at("14:50"));
-    const profIn = await w.attendance.tap({ kioskId: "lab-1", rawUid: UIDS.prof, recordedAtMs: ms("14:50"), mode: "LIVE" });
+    const profIn = await w.attendance.tap({ kioskId: "lab-1", rawUid: UIDS.prof, recordedAtMs: ms("14:50") });
     assert.equal(profIn.status, "CHECKED_IN");
     assert.equal(profIn.lcd_line_1, "ROOM USE IN");
 
     w.clock.set(at("15:40"));
-    const profOut = await w.attendance.tap({ kioskId: "lab-1", rawUid: UIDS.prof, recordedAtMs: ms("15:40"), mode: "LIVE" });
+    const profOut = await w.attendance.tap({ kioskId: "lab-1", rawUid: UIDS.prof, recordedAtMs: ms("15:40") });
     assert.equal(profOut.status, "CHECKED_OUT");
     assert.equal(profOut.lcd_line_1, "ROOM USE OUT");
   });
