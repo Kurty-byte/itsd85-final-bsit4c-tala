@@ -3,11 +3,12 @@ import { Tip } from '@/components/app/tip';
 import { ApiError, errorMessage } from '@/lib/api';
 import { downloadCsvTemplate } from '@/lib/csv-templates';
 import { useLab } from '@/lib/lab';
-import { useCreateLab, useDeleteLab, useImportLabs, useUpdateLab, type ImportRowError } from '@/lib/queries';
+import { useCreateLab, useDeleteLab, useImportLabs, useKiosks, useUpdateLab, type ImportRowError } from '@/lib/queries';
 import { useNow } from '@/lib/useNow';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Field, FieldLabel } from '@/components/ui/field';
+import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectSeparator, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Switch } from '@/components/ui/switch';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from '@/components/ui/empty';
@@ -26,6 +27,7 @@ import { toast } from 'sonner';
 import { Building2, Download, LocateFixed, MapPin, Pencil, Plus, Trash2, Upload } from 'lucide-react';
 
 const INPUT_CLS = 'w-full h-8 px-2.5 text-xs bg-surface border-outline rounded-lg text-ink';
+const NO_KIOSK = '__none__';
 
 interface FormState {
   id: string | null; // null = adding a new laboratory
@@ -97,6 +99,8 @@ export const LaboratoriesPanel: React.FC<{
 }> = ({ labs, onCalibrateGeofence, ref }) => {
   const { selectedLabId, setSelectedLabId } = useLab();
   const now = useNow();
+  const kiosksQ = useKiosks();
+  const kiosks = kiosksQ.data ?? [];
   const createLab = useCreateLab();
   const updateLab = useUpdateLab();
   const deleteLab = useDeleteLab();
@@ -254,6 +258,24 @@ export const LaboratoriesPanel: React.FC<{
 
   const canSave = form && form.room_name.trim() !== '' && (!adding || (validLat(form.lat) && validLng(form.lng)));
 
+  const availableKiosks = kiosks.filter((k) => !k.lab_id || k.lab_id === form?.id);
+  const otherLabKiosks = kiosks.filter((k) => Boolean(k.lab_id) && k.lab_id !== form?.id);
+  const kioskLabel = (k: (typeof kiosks)[number]) =>
+    k.name && k.name !== k.kiosk_id ? `${k.name} (${k.kiosk_id})` : k.kiosk_id;
+  const kioskSelectItems = [
+    { value: NO_KIOSK, label: 'None (no kiosk)' },
+    ...kiosks.map((k) => ({
+      value: k.kiosk_id,
+      label:
+        k.lab_id && k.lab_id !== form?.id
+          ? `${kioskLabel(k)} · in ${k.room_name ?? 'another lab'}`
+          : `${kioskLabel(k)} · ${k.online ? 'Online' : 'Offline'}`,
+    })),
+    ...(form?.kiosk_id && !kiosks.some((k) => k.kiosk_id === form.kiosk_id)
+      ? [{ value: form.kiosk_id, label: form.kiosk_id }]
+      : []),
+  ];
+
   return (
     <div className="space-y-4">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
@@ -355,16 +377,59 @@ export const LaboratoriesPanel: React.FC<{
                   />
                 </Field>
                 <Field className="gap-1">
-                  <FieldLabel htmlFor="lab-kiosk" className="text-xs font-medium text-ink-secondary">Kiosk ID (optional)</FieldLabel>
-                  <Input
-                    id="lab-kiosk"
-                    maxLength={50}
-                    value={form.kiosk_id}
-                    onChange={(e) => setForm({ ...form, kiosk_id: e.target.value })}
-                    placeholder="e.g. kiosk-lab25"
-                    className={`${INPUT_CLS} font-mono`}
-                  />
-                  <p className="text-xs text-ink-muted">The ID the ESP32 reader publishes with. Leave empty for a lab without a kiosk.</p>
+                  <FieldLabel htmlFor="lab-kiosk" className="text-xs font-medium text-ink-secondary">Kiosk (optional)</FieldLabel>
+                  <Select
+                    value={form.kiosk_id || NO_KIOSK}
+                    items={kioskSelectItems}
+                    onValueChange={(val) => setForm({ ...form, kiosk_id: !val || val === NO_KIOSK ? '' : val })}
+                    disabled={kiosksQ.isPending}
+                  >
+                    <SelectTrigger id="lab-kiosk" className="w-full h-8 text-xs bg-surface border-outline text-ink">
+                      <SelectValue placeholder={kiosksQ.isPending ? 'Loading kiosks…' : 'None (no kiosk)'} />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectGroup>
+                        <SelectItem value={NO_KIOSK} className="text-xs">None (no kiosk)</SelectItem>
+                      </SelectGroup>
+                      {availableKiosks.length > 0 && (
+                        <>
+                          <SelectSeparator />
+                          <SelectGroup>
+                            <SelectLabel>Available</SelectLabel>
+                            {availableKiosks.map((k) => (
+                              <SelectItem key={k.kiosk_id} value={k.kiosk_id} className="text-xs">
+                                <span className="truncate">{kioskLabel(k)}</span>
+                                <span className={`ml-auto text-[11px] ${k.online ? 'text-status-teal-text' : 'text-ink-muted'}`}>
+                                  {k.online ? 'Online' : 'Offline'}
+                                </span>
+                              </SelectItem>
+                            ))}
+                          </SelectGroup>
+                        </>
+                      )}
+                      {otherLabKiosks.length > 0 && (
+                        <>
+                          <SelectSeparator />
+                          <SelectGroup>
+                            <SelectLabel>Assigned to another lab</SelectLabel>
+                            {otherLabKiosks.map((k) => (
+                              <SelectItem key={k.kiosk_id} value={k.kiosk_id} className="text-xs">
+                                <span className="truncate">{kioskLabel(k)}</span>
+                                <span className="ml-auto text-[11px] text-ink-muted">
+                                  in {k.room_name ?? 'another lab'}
+                                </span>
+                              </SelectItem>
+                            ))}
+                          </SelectGroup>
+                        </>
+                      )}
+                    </SelectContent>
+                  </Select>
+                  <p className="text-xs text-ink-muted">
+                    {!kiosksQ.isPending && kiosks.length === 0
+                      ? 'No kiosks registered yet. Power on an ESP32 on the LAN or register one in the Kiosks tab.'
+                      : 'Choose a registered ESP32 kiosk, or leave unassigned. Register new kiosks in the Kiosks tab.'}
+                  </p>
                 </Field>
               </section>
 
