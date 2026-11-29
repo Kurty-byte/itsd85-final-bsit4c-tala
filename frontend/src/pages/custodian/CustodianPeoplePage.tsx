@@ -29,7 +29,7 @@ import { copyText } from '@/lib/copy';
 import { toast } from 'sonner';
 import type { PublicUser } from '../../types/api';
 import { CardEnrollModal } from './CardEnrollModal';
-import { CreditCard, Copy, Download, KeyRound, Pencil, Plus, Search, ShieldBan, ShieldCheck, Trash2, Upload, Users } from 'lucide-react';
+import { CreditCard, Copy, Download, KeyRound, Layers, Pencil, Plus, Search, ShieldBan, ShieldCheck, Trash2, Upload, Users } from 'lucide-react';
 
 const INPUT_CLS = 'w-full h-8 px-2.5 text-xs bg-surface border-outline rounded-lg text-ink';
 type Role = 'STUDENT' | 'INSTRUCTOR';
@@ -98,6 +98,9 @@ export const CustodianPeoplePage: React.FC = () => {
   const [credsSaved, setCredsSaved] = useState(false);
   const [credsWarned, setCredsWarned] = useState(false);
   const [bulkTarget, setBulkTarget] = useState<{ action: 'activate' | 'deactivate' | 'delete'; rows: PublicUser[]; clear: () => void } | null>(null);
+  const [bulkSectionTarget, setBulkSectionTarget] = useState<{ rows: PublicUser[]; clear: () => void } | null>(null);
+  const [bulkSectionMode, setBulkSectionMode] = useState<'bind_sections' | 'replace_sections' | 'unbind_sections'>('bind_sections');
+  const [bulkSectionIds, setBulkSectionIds] = useState<string[]>([]);
   const [confirm, setConfirm] = useState<{ kind: 'reset' | 'block' | 'deactivate'; user: PublicUser } | null>(null);
   const showCredentials = (c: Credential[]) => { setCredentials(c); setCredsSaved(false); setCredsWarned(false); };
   const closeCredentials = () => {
@@ -407,6 +410,22 @@ export const CustodianPeoplePage: React.FC = () => {
         }
         bulkActions={(rows, clear) => (
           <>
+            {role === 'STUDENT' && (
+              <Button
+                type="button"
+                variant="subtle"
+                size="xs"
+                className="gap-1"
+                onClick={() => {
+                  setBulkSectionMode('bind_sections');
+                  setBulkSectionIds([]);
+                  setBulkSectionTarget({ rows, clear });
+                }}
+              >
+                <Layers className="size-3" />
+                Bind to section
+              </Button>
+            )}
             <Button type="button" variant="subtle" size="xs" onClick={() => setBulkTarget({ action: 'activate', rows, clear })}>Activate</Button>
             <Button type="button" variant="subtle" size="xs" onClick={() => setBulkTarget({ action: 'deactivate', rows, clear })}>Deactivate</Button>
             <Button type="button" variant="danger" size="xs" className="gap-1" onClick={() => setBulkTarget({ action: 'delete', rows, clear })}>
@@ -450,6 +469,126 @@ export const CustodianPeoplePage: React.FC = () => {
           setBulkTarget(null);
         }}
       />
+
+      <Modal
+        isOpen={bulkSectionTarget !== null}
+        onClose={() => !bulkUsers.isPending && setBulkSectionTarget(null)}
+        title={
+          bulkSectionTarget
+            ? `Section binding for ${bulkSectionTarget.rows.length} student${bulkSectionTarget.rows.length === 1 ? '' : 's'}`
+            : ''
+        }
+        subtitle="Update section memberships for all selected students at once."
+        maxWidth="sm:max-w-md"
+      >
+        {bulkSectionTarget && (
+          <form
+            onSubmit={async (e) => {
+              e.preventDefault();
+              const { rows, clear } = bulkSectionTarget;
+              const pickedNames = allSections.filter((s) => bulkSectionIds.includes(s.id)).map((s) => s.name);
+              const sectionSummary = pickedNames.length ? pickedNames.join(', ') : 'none';
+              const done = await feedback.run(
+                bulkUsers.mutateAsync({
+                  action: bulkSectionMode,
+                  ids: rows.map((u) => u.id),
+                  section_ids: bulkSectionIds,
+                }),
+                (n) => {
+                  const noun = `${n} student${n === 1 ? '' : 's'}`;
+                  if (bulkSectionMode === 'bind_sections') return `${noun} bound to ${sectionSummary}`;
+                  if (bulkSectionMode === 'unbind_sections') return `${noun} removed from ${sectionSummary}`;
+                  return bulkSectionIds.length === 0 ? `Cleared sections for ${noun}` : `Replaced sections for ${noun} with ${sectionSummary}`;
+                },
+              );
+              if (done) {
+                clear();
+                setBulkSectionTarget(null);
+              }
+            }}
+            className="space-y-4"
+          >
+            <Field className="gap-1.5">
+              <FieldLabel className="text-xs font-medium text-ink-secondary">Action</FieldLabel>
+              <Tabs
+                value={bulkSectionMode}
+                onValueChange={(v) => setBulkSectionMode(v as 'bind_sections' | 'replace_sections' | 'unbind_sections')}
+              >
+                <TabsList className="grid w-full grid-cols-3 h-8">
+                  <TabsTrigger value="bind_sections" className="text-xs">Add</TabsTrigger>
+                  <TabsTrigger value="replace_sections" className="text-xs">Replace</TabsTrigger>
+                  <TabsTrigger value="unbind_sections" className="text-xs">Remove</TabsTrigger>
+                </TabsList>
+              </Tabs>
+              <p className="text-xs text-ink-muted">
+                {bulkSectionMode === 'bind_sections'
+                  ? 'Adds the selected sections while keeping any sections each student is already bound to.'
+                  : bulkSectionMode === 'replace_sections'
+                    ? 'Replaces each student’s current sections with the selection below. Leave none selected to clear.'
+                    : 'Removes the selected sections while keeping any other sections each student belongs to.'}
+              </p>
+            </Field>
+
+            <Field className="gap-1.5">
+              <FieldLabel className="text-xs font-medium text-ink-secondary">
+                Sections{bulkSectionIds.length > 0 ? ` (${bulkSectionIds.length} selected)` : ''}
+              </FieldLabel>
+              {allSections.length === 0 ? (
+                <p className="text-xs text-ink-muted rounded-lg border border-hairline bg-surface-low/40 p-3">
+                  No sections exist yet. Create sections under Lab Settings → Sections first.
+                </p>
+              ) : (
+                <div className="flex flex-wrap gap-1.5 max-h-40 overflow-y-auto p-2.5 rounded-lg border border-hairline bg-surface-low/40">
+                  {allSections.map((sec) => {
+                    const checked = bulkSectionIds.includes(sec.id);
+                    return (
+                      <button
+                        key={sec.id}
+                        type="button"
+                        aria-pressed={checked}
+                        onClick={() =>
+                          setBulkSectionIds((prev) =>
+                            checked ? prev.filter((id) => id !== sec.id) : [...prev, sec.id],
+                          )
+                        }
+                        className={`px-2.5 py-1 rounded-md text-xs font-medium border transition-colors cursor-pointer ${
+                          checked
+                            ? 'bg-navy text-white border-navy'
+                            : 'bg-surface text-ink-secondary border-outline hover:border-ink-muted'
+                        }`}
+                      >
+                        {sec.name}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </Field>
+
+            <div className="flex justify-end gap-2 pt-2 border-t border-hairline">
+              <Button type="button" variant="subtle" size="sm" onClick={() => setBulkSectionTarget(null)} disabled={bulkUsers.isPending}>
+                Cancel
+              </Button>
+              <Button
+                type="submit"
+                variant={bulkSectionMode === 'unbind_sections' || (bulkSectionMode === 'replace_sections' && bulkSectionIds.length === 0) ? 'danger' : 'primary'}
+                size="sm"
+                className="gap-1.5"
+                disabled={bulkUsers.isPending || (bulkSectionMode !== 'replace_sections' && bulkSectionIds.length === 0)}
+              >
+                {bulkUsers.isPending && <Spinner className="w-3.5 h-3.5" />}
+                {bulkSectionMode === 'bind_sections'
+                  ? `Bind to section${bulkSectionIds.length === 1 ? '' : 's'}`
+                  : bulkSectionMode === 'unbind_sections'
+                    ? `Remove from section${bulkSectionIds.length === 1 ? '' : 's'}`
+                    : bulkSectionIds.length === 0
+                      ? 'Clear sections'
+                      : 'Replace sections'}
+              </Button>
+            </div>
+          </form>
+        )}
+      </Modal>
       {feedback.dialog}
 
       <CardEnrollModal student={cardStudent} onClose={() => setCardStudent(null)} />

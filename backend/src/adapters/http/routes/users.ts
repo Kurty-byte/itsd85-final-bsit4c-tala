@@ -49,7 +49,17 @@ const ResolveBody = Type.Object({
   csv: Type.Optional(Type.String({ minLength: 1, maxLength: 1_048_576 })),
   identifiers: Type.Optional(Type.Array(Type.String({ minLength: 1, maxLength: 255 }), { minItems: 1, maxItems: 500 })),
 });
-const BulkBody = Type.Object({ action: Type.Union([Type.Literal("activate"), Type.Literal("deactivate"), Type.Literal("delete")]), ids: BulkIds });
+const BulkBody = Type.Union([
+  Type.Object({
+    action: Type.Union([Type.Literal("activate"), Type.Literal("deactivate"), Type.Literal("delete")]),
+    ids: BulkIds,
+  }),
+  Type.Object({
+    action: Type.Union([Type.Literal("bind_sections"), Type.Literal("replace_sections"), Type.Literal("unbind_sections")]),
+    ids: BulkIds,
+    section_ids: Type.Array(Uuid, { maxItems: 50 }),
+  }),
+]);
 const RfidBody = Type.Object({ rfid_uid: Type.String({ minLength: 1, maxLength: 20 }) });
 const ImportQuery = Type.Object({ role: Type.Optional(ImportRole) });
 
@@ -88,7 +98,8 @@ export const userRoutes: FastifyPluginAsync<{ services: Services }> = async (app
   );
 
   app.post<{ Body: Static<typeof BulkBody> }>("/api/v1/users/bulk", { ...custodian, schema: { body: BulkBody } }, async (req, reply) => {
-    const r = await users.bulk(req.principal, req.body.action, req.body.ids);
+    const sectionIds = "section_ids" in req.body ? req.body.section_ids : undefined;
+    const r = await users.bulk(req.principal, req.body.action, req.body.ids, sectionIds);
     return r.ok ? reply.send({ count: r.value.length }) : sendFailure(reply, r.error);
   });
 

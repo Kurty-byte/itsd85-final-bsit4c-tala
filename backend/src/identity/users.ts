@@ -462,12 +462,50 @@ export function createUsers({ db, rfidSecret }: UserDeps) {
 
     remove: (who: Principal, id: string) => tx(db, (c) => removeIn(c, who, id)),
 
-    /** All-or-nothing: `activate` / `deactivate` / `delete` for several users. */
-    bulk: (who: Principal, action: "activate" | "deactivate" | "delete", ids: string[]) =>
-      bulk(db, ids, async (c, id) => {
+    /** All-or-nothing: `activate` / `deactivate` / `delete` / section-binding actions for several users. */
+    bulk: async (
+      who: Principal,
+      action: "activate" | "deactivate" | "delete" | "bind_sections" | "replace_sections" | "unbind_sections",
+      ids: string[],
+      sectionIds?: string[],
+    ) => {
+      const isSectionAction = action === "bind_sections" || action === "replace_sections" || action === "unbind_sections";
+      let validSections: string[] = [];
+      if (isSectionAction) {
+        const checked = await validateSections(db, sectionIds ?? []);
+        if (!checked.ok) return checked;
+        if ((action === "bind_sections" || action === "unbind_sections") && checked.value.length === 0) {
+          return fail("VALIDATION_ERROR", "at least one section_id is required");
+        }
+        validSections = checked.value;
+      }
+      return bulk(db, ids, async (c, id) => {
         if (action === "delete") return removeIn(c, who, id);
         const target = await manageable(who, id, c);
         if (!target.ok) return target;
+        if (isSectionAction) {
+          if (target.value.role !== "STUDENT") {
+            return fail("VALIDATION_ERROR", "only student accounts can be bound to sections");
+          }
+          if (action === "bind_sections") {
+            await c.query(
+              "INSERT INTO section_members (section_id, user_id) SELECT unnest($1::uuid[]), $2::uuid ON CONFLICT DO NOTHING",
+              [validSections, id],
+            );
+          } else if (action === "replace_sections") {
+            await writeSections(c, id, validSections);
+          } else {
+            await c.query("DELETE FROM section_members WHERE user_id = $1 AND section_id = ANY($2::uuid[])", [id, validSections]);
+          }
+          await recordAudit(c, who, {
+            action: "USER_UPDATED",
+            target_type: "user",
+            target_id: id,
+            target_label: null,
+            details: { bulk_action: action, section_ids: validSections },
+          });
+          return ok(null);
+        }
         if (action === "deactivate" && target.value.is_active) {
           const guard = await guardAdminRemoval(c, who, target.value);
           if (!guard.ok) return guard;
@@ -480,7 +518,8 @@ export function createUsers({ db, rfidSecret }: UserDeps) {
           target_label: target.value.role === "STUDENT" ? null : target.value.full_name,
         });
         return ok(null);
-      }),
+      });
+    },
 
     /** Who owns this card, if anyone. Used by kiosk enrollment to tell the custodian a card is taken. */
     async findByRfid(rawUid: string): Promise<{ id: string; f_name: string; l_name: string; full_name: string } | null> {
