@@ -1,6 +1,6 @@
 import type { FastifyPluginAsync } from "fastify";
 import { Type, type Static } from "@sinclair/typebox";
-import type { ExportRow } from "../../../attendance/index.js";
+import type { ExportRow, LabAttendanceExportRow } from "../../../attendance/index.js";
 import type { Role } from "../../../shared/principal.js";
 import { toCsv } from "../csv.js";
 import type { Services } from "../deps.js";
@@ -61,6 +61,35 @@ const BulkBody = Type.Object({
 
 const CSV_COLUMNS: (keyof ExportRow & string)[] = ["student_id", "full_name", "date", "time_in", "time_out", "pc_number", "status", "result", "review_status", "notes"];
 
+const LabAttendanceQuery = Type.Object({
+  ...Page,
+  lab_id: Type.Optional(Uuid),
+  semester_id: Type.Optional(Type.Union([Uuid, Type.Literal("all")])),
+  from: Type.Optional(IsoDate),
+  to: Type.Optional(IsoDate),
+  q: Type.Optional(Type.String({ maxLength: 100 })),
+  status: Type.Optional(Type.Array(OneOf("PENDING_SEAT", "OCCUPIED", "AWAITING_TIMEOUT", "COMPLETED", "UNVERIFIED_EXIT", "EXPIRED"))),
+  sort: sortKeys("time_in", "time_out", "student", "room_name", "pc_number", "status"),
+  order: Order,
+  export: Type.Optional(Type.Literal("csv")),
+});
+
+const LAB_ATTENDANCE_CSV_COLUMNS: (keyof LabAttendanceExportRow & string)[] = [
+  "date",
+  "room_name",
+  "student_id",
+  "full_name",
+  "time_in",
+  "time_out",
+  "duration_mins",
+  "pc_number",
+  "subject_code",
+  "section",
+  "instructor_name",
+  "status",
+  "notes",
+];
+
 const ACTION_ROLES: Record<Static<typeof ActionBody>["action"], Role[]> = {
   claim_seat: ["STUDENT"],
   remote_timeout: ["STUDENT"],
@@ -76,8 +105,31 @@ const CalendarQuery = Type.Object({
   schedule_id: Type.Optional(Uuid),
 });
 
-export const attendanceSessionRoutes: FastifyPluginAsync<{ services: Services }> = async (app, { services: { attendance } }) => {
+export const attendanceSessionRoutes: FastifyPluginAsync<{ services: Services }> = async (app, { services: { attendance, clock } }) => {
   const nonAdmin = app.requireRole("STUDENT", "INSTRUCTOR", "CUSTODIAN");
+
+  // Custodian room-level laboratory entry/exit log (separate from per-schedule grading attendance).
+  app.get<{ Querystring: Static<typeof LabAttendanceQuery> }>(
+    "/api/v1/lab-attendance",
+    { preHandler: app.requireRole("CUSTODIAN"), schema: { querystring: LabAttendanceQuery } },
+    async (req, reply) => {
+      const { export: exportAs, page: _p, limit: _l, offset: _o, sort, order, ...filters } = req.query;
+      void _p;
+      void _l;
+      void _o;
+      const resolvedSort = resolveSort(sort, order);
+      if (exportAs === "csv") {
+        const rows = await attendance.exportLabAttendance(req.principal, { ...filters, ...resolvedSort });
+        const day = clock.now().toISOString().slice(0, 10);
+        return reply
+          .header("content-type", "text/csv; charset=utf-8")
+          .header("content-disposition", `attachment; filename="tala-lab-attendance-${day}.csv"`)
+          .send(toCsv(LAB_ATTENDANCE_CSV_COLUMNS, rows));
+      }
+      const { limit, offset } = resolvePagination(req.query);
+      return withPageMeta(await attendance.listLabAttendance(req.principal, { ...filters, ...resolvedSort, limit, offset }), limit, offset);
+    },
+  );
 
   // Student home: today and the next 24 hours of roster classes, with the student's own check-in state.
   app.get("/api/v1/me/classes", { preHandler: app.requireRole("STUDENT") }, (req) => attendance.myClasses(req.principal));

@@ -2,7 +2,7 @@ import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tansta
 import type {
   AbsenceReport, AttendanceResult, AttendanceSheet, AuditAction, AuditActor, AuditLogRow, AuditTargetType, AttendanceCalendar, BackupItem, BackupsResponse, MyClass,
   EnrollmentBatchCreateResponse, EnrollmentBatchDetail, EnrollmentBatchStatus, EnrollmentBatchSummary,
-  EnrollSchedulesResult, Kiosk, Laboratory, LabGeofence, Page, PcStatus, PublicUser, ResolveStudentsResult,
+  EnrollSchedulesResult, Kiosk, LabAttendanceRow, Laboratory, LabGeofence, Page, PcStatus, PublicUser, ResolveStudentsResult,
   Role, RoomRequestStatus, RoomUseCreateInput, RoomUseOptions, RoomUseRequest,
   RosterStudent, Schedule, Section, Semester, SessionView, Subject, SystemStatus, Workstation,
   ReviewState, SessionStatus,
@@ -38,6 +38,16 @@ export interface SessionFilters {
   has_workstation?: boolean;
   sort?: string;
   order?: SortOrder;
+  limit?: number;
+  offset?: number;
+}
+export interface LabAttendanceFilters extends Sorted {
+  lab_id?: string;
+  semester_id?: string;
+  from?: string;
+  to?: string;
+  q?: string;
+  status?: SessionStatus[];
   limit?: number;
   offset?: number;
 }
@@ -89,6 +99,7 @@ export interface ImportRowError { row: number; field: string; message: string }
 
 export const keys = {
   sessions: ['sessions'] as const,
+  labAttendance: ['lab-attendance'] as const,
   workstations: ['workstations'] as const,
   schedules: ['schedules'] as const,
   semesters: ['semesters'] as const,
@@ -250,6 +261,38 @@ export function fetchAttendanceSheet(scheduleId: string): Promise<AttendanceShee
 
 export async function exportSessionsCsv(filters: Omit<SessionFilters, 'limit' | 'offset'>): Promise<Blob> {
   return apiBlob(`/api/v1/attendance-sessions${qs({ ...filters, export: 'csv' })}`);
+}
+
+export const labAttendanceQueryString = (filters: LabAttendanceFilters = {}, extra: Record<string, string | undefined> = {}) =>
+  qs({
+    lab_id: filters.lab_id,
+    semester_id: filters.semester_id,
+    from: filters.from,
+    to: filters.to,
+    q: filters.q,
+    status: filters.status,
+    sort: filters.sort,
+    order: filters.order,
+    limit: filters.limit,
+    offset: filters.offset,
+    ...extra,
+  });
+
+export function fetchLabAttendance(filters: LabAttendanceFilters = {}) {
+  return api<Page<LabAttendanceRow>>('GET', `/api/v1/lab-attendance${labAttendanceQueryString(filters)}`);
+}
+
+export function useLabAttendance(filters: LabAttendanceFilters = {}, options: { enabled?: boolean } = {}) {
+  return useQuery({
+    queryKey: [...keys.labAttendance, filters],
+    queryFn: () => fetchLabAttendance(filters),
+    placeholderData: keepPreviousData,
+    ...options,
+  });
+}
+
+export async function downloadLabAttendanceCsv(filters: Omit<LabAttendanceFilters, 'limit' | 'offset'>): Promise<Blob> {
+  return apiBlob(`/api/v1/lab-attendance${labAttendanceQueryString(filters, { export: 'csv' })}`);
 }
 
 // ---- mutations ----

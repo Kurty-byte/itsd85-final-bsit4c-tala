@@ -11,6 +11,7 @@ import {
   ShieldAlert,
   FileSpreadsheet,
   Building2,
+  ClipboardList,
   History,
   Users,
   BookOpen,
@@ -693,6 +694,11 @@ export const CustodianLayout: React.FC = () => {
           icon: MapIcon,
           badgeCount: pendingAnomaliesCount,
           badgeVariant: pendingAnomaliesCount > 0 ? 'red' : undefined,
+        },
+        {
+          to: '/custodian/lab-attendance',
+          label: 'Lab Attendance',
+          icon: ClipboardList,
         },
         {
           to: '/custodian/audit',

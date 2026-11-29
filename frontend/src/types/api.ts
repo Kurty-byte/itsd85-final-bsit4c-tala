@@ -151,6 +151,26 @@ export interface SessionView {
   grace_expires_at: string | null;
 }
 
+export interface LabAttendanceRow {
+  id: string;
+  lab_id: string;
+  room_name: string;
+  user_id: string;
+  full_name: string;
+  student_id: string | null;
+  schedule_id: string;
+  subject_code: string;
+  section: string;
+  instructor_name: string;
+  workstation_id: string | null;
+  pc_number: number | null;
+  time_in: string;
+  time_out: string | null;
+  status: SessionStatus;
+  notes: string[];
+  review_status: ReviewState;
+}
+
 export interface Absence {
   user_id: string;
   f_name: string;
