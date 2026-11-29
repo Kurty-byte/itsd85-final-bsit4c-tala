@@ -7,10 +7,11 @@ import { hashPassword } from "./identity/passwords.js";
 
 /** Idempotent: creates one CUSTODIAN account (forced password change on first login). Safe for production: the password comes from the caller. */
 export async function seedCustodian(db: Db, opts: { email: string; password: string; fName?: string; lName?: string }) {
+  const email = opts.email.trim().toLowerCase();
   await db.query(
     `INSERT INTO users (f_name, l_name, email, password_hash, role, must_change_password)
      VALUES ($1, $2, $3, $4, 'CUSTODIAN', TRUE) ON CONFLICT (email) DO NOTHING`,
-    [opts.fName ?? "Lab", opts.lName ?? "Custodian", opts.email, await hashPassword(opts.password)],
+    [opts.fName ?? "Lab", opts.lName ?? "Custodian", email, await hashPassword(opts.password)],
   );
 }
 

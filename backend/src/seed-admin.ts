@@ -7,10 +7,11 @@ import { hashPassword } from "./identity/passwords.js";
 
 /** Idempotent: creates one ADMIN account (forced password change on first login). Safe for production: the password comes from the caller. */
 export async function seedAdmin(db: Db, opts: { email: string; password: string; fName?: string; lName?: string }) {
+  const email = opts.email.trim().toLowerCase();
   await db.query(
     `INSERT INTO users (f_name, l_name, email, password_hash, role, must_change_password)
      VALUES ($1, $2, $3, $4, 'ADMIN', TRUE) ON CONFLICT (email) DO NOTHING`,
-    [opts.fName ?? "System", opts.lName ?? "Admin", opts.email, await hashPassword(opts.password)],
+    [opts.fName ?? "System", opts.lName ?? "Admin", email, await hashPassword(opts.password)],
   );
 }
 
