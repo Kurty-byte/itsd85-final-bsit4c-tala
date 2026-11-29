@@ -4,7 +4,7 @@ import { NavLink, Outlet, useLocation, useNavigate } from 'react-router';
 import { useAuth } from '../../lib/auth';
 import { useLab } from '../../lib/lab';
 import { LiveProvider, useLiveSocket } from '../../lib/live';
-import { useLiveClasses, useSchedules, useSessions } from '../../lib/queries';
+import { useLabs, useLiveClasses, useRoomUseRequests, useSessions, useSystemStatus } from '../../lib/queries';
 import {
   LogOut,
   Monitor,
@@ -592,10 +592,8 @@ export const DesktopSidebarLayout: React.FC<DesktopSidebarLayoutProps> = ({ live
 
 // Convenience Layout wrapper for Instructor
 export const InstructorLayout: React.FC = () => {
-  const schedulesQuery = useSchedules({});
-  const schedules = schedulesQuery.data?.items ?? [];
-
   const pendingAnomaliesCount = useSessions({ review_status: 'PENDING_REVIEW', limit: 1 }).data?.total ?? 0;
+  const pendingEndorsementsCount = useRoomUseRequests({ status: ['PENDING_ENDORSEMENT'], limit: 1 }, true, 30_000).data?.total ?? 0;
   const activeSessionsQuery = useSessions({ active: true, limit: 200 });
   const activeSessions = activeSessionsQuery.data?.items ?? [];
   const occupiedCount = activeSessions.filter((s) => s.status === 'OCCUPIED').length;
@@ -628,8 +626,6 @@ export const InstructorLayout: React.FC = () => {
           to: '/instructor/classes',
           label: 'My Classes & Rosters',
           icon: BookOpen,
-          badgeCount: schedules.length > 0 ? schedules.length : undefined,
-          badgeVariant: 'blue',
         },
         {
           to: '/instructor/logs',
@@ -640,6 +636,8 @@ export const InstructorLayout: React.FC = () => {
           to: '/instructor/requests',
           label: 'Room Requests',
           icon: FileText,
+          badgeCount: pendingEndorsementsCount,
+          badgeVariant: pendingEndorsementsCount > 0 ? 'amber' : undefined,
         },
       ],
     },
@@ -680,6 +678,11 @@ export const InstructorLayout: React.FC = () => {
 
 // Convenience Layout wrapper for Custodian
 export const CustodianLayout: React.FC = () => {
+  const pendingAnomaliesCount = useSessions({ review_status: 'PENDING_REVIEW', limit: 1 }).data?.total ?? 0;
+  const labs = useLabs().data ?? [];
+  const offlineKiosksCount = labs.filter((l) => l.is_active && Boolean(l.kiosk_id) && !l.kiosk_online).length;
+  const pendingApprovalsCount = useRoomUseRequests({ status: ['PENDING_CUSTODIAN_APPROVAL'], limit: 1 }, true, 30_000).data?.total ?? 0;
+
   const navGroups: NavGroup[] = [
     {
       label: 'Live Operations',
@@ -688,6 +691,8 @@ export const CustodianLayout: React.FC = () => {
           to: '/custodian/live-map',
           label: 'Live Map',
           icon: MapIcon,
+          badgeCount: pendingAnomaliesCount,
+          badgeVariant: pendingAnomaliesCount > 0 ? 'red' : undefined,
         },
         {
           to: '/custodian/audit',
@@ -703,6 +708,8 @@ export const CustodianLayout: React.FC = () => {
           to: '/custodian',
           label: 'Laboratories',
           icon: Building2,
+          badgeCount: offlineKiosksCount,
+          badgeVariant: offlineKiosksCount > 0 ? 'amber' : undefined,
         },
         {
           to: '/custodian/workstations',
@@ -733,6 +740,8 @@ export const CustodianLayout: React.FC = () => {
           to: '/custodian/requests',
           label: 'Room Requests',
           icon: FileText,
+          badgeCount: pendingApprovalsCount,
+          badgeVariant: pendingApprovalsCount > 0 ? 'amber' : undefined,
         },
       ],
     },
@@ -743,11 +752,24 @@ export const CustodianLayout: React.FC = () => {
 
 // Convenience Layout wrapper for Admin (never connects to the live WebSocket)
 export const AdminLayout: React.FC = () => {
+  const systemStatus = useSystemStatus().data;
+  const degradedHealthCount = systemStatus
+    ? (systemStatus.db.up ? 0 : 1) + (systemStatus.mqtt.connected ? 0 : 1) + (systemStatus.ticker.stale ? 1 : 0)
+    : 0;
+  const backupAlertCount =
+    systemStatus?.backup?.enabled && (systemStatus.backup.last_attempt_ok === false || systemStatus.backup.stale) ? 1 : 0;
+
   const navGroups: NavGroup[] = [
     {
       label: 'System',
       items: [
-        { to: '/admin', label: 'System Health', icon: Activity },
+        {
+          to: '/admin',
+          label: 'System Health',
+          icon: Activity,
+          badgeCount: degradedHealthCount,
+          badgeVariant: degradedHealthCount > 0 ? 'red' : undefined,
+        },
         { to: '/admin/audit', label: 'Audit Log', icon: ScrollText },
       ],
     },
@@ -756,7 +778,13 @@ export const AdminLayout: React.FC = () => {
       items: [
         { to: '/admin/accounts', label: 'Accounts', icon: UserCog },
         { to: '/admin/semesters', label: 'Semesters', icon: CalendarRange },
-        { to: '/admin/backups', label: 'Backups', icon: DatabaseBackup },
+        {
+          to: '/admin/backups',
+          label: 'Backups',
+          icon: DatabaseBackup,
+          badgeCount: backupAlertCount,
+          badgeVariant: backupAlertCount > 0 ? 'red' : undefined,
+        },
       ],
     },
   ];

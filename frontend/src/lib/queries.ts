@@ -504,12 +504,14 @@ export function useRoomUseOptions(enabled = true) {
 export function useRoomUseRequests(
   filters: { status?: RoomRequestStatus[]; lab_id?: string; mine?: boolean; limit?: number; offset?: number } = {},
   enabled = true,
+  refetchInterval?: number | false,
 ) {
   return useQuery({
     queryKey: [...keys.roomRequests, filters],
     queryFn: () => api<Page<RoomUseRequest>>('GET', `/api/v1/room-use-requests${qs(filters)}`),
     placeholderData: keepPreviousData,
     enabled,
+    refetchInterval,
   });
 }
 
