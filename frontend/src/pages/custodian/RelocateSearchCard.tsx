@@ -235,14 +235,14 @@ const RelocateSearchBody: React.FC<RelocateSearchBodyProps> = ({
           <div
             id={listboxId}
             role="listbox"
-            className="absolute left-0 right-0 top-full mt-1 z-30 rounded-lg border border-outline bg-surface shadow-md overflow-hidden"
+            className="absolute left-0 right-0 top-full mt-1 z-50 rounded-lg border border-outline bg-surface shadow-lg overflow-hidden"
           >
             {searchError ? (
               <div className="px-3 py-2.5 text-xs text-ink-muted">{searchError}</div>
             ) : suggestions.length === 0 ? (
               <div className="px-3 py-2.5 text-xs text-ink-muted">No matching places found.</div>
             ) : (
-              <ul className="max-h-56 overflow-y-auto divide-y divide-hairline">
+              <ul className="max-h-72 overflow-y-auto divide-y divide-hairline">
                 {suggestions.map((place, index) => {
                   const active = index === activeIndex;
                   return (
@@ -303,7 +303,7 @@ export const RelocateSearchCard: React.FC<RelocateSearchCardProps> = ({
   onSelectPlace,
 }) => {
   return (
-    <Card className={relocating ? 'border-action/40 ring-1 ring-action/15' : undefined}>
+    <Card className={`overflow-visible ${relocating ? 'border-action/40 ring-1 ring-action/15' : ''}`}>
       <CardHeader className="px-4 py-3 border-b border-hairline bg-surface-low/50 flex flex-row items-center justify-between gap-2 space-y-0">
         <CardTitle className="flex items-center gap-2 font-display font-semibold text-sm text-ink">
           <Navigation className="w-4 h-4 text-action" />
