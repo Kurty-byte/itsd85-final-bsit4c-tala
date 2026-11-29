@@ -142,6 +142,7 @@ describe("HTTP endpoint success & failure coverage", { skip: dbSkip }, () => {
     assert.equal((await call(student, "POST", `/api/v1/room-use-requests/${id}/endorse`, { decision: "ENDORSE" })).statusCode, 403);
     assert.equal((await call(instr, "POST", `/api/v1/room-use-requests/${id}/endorse`, { decision: "ENDORSE" })).statusCode, 200);
     assert.equal((await call(cust, "POST", `/api/v1/room-use-requests/${id}/review`, { decision: "APPROVE" })).statusCode, 200);
+    assert.equal((await call(student, "POST", `/api/v1/room-use-requests/${id}/cancel`)).statusCode, 200);
     assert.equal((await call(student, "POST", `/api/v1/room-use-requests/${id}/cancel`)).statusCode, 409);
   });
 
