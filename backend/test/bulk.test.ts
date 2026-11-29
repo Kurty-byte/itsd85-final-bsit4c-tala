@@ -57,6 +57,58 @@ describe("list sort/filters and all-or-nothing bulk actions", { skip: dbSkip }, 
     assert.ok(!(await exists("users", w.ids.ben)));
   });
 
+  test("users bulk sections: bind adds, replace overwrites, unbind removes; non-student rolls back all", async () => {
+    const custP = w.principal(w.ids.custodian, "CUSTODIAN");
+    const users = w.identity.users;
+    const s1 = await w.facilities.sections.create(custP, { name: "BSCS-3A" });
+    const s2 = await w.facilities.sections.create(custP, { name: "BSCS-3B" });
+    assert.ok(s1.ok && s2.ok);
+    const sec1 = (s1.value as { id: string }).id;
+    const sec2 = (s2.value as { id: string }).id;
+    const sectionsOf = async (uid: string) =>
+      (await db.query<{ section_id: string }>("SELECT section_id FROM section_members WHERE user_id = $1 ORDER BY section_id", [uid])).rows.map((r) => r.section_id);
+
+    // Pre-bind Ana to sec1; additive bind of [sec1, sec2] to Ana & Ben preserves sec1 and is idempotent.
+    assert.ok((await users.bulk(custP, "bind_sections", [w.ids.ana], [sec1])).ok);
+    const bindRes = await users.bulk(custP, "bind_sections", [w.ids.ana, w.ids.ben], [sec1, sec2]);
+    assert.ok(bindRes.ok && bindRes.value.length === 2);
+    assert.deepEqual(await sectionsOf(w.ids.ana), [sec1, sec2].sort());
+    assert.deepEqual(await sectionsOf(w.ids.ben), [sec1, sec2].sort());
+
+    // Non-student in the batch rejects the whole batch (Carla stays unbound).
+    const badRole = failed(await users.bulk(custP, "bind_sections", [w.ids.carla, w.ids.instructor], [sec1]));
+    assert.equal(badRole.code, "BULK_FAILED");
+    assert.deepEqual((badRole.details!.errors as { id: string; code: string }[]).map((e) => [e.id, e.code]), [[w.ids.instructor, "VALIDATION_ERROR"]]);
+    assert.deepEqual(await sectionsOf(w.ids.carla), []);
+
+    // Unknown section_id or empty section_ids for bind/unbind fails with VALIDATION_ERROR.
+    assert.equal(failed(await users.bulk(custP, "bind_sections", [w.ids.ana], [])).code, "VALIDATION_ERROR");
+    assert.equal(failed(await users.bulk(custP, "bind_sections", [w.ids.ana], ["00000000-0000-0000-0000-000000000099"])).code, "VALIDATION_ERROR");
+
+    // Unbind removes only the specified section.
+    assert.ok((await users.bulk(custP, "unbind_sections", [w.ids.ana, w.ids.ben], [sec1])).ok);
+    assert.deepEqual(await sectionsOf(w.ids.ana), [sec2]);
+    assert.deepEqual(await sectionsOf(w.ids.ben), [sec2]);
+
+    // Replace overwrites all bindings (and [] clears them).
+    assert.ok((await users.bulk(custP, "replace_sections", [w.ids.ana, w.ids.ben], [sec1])).ok);
+    assert.deepEqual(await sectionsOf(w.ids.ana), [sec1]);
+    assert.ok((await users.bulk(custP, "replace_sections", [w.ids.ana], [])).ok);
+    assert.deepEqual(await sectionsOf(w.ids.ana), []);
+
+    // HTTP check: bind_sections via POST /api/v1/users/bulk
+    const cust = await login("cust@t.test");
+    const httpBind = await api.app.inject({
+      method: "POST",
+      url: "/api/v1/users/bulk",
+      headers: cust as never,
+      payload: { action: "bind_sections", ids: [w.ids.carla], section_ids: [sec1] },
+    });
+    assert.equal(httpBind.statusCode, 200);
+    assert.equal(httpBind.json().count, 1);
+    assert.deepEqual(await sectionsOf(w.ids.carla), [sec1]);
+  });
+
   test("subjects: sort by used-by and bulk delete is all-or-nothing", async () => {
     const custP = w.principal(w.ids.custodian, "CUSTODIAN");
     const extra = await w.facilities.subjects.create(custP, { code: "AA1", title: "Unused" });

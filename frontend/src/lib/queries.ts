@@ -313,8 +313,12 @@ export const useReassignPc = () =>
 export interface BulkError { id: string; code: string; message: string }
 const bulkPost = (path: string, body: object) => api<{ count: number }>('POST', path, body);
 
+export type BulkUserInput =
+  | { action: 'activate' | 'deactivate' | 'delete'; ids: string[] }
+  | { action: 'bind_sections' | 'replace_sections' | 'unbind_sections'; ids: string[]; section_ids: string[] };
+
 export const useBulkUsers = () =>
-  useInvalidating((v: { action: 'activate' | 'deactivate' | 'delete'; ids: string[] }) => bulkPost('/api/v1/users/bulk', v), keys.users, keys.roster, keys.schedules);
+  useInvalidating((v: BulkUserInput) => bulkPost('/api/v1/users/bulk', v), keys.users, keys.sections, keys.roster, keys.schedules);
 export const useBulkSubjects = () => useInvalidating((ids: string[]) => bulkPost('/api/v1/subjects/bulk', { action: 'delete', ids }), keys.subjects, keys.schedules);
 export const useBulkSections = () => useInvalidating((ids: string[]) => bulkPost('/api/v1/sections/bulk', { action: 'delete', ids }), keys.sections, keys.schedules);
 export const useBulkSchedules = () => useInvalidating((ids: string[]) => bulkPost('/api/v1/class-schedules/bulk', { action: 'delete', ids }), keys.schedules, keys.roster, keys.absences);
@@ -500,12 +504,14 @@ export function useRoomUseOptions(enabled = true) {
 export function useRoomUseRequests(
   filters: { status?: RoomRequestStatus[]; lab_id?: string; mine?: boolean; limit?: number; offset?: number } = {},
   enabled = true,
+  refetchInterval?: number | false,
 ) {
   return useQuery({
     queryKey: [...keys.roomRequests, filters],
     queryFn: () => api<Page<RoomUseRequest>>('GET', `/api/v1/room-use-requests${qs(filters)}`),
     placeholderData: keepPreviousData,
     enabled,
+    refetchInterval,
   });
 }
 

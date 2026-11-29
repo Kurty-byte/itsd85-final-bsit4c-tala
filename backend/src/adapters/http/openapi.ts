@@ -127,7 +127,7 @@ const ROUTE_META: Record<string, RouteMeta> = {
     errors: [400, 401, 403, 404, 409, 500],
   },
   "POST /api/v1/users/bulk": {
-    summary: "Bulk activate, deactivate, or delete users",
+    summary: "Bulk activate, deactivate, delete users, or bind/replace/unbind student sections",
     roles: "CUSTODIAN",
     requestExample: { action: "deactivate", ids: ["00000000-0000-0000-0000-000000000001"] },
     successExample: { count: 1 },

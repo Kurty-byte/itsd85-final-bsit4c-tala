@@ -14,7 +14,7 @@ const AUDITED: Record<string, AuditAction[]> = {
   "POST /api/v1/users": ["USER_CREATED"],
   "PATCH /api/v1/users/:id": ["USER_UPDATED", "USER_ACTIVATED", "USER_DEACTIVATED"],
   "DELETE /api/v1/users/:id": ["USER_DELETED"],
-  "POST /api/v1/users/bulk": ["USER_ACTIVATED", "USER_DEACTIVATED", "USER_DELETED"],
+  "POST /api/v1/users/bulk": ["USER_ACTIVATED", "USER_DEACTIVATED", "USER_DELETED", "USER_UPDATED"],
   "POST /api/v1/users/import": ["USERS_IMPORTED"],
   "POST /api/v1/users/:id/rfid": ["RFID_BOUND"],
   "DELETE /api/v1/users/:id/rfid": ["RFID_UNBOUND"],
