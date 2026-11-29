@@ -28,6 +28,7 @@ import { InstructorClassesPage } from './pages/instructor/InstructorClassesPage'
 // Custodian Views
 import { CustodianWorkstationsPage } from './pages/custodian/CustodianWorkstationsPage';
 import { CustodianAuditLogsPage } from './pages/custodian/CustodianAuditLogsPage';
+import { CustodianLabAttendancePage } from './pages/custodian/CustodianLabAttendancePage';
 import { CustodianPeoplePage } from './pages/custodian/CustodianPeoplePage';
 import { CustodianSchedulesPage } from './pages/custodian/CustodianSchedulesPage';
 import { CustodianLabSettingsPage } from './pages/custodian/CustodianLabSettingsPage';
@@ -103,6 +104,7 @@ export default function App() {
           <Route path="/custodian" element={<RequireRole role="CUSTODIAN"><CustodianLayout /></RequireRole>}>
             <Route index element={<CustodianLabSettingsPage />} />
             <Route path="live-map" element={<CustodianLiveMapPage />} />
+            <Route path="lab-attendance" element={<CustodianLabAttendancePage />} />
             <Route path="workstations" element={<CustodianWorkstationsPage />} />
             <Route path="audit" element={<CustodianAuditLogsPage />} />
             <Route path="people" element={<CustodianPeoplePage />} />

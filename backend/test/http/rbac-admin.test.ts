@@ -50,6 +50,7 @@ describe("ADMIN RBAC lockdown", { skip: dbSkip }, () => {
   test("ADMIN gets 403 on all attendance, workstation, lab, schedule, student, and room-request routes", async () => {
     const routes: Array<["GET" | "POST" | "PATCH", string, Record<string, unknown>?]> = [
       ["GET", "/api/v1/attendance-sessions"],
+      ["GET", "/api/v1/lab-attendance"],
       ["POST", "/api/v1/attendance-sessions/bulk", { action: "set_result", result: "PRESENT", ids: ["00000000-0000-0000-0000-000000000001"] }],
       ["PATCH", "/api/v1/attendance-sessions/00000000-0000-0000-0000-000000000001", { action: "set_result", result: "PRESENT" }],
       ["POST", "/api/v1/attendance-sessions/manual", { schedule_id: w.ids.cs101, user_id: w.ids.ana }],

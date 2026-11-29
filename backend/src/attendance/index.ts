@@ -3,10 +3,10 @@ import * as actions from "./actions.js";
 import * as queries from "./queries.js";
 import { ingestBatch, tap } from "./tap.js";
 import { tick } from "./tick.js";
-import type { AttendanceDeps, SessionFilters } from "./types.js";
+import type { AttendanceDeps, LabAttendanceFilters, SessionFilters } from "./types.js";
 
 export type * from "./types.js";
-export type { AbsenceReport, AttendanceSheet, ClassPhase, ExportRow, SheetMark } from "./queries.js";
+export type { AbsenceReport, AttendanceSheet, ClassPhase, ExportRow, LabAttendanceExportRow, SheetMark } from "./queries.js";
 export type Attendance = ReturnType<typeof createAttendance>;
 
 export function createAttendance(deps: AttendanceDeps) {
@@ -27,6 +27,8 @@ export function createAttendance(deps: AttendanceDeps) {
     listSessions: (who: Principal, f: SessionFilters) => queries.listSessions(deps, who, f),
     getSession: (who: Principal, id: string) => queries.getSession(deps, who, id),
     exportSessions: (who: Principal, f: Omit<SessionFilters, "limit" | "offset">) => queries.exportSessions(deps, who, f),
+    listLabAttendance: (who: Principal, f: LabAttendanceFilters) => queries.listLabAttendance(deps, who, f),
+    exportLabAttendance: (who: Principal, f: Omit<LabAttendanceFilters, "limit" | "offset">) => queries.exportLabAttendance(deps, who, f),
     classesForLiveMap: (who: Principal, kind: "current" | "upcoming") => queries.classesForLiveMap(deps, who, kind),
     myClasses: (who: Principal) => queries.myClasses(deps, who),
     myAttendanceCalendar: (who: Principal, month: string, scheduleId?: string) => queries.myAttendanceCalendar(deps, who, month, scheduleId),

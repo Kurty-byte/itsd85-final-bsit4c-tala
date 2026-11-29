@@ -78,3 +78,37 @@ export interface SessionFilters {
   limit: number;
   offset: number;
 }
+
+/** Room-level laboratory entry/exit row for custodian record keeping. */
+export interface LabAttendanceRow {
+  id: string;
+  lab_id: string;
+  room_name: string;
+  user_id: string;
+  full_name: string;
+  student_id: string | null;
+  schedule_id: string;
+  subject_code: string;
+  section: string;
+  instructor_name: string;
+  workstation_id: string | null;
+  pc_number: number | null;
+  time_in: Date;
+  time_out: Date | null;
+  status: SessionStatus;
+  notes: string[];
+  review_status: ReviewState;
+}
+
+export interface LabAttendanceFilters {
+  lab_id?: string;
+  semester_id?: string;
+  from?: string;
+  to?: string;
+  q?: string;
+  status?: SessionStatus[];
+  sort?: string;
+  order?: "asc" | "desc";
+  limit: number;
+  offset: number;
+}

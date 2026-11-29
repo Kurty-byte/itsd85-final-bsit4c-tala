@@ -55,46 +55,147 @@ graph LR
 
 ---
 
-## Run locally
+## Setup & Running
 
-Requires **Node.js 22+**, **Docker**, and **npm**.
+### Prerequisites
+
+- **Docker** and **Docker Compose** (v2)
+- **Node.js 22+** and **npm** (required for host development, running tests, and seed/utility scripts)
+- **Bash** and **OpenSSL** (for generating secrets and Mosquitto credentials)
+
+### 1. Initial Setup
 
 ```bash
-# 1. Clone and configure environment variables
+# 1. Clone the repository
+git clone <repo-url>
+cd tala
+
+# 2. Create the root environment file
 cp .env.example .env
-# Edit .env and replace placeholder secrets (POSTGRES_PASSWORD, JWT_SECRET,
-# RFID_HMAC_SECRET, KIOSK_SECRET, BACKUP_ENCRYPTION_KEY, MQTT passwords, SEED_PASSWORD)
-
-# 2. Prepare broker credentials & backups directory
-./broker/gen-passwd.sh
-mkdir -p backups
-
-# 3. Start the stack
-docker compose up -d --build
-
-# 4. (Optional) Seed development/demo sample data
-cd backend
-npm install
-npm run migrate
-npm run db:seed
 ```
 
-For hot-reload host development:
+Open `.env` and replace the placeholder values:
+
+| Variable(s) | How to set |
+| :--- | :--- |
+| `POSTGRES_PASSWORD` | Strong password for the PostgreSQL `tala` user |
+| `JWT_SECRET`, `RFID_HMAC_SECRET`, `KIOSK_SECRET`, `BACKUP_ENCRYPTION_KEY` | Generate each with `openssl rand -hex 32` (64 hex chars). Keep `BACKUP_ENCRYPTION_KEY` backed up off-host; changing `RFID_HMAC_SECRET` later invalidates enrolled RFID cards. |
+| `MQTT_USERNAME`, `MQTT_PASSWORD`, `KIOSK_MQTT_PASSWORD`, `KIOSK_ID` | Credentials for the backend and ESP32 kiosk(s) (use `KIOSK_IDS` for multiple kiosks). |
+| `SEED_PASSWORD` | 8+ character password shared by synthetic demo accounts (`live:seed` / `db:seed`). |
+| `ADMIN_EMAIL`, `ADMIN_PASSWORD`, `CUSTODIAN_EMAIL`, `CUSTODIAN_PASSWORD` | Used when bootstrapping clean production staff accounts (`live:seed:staff` / `db:seed:staff`). |
+| `CORS_ORIGINS` | Allowed browser origins (default: `http://localhost:5173,http://localhost:8080`). |
+| `TUNNEL_TOKEN` | Optional — only required if running the `tunnel` profile for Cloudflare Zero Trust HTTPS. |
+
+Next, generate the Mosquitto broker password file and ACL, and create the host backup directory:
 
 ```bash
-# Backend (stop the backend container first — single-instance ticker/WS hub)
-cd backend && npm run dev
+./broker/gen-passwd.sh
+mkdir -p backups
+```
 
-# Frontend (proxies /api and WebSockets to http://localhost:3000)
-cd frontend && npm install && npm run dev
+*(Re-run `./broker/gen-passwd.sh && docker compose restart mosquitto` whenever you change MQTT credentials or kiosk IDs.)*
+
+---
+
+### 2. Option A — Run the Full Stack with Docker (Recommended)
+
+This starts PostgreSQL 17, Eclipse Mosquitto, the Fastify backend (which runs database migrations automatically on startup), the React SPA, and the Caddy reverse proxy:
+
+```bash
+docker compose up -d --build
+```
+
+Once the containers are healthy:
+
+- **Web App:** [http://localhost:8080](http://localhost:8080)
+- **API Docs (Swagger):** [http://localhost:8080/api/docs](http://localhost:8080/api/docs)
+- **Health Check:** [http://localhost:8080/api/health](http://localhost:8080/api/health)
+
+#### Seed the Docker database
+
+Install backend dependencies once, then run a seed script against the running `backend` container:
+
+```bash
+cd backend
+npm install
+
+# Demo data (all 4 roles, labs, workstations, schedules, sessions)
+npm run live:seed
+
+# Or: richer multi-week demo dataset
+# npm run live:seed:rich
+
+# Or: clean production bootstrap (creates first ADMIN & CUSTODIAN only, forced password change on login)
+# npm run live:seed:staff
+```
+
+To wipe and re-seed demo data later, run `npm run live:fresh` (or `npm run live:fresh:rich`).
+
+#### Optional: Enable Cloudflare Tunnel
+
+```bash
+docker compose --profile tunnel up -d --build
+```
+
+#### Stopping Docker services
+
+```bash
+docker compose down      # Stops containers; preserves PostgreSQL data volume
+docker compose down -v   # Stops containers and deletes the database volume (destructive)
 ```
 
 ---
 
-## Test
+### 3. Option B — Local Development (Hot-Reload on Host)
+
+For active development with Vite HMR and `tsx watch`:
 
 ```bash
-# Backend lint, typecheck & tests (real PostgreSQL; set TEST_DATABASE_URL to a throwaway DB)
+# 1. Start PostgreSQL (bound to 127.0.0.1:5432) and Mosquitto (port 1883)
+docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d postgres mosquitto
+```
+
+> **Note:** If you already started the full Docker stack, stop the containerized backend first (`docker compose stop backend`). Only one backend instance may run at a time because the 1-minute attendance ticker, MQTT client ID, and WebSocket hub run in-process.
+
+```bash
+# 2. Create host-only backend overrides
+cp backend/.env.example backend/.env
+```
+
+Edit `backend/.env` and replace `change-me` in `DATABASE_URL` (and `TEST_DATABASE_URL`) with your `POSTGRES_PASSWORD` from the root `.env`. Host npm scripts load root `.env` first and then apply `backend/.env` overrides.
+
+```bash
+# 3. Install backend dependencies, run migrations, and seed data
+cd backend
+npm install
+npm run migrate
+npm run db:seed          # or db:seed:rich / db:seed:staff
+
+# 4. Start the backend dev server (http://localhost:3000)
+npm run dev
+```
+
+In a second terminal, start the frontend dev server (proxies `/api` and WebSockets to `http://localhost:3000`):
+
+```bash
+cd frontend
+npm install
+npm run dev
+```
+
+Open [http://localhost:5173](http://localhost:5173).
+
+---
+
+## Testing & Verification
+
+Backend tests run against a real PostgreSQL database and `TRUNCATE` all tables, so point `TEST_DATABASE_URL` in `backend/.env` at a dedicated throwaway database (`tala_test`):
+
+```bash
+# Create the throwaway test database once (with postgres running via docker-compose.dev.yml)
+docker compose exec postgres createdb -U tala tala_test
+
+# Backend lint, typecheck & tests
 cd backend
 npm run lint
 npm run typecheck
@@ -106,7 +207,7 @@ npm run lint
 npm test
 npm run build
 
-# Live IoT kiosk smoke check (stack running, DB seeded)
+# Live IoT kiosk smoke check (stack running and seeded)
 cd backend && npm run smoke:kiosk
 ```
 

@@ -4,7 +4,7 @@ import { orderBy } from "../db/order.js";
 import { SCHEDULE_SELECT } from "../facilities/schedules.js";
 import type { Schedule } from "../facilities/types.js";
 import { EARLY_WINDOW_MIN, GRACE_MINUTES, SESSION_VIEW } from "./sql.js";
-import type { AttendanceDeps, SessionFilters, SessionView } from "./types.js";
+import type { AttendanceDeps, LabAttendanceFilters, LabAttendanceRow, SessionFilters, SessionView } from "./types.js";
 
 /** Scoping (SPEC Section 5): students see their own, instructors their classes', custodians all. */
 function sessionWhere(who: Principal, f: SessionFilters, tz: string) {
@@ -94,6 +94,104 @@ export async function exportSessions(deps: AttendanceDeps, who: Principal, f: Om
      JOIN class_schedules cs ON cs.id = s.schedule_id
      LEFT JOIN workstations w ON w.id = s.workstation_id
      ${where} ORDER BY s.time_in, lower(u.l_name), lower(u.f_name)`,
+    params,
+  );
+  return rows;
+}
+
+const LAB_ATTENDANCE_FROM = `
+  FROM (SELECT $1::text AS tz) t, attendance_sessions s
+  JOIN users u ON u.id = s.user_id
+  JOIN class_schedules cs ON cs.id = s.schedule_id
+  JOIN laboratories l ON l.id = cs.lab_id
+  JOIN subjects sj ON sj.id = cs.subject_id
+  JOIN sections sc ON sc.id = cs.section_id
+  JOIN users ins ON ins.id = cs.instructor_id
+  LEFT JOIN workstations w ON w.id = s.workstation_id`;
+
+function labAttendanceWhere(f: Omit<LabAttendanceFilters, "limit" | "offset">, tz: string) {
+  const params: unknown[] = [tz];
+  const where: string[] = [];
+  const add = (sql: string, v: unknown) => where.push(sql.replace("?", `$${params.push(v)}`));
+
+  if (f.lab_id) add("cs.lab_id = ?", f.lab_id);
+  if (f.semester_id && f.semester_id !== "all") add("cs.semester_id = ?", f.semester_id);
+  if (f.status?.length) add("s.status = ANY(?::session_status[])", f.status);
+  if (f.from) add("s.time_in >= (?::date)::timestamp AT TIME ZONE $1", f.from);
+  if (f.to) add("s.time_in < ((?::date + 1)::timestamp AT TIME ZONE $1)", f.to);
+  if (f.q?.trim()) {
+    const p = params.push(`%${f.q.trim()}%`);
+    where.push(`(u.full_name ILIKE $${p} OR u.f_name ILIKE $${p} OR u.l_name ILIKE $${p} OR u.student_id ILIKE $${p})`);
+  }
+  return { params, where: where.length ? `WHERE ${where.join(" AND ")}` : "" };
+}
+
+const LAB_ATTENDANCE_SORT: Record<string, string> = {
+  time_in: "s.time_in",
+  time_out: "s.time_out",
+  student: "lower(u.l_name || ', ' || u.f_name || ' ' || coalesce(u.m_name, ''))",
+  room_name: "lower(l.room_name)",
+  pc_number: "w.pc_number",
+  status: "s.status",
+};
+
+/** Custodian-only room-level attendance log across all entries (including unseated/expired). */
+export async function listLabAttendance(deps: AttendanceDeps, who: Principal, f: LabAttendanceFilters) {
+  if (who.role !== "CUSTODIAN") return { items: [], total: 0 };
+  const { params, where } = labAttendanceWhere(f, deps.labTz);
+  const items = await deps.db.query<LabAttendanceRow>(
+    `SELECT s.id, cs.lab_id, l.room_name, s.user_id, u.full_name, u.student_id,
+            s.schedule_id, sj.code AS subject_code, sc.name AS section, ins.full_name AS instructor_name,
+            s.workstation_id, w.pc_number, s.time_in, s.time_out, s.status, s.notes, s.review_status
+     ${LAB_ATTENDANCE_FROM}
+     ${where} ${orderBy(LAB_ATTENDANCE_SORT, f.sort, f.order, "s.time_in DESC, s.id", "s.id")}
+     LIMIT $${params.length + 1} OFFSET $${params.length + 2}`,
+    [...params, f.limit, f.offset],
+  );
+  const total = await deps.db.query<{ n: number }>(
+    `SELECT count(*)::int AS n FROM (SELECT $1::text AS tz) t, attendance_sessions s
+     JOIN users u ON u.id = s.user_id
+     JOIN class_schedules cs ON cs.id = s.schedule_id
+     ${where}`,
+    params,
+  );
+  return { items: items.rows, total: total.rows[0].n };
+}
+
+export interface LabAttendanceExportRow {
+  date: string;
+  room_name: string;
+  student_id: string | null;
+  full_name: string;
+  time_in: string;
+  time_out: string | null;
+  duration_mins: number | null;
+  pc_number: number | null;
+  subject_code: string;
+  section: string;
+  instructor_name: string;
+  status: string;
+  notes: string;
+}
+
+/** Custodian-only CSV export for per-lab attendance, dates and times in LAB_TZ. */
+export async function exportLabAttendance(
+  deps: AttendanceDeps,
+  who: Principal,
+  f: Omit<LabAttendanceFilters, "limit" | "offset">,
+): Promise<LabAttendanceExportRow[]> {
+  if (who.role !== "CUSTODIAN") return [];
+  const { params, where } = labAttendanceWhere(f, deps.labTz);
+  const { rows } = await deps.db.query<LabAttendanceExportRow>(
+    `SELECT to_char(s.time_in AT TIME ZONE $1, 'YYYY-MM-DD') AS date,
+            l.room_name, u.student_id, u.full_name,
+            to_char(s.time_in AT TIME ZONE $1, 'HH24:MI:SS') AS time_in,
+            to_char(s.time_out AT TIME ZONE $1, 'HH24:MI:SS') AS time_out,
+            CASE WHEN s.time_out IS NOT NULL THEN round(extract(epoch FROM (s.time_out - s.time_in)) / 60)::int END AS duration_mins,
+            w.pc_number, sj.code AS subject_code, sc.name AS section, ins.full_name AS instructor_name,
+            s.status, array_to_string(s.notes, ';') AS notes
+     ${LAB_ATTENDANCE_FROM}
+     ${where} ORDER BY s.time_in DESC, lower(u.l_name), lower(u.f_name)`,
     params,
   );
   return rows;
