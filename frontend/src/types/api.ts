@@ -280,8 +280,18 @@ export type LiveEvent =
       payload: { kiosk_id: string; user_id: string; full_name: string; student_name: string };
     };
 
+export interface FieldErrorDetail {
+  field: string;
+  message: string;
+}
+
 export interface ApiErrorBody {
-  error: { code: string; message: string; [detail: string]: unknown };
+  error: {
+    code: string;
+    message: string;
+    details?: FieldErrorDetail[];
+    [detail: string]: unknown;
+  };
 }
 
 export type RoomRequestStatus =
@@ -351,7 +361,8 @@ export type AuditTargetType =
   | 'section'
   | 'enrollment_batch'
   | 'room_use_request'
-  | 'attendance_session';
+  | 'attendance_session'
+  | 'backup';
 
 export const AUDIT_ACTIONS = [
   'LOGIN_SUCCEEDED',
@@ -403,6 +414,9 @@ export const AUDIT_ACTIONS = [
   'ROOM_REQUEST_CANCELLED',
   'SESSION_REVIEWED',
   'RESULT_OVERRIDDEN',
+  'BACKUP_CREATED',
+  'BACKUP_DOWNLOADED',
+  'RESTORE_PERFORMED',
 ] as const;
 
 export type AuditAction = (typeof AUDIT_ACTIONS)[number];
@@ -446,4 +460,66 @@ export interface SystemStatus {
   ticker: { last_run_at: string | null; stale: boolean };
   websocket: { clients: number };
   kiosks: SystemKiosk[];
+  /** Missing from servers older than the backup feature. */
+  backup?: { enabled: false } | { enabled: true; last_success_at: string | null; last_attempt_ok: boolean | null; stale: boolean };
+}
+
+export type BackupKind = 'nightly' | 'manual' | 'pre-migration';
+
+export interface BackupItem {
+  name: string;
+  kind: BackupKind;
+  created_at: string;
+  size_bytes: number;
+}
+
+export interface BackupRun {
+  kind: BackupKind;
+  started_at: string;
+  finished_at: string;
+  ok: boolean;
+  file?: string;
+  size_bytes?: number;
+  error?: string;
+}
+
+export type BackupsResponse = { items: BackupItem[] } & (
+  | { enabled: false }
+  | {
+      enabled: true;
+      last_success_at: string | null;
+      last_attempt_ok: boolean | null;
+      stale: boolean;
+      next_nightly_at: string;
+      last_run: Partial<Record<BackupKind, BackupRun>>;
+    }
+);
+
+export type MyClassState = 'UPCOMING' | 'OPEN' | 'NOT_CHECKED_IN' | 'CHECKED_IN' | 'DONE' | 'MISSED';
+
+/** GET /api/v1/me/classes: one class meeting (today, or within the next 24 hours) with the student's own check-in state. */
+export interface MyClass {
+  schedule_id: string;
+  /** Lab-local date of the meeting, YYYY-MM-DD. */
+  date: string;
+  subject_code: string;
+  subject_title: string;
+  section: string;
+  room_name: string;
+  instructor_name: string;
+  start_at: string;
+  end_at: string;
+  present_until: string;
+  late_until: string;
+  state: MyClassState;
+  session: { id: string; status: SessionStatus; result: AttendanceResult; time_in: string } | null;
+}
+
+export type CalendarMark = 'PRESENT' | 'LATE' | 'ABSENT' | 'NO_CLASS' | 'PENDING';
+
+/** GET /api/v1/me/attendance-calendar: one month of the student's class meetings with their marks. */
+export interface AttendanceCalendar {
+  month: string;
+  classes: { schedule_id: string; subject_code: string; subject_title: string; section: string }[];
+  meetings: { date: string; schedule_id: string; subject_code: string; section: string; start_at: string; end_at: string; mark: CalendarMark }[];
 }

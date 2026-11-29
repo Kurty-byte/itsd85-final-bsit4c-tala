@@ -1,6 +1,6 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type {
-  AbsenceReport, AttendanceResult, AttendanceSheet, AuditAction, AuditActor, AuditLogRow, AuditTargetType,
+  AbsenceReport, AttendanceResult, AttendanceSheet, AuditAction, AuditActor, AuditLogRow, AuditTargetType, AttendanceCalendar, BackupItem, BackupsResponse, MyClass,
   EnrollmentBatchCreateResponse, EnrollmentBatchDetail, EnrollmentBatchStatus, EnrollmentBatchSummary,
   EnrollSchedulesResult, Kiosk, Laboratory, LabGeofence, Page, PcStatus, PublicUser, ResolveStudentsResult,
   Role, RoomRequestStatus, RoomUseCreateInput, RoomUseOptions, RoomUseRequest,
@@ -265,10 +265,20 @@ function useInvalidating<V, R>(fn: (v: V) => Promise<R>, ...invalidate: (readonl
 const patchSession = (id: string, body: object) => api<SessionView>('PATCH', `/api/v1/attendance-sessions/${id}`, body);
 
 export const useClaimSeat = () =>
-  useInvalidating((v: { id: string; qr_token: string; lat: number; lng: number }) => patchSession(v.id, { action: 'claim_seat', qr_token: v.qr_token, lat: v.lat, lng: v.lng }), keys.sessions, keys.workstations);
+  useInvalidating(
+    (v: { id: string; qr_token: string; lat: number; lng: number; accuracy_m?: number }) =>
+      patchSession(v.id, { action: 'claim_seat', qr_token: v.qr_token, lat: v.lat, lng: v.lng, ...(v.accuracy_m !== undefined ? { accuracy_m: v.accuracy_m } : {}) }),
+    keys.sessions,
+    keys.workstations,
+  );
 
 export const useRemoteTimeout = () =>
-  useInvalidating((v: { id: string; lat: number; lng: number }) => patchSession(v.id, { action: 'remote_timeout', lat: v.lat, lng: v.lng }), keys.sessions, keys.workstations);
+  useInvalidating(
+    (v: { id: string; lat: number; lng: number; accuracy_m?: number }) =>
+      patchSession(v.id, { action: 'remote_timeout', lat: v.lat, lng: v.lng, ...(v.accuracy_m !== undefined ? { accuracy_m: v.accuracy_m } : {}) }),
+    keys.sessions,
+    keys.workstations,
+  );
 
 export const useReviewSession = () =>
   useInvalidating((v: { id: string; review_status: 'APPROVED' | 'REJECTED' }) => patchSession(v.id, { action: 'instructor_review', review_status: v.review_status }), keys.sessions, keys.absences);
@@ -315,8 +325,11 @@ export const useBulkSessions = () =>
     keys.absences,
   );
 
-export const useCreateWorkstation = () =>
-  useInvalidating((v: { lab_id: string; pc_number: number }) => api<Workstation>('POST', '/api/v1/workstations', v), keys.workstations);
+export const useCreateWorkstations = () =>
+  useInvalidating(
+    (v: { lab_id: string; start: number; count: number }) => api<{ items: Workstation[] }>('POST', '/api/v1/workstations/batch', v),
+    keys.workstations,
+  );
 
 export const useUpdateWorkstation = () =>
   useInvalidating(
@@ -570,12 +583,54 @@ export function useAuditActors() {
   });
 }
 
+/** Student home: today's classes; polled so a kiosk tap (or a late offline upload) shows up without a reload. */
+export function useMyClasses() {
+  return useQuery({
+    queryKey: ['me', 'classes', 'today'],
+    queryFn: () => api<{ items: MyClass[] }>('GET', '/api/v1/me/classes'),
+    refetchInterval: 30_000,
+  });
+}
+
+/** Student History calendar: one month (YYYY-MM), optionally one class. */
+export function useAttendanceCalendar(month: string, scheduleId?: string) {
+  return useQuery({
+    queryKey: ['me', 'attendance-calendar', month, scheduleId ?? 'all'],
+    queryFn: () => api<AttendanceCalendar>('GET', `/api/v1/me/attendance-calendar${qs({ month, schedule_id: scheduleId })}`),
+    placeholderData: keepPreviousData,
+  });
+}
+
 export function useSystemStatus() {
   return useQuery({
     queryKey: ['admin', 'system'],
     queryFn: () => api<SystemStatus>('GET', '/api/v1/admin/system'),
     refetchInterval: 15_000,
   });
+}
+
+export function useBackups() {
+  return useQuery({
+    queryKey: ['admin', 'backups'],
+    queryFn: () => api<BackupsResponse>('GET', '/api/v1/admin/backups'),
+    refetchInterval: 30_000,
+  });
+}
+
+export function useCreateBackup() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: () => api<BackupItem>('POST', '/api/v1/admin/backups'),
+    onSettled: () => {
+      void qc.invalidateQueries({ queryKey: ['admin', 'backups'] });
+      void qc.invalidateQueries({ queryKey: ['admin', 'system'] });
+    },
+  });
+}
+
+/** fetch with the Bearer token: a plain <a href> would not send it. */
+export function downloadBackup(name: string): Promise<Blob> {
+  return apiBlob(`/api/v1/admin/backups/${encodeURIComponent(name)}/download`);
 }
 
 export async function downloadAuditCsv(filters: Omit<AuditFilters, 'limit' | 'offset'>): Promise<Blob> {

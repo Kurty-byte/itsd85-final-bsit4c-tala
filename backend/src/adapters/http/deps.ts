@@ -1,6 +1,7 @@
 import type { Db } from "../../db/pool.js";
 import type { Attendance } from "../../attendance/index.js";
 import type { Audit } from "../../audit/index.js";
+import type { Backups } from "../../backup/index.js";
 import type { Config } from "../../config.js";
 import type { Facilities } from "../../facilities/index.js";
 import type { Identity } from "../../identity/index.js";
@@ -16,6 +17,7 @@ export interface Services {
   identity: Identity;
   facilities: Facilities;
   audit: Audit;
+  backups: Backups;
   status: SystemStatus;
   clientCount: () => number;
 }

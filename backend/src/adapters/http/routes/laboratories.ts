@@ -1,7 +1,7 @@
 import type { FastifyPluginAsync } from "fastify";
 import { Type, type Static } from "@sinclair/typebox";
 import type { Services } from "../deps.js";
-import { respond, sendFailure } from "../errors.js";
+import { respond, respondCreated, sendFailure } from "../errors.js";
 import { IdParams, Lat, Lng } from "../schemas.js";
 
 const Fields = {
@@ -35,15 +35,19 @@ export const laboratoryRoutes: FastifyPluginAsync<{ services: Services }> = asyn
   // Student, instructor, and custodian: the student PWA needs the fence for its distance pre-check before a claim.
   app.get("/api/v1/laboratories/geofence", { preHandler: app.requireRole("STUDENT", "INSTRUCTOR", "CUSTODIAN") }, () => facilities.laboratories.geofences());
 
+  app.get<{ Params: Static<typeof IdParams> }>("/api/v1/laboratories/:id", { ...custodian, schema: { params: IdParams } }, async (req, reply) =>
+    respond(reply, await facilities.laboratories.getById(req.params.id)),
+  );
+
   app.post<{ Body: Static<typeof CreateBody> }>("/api/v1/laboratories", { ...custodian, schema: { body: CreateBody } }, async (req, reply) =>
-    respond(reply, await facilities.laboratories.create(req.principal, req.body), 201),
+    respondCreated(reply, await facilities.laboratories.create(req.principal, req.body), (v) => `/api/v1/laboratories/${v.id}`),
   );
 
   app.post<{ Body: string | { csv?: string } }>("/api/v1/laboratories/import", custodian, async (req, reply) => {
     const csv = typeof req.body === "string" ? req.body : req.body?.csv;
     if (typeof csv !== "string" || !csv.trim()) return sendFailure(reply, { code: "BAD_REQUEST", message: "send the CSV as text/csv or JSON { csv }" });
     const r = await facilities.laboratories.importCsv(req.principal, csv);
-    if (r.ok) return reply.code(201).send({ created: r.created });
+    if (r.ok) return reply.code(201).header("location", "/api/v1/laboratories").send({ created: r.created });
     return sendFailure(reply, { code: "IMPORT_INVALID", message: "import rejected, nothing was created", details: { errors: r.errors } });
   });
 

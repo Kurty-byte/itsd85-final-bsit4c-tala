@@ -83,6 +83,11 @@ function createCatalog<T extends { id: string }>(
   }
 
   return {
+    async getById(id: string): Promise<Result<T, Failure>> {
+      const row = await get(id);
+      return row ? ok(row) : fail("NOT_FOUND", `${label} not found`);
+    },
+
     async list(f: { q?: string; sort?: string; order?: "asc" | "desc"; limit: number; offset: number }) {
       const params: unknown[] = [];
       const q = f.q?.trim();

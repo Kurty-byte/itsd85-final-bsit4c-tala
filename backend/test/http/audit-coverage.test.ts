@@ -33,6 +33,7 @@ const AUDITED: Record<string, AuditAction[]> = {
   "DELETE /api/v1/laboratories/:id": ["LAB_DELETED"],
   "POST /api/v1/laboratories/import": ["LABS_IMPORTED"],
   "POST /api/v1/workstations": ["WORKSTATION_CREATED"],
+  "POST /api/v1/workstations/batch": ["WORKSTATION_CREATED"],
   "PATCH /api/v1/workstations/:id": ["WORKSTATION_UPDATED", "QR_ROTATED"],
   "DELETE /api/v1/workstations/:id": ["WORKSTATION_DELETED"],
   "POST /api/v1/workstations/bulk-rotate": ["QR_ROTATED"],
@@ -59,6 +60,7 @@ const AUDITED: Record<string, AuditAction[]> = {
   "POST /api/v1/room-use-requests/:id/cancel": ["ROOM_REQUEST_CANCELLED"],
   "PATCH /api/v1/attendance-sessions/:id": ["SESSION_REVIEWED", "RESULT_OVERRIDDEN"],
   "POST /api/v1/attendance-sessions/bulk": ["SESSION_REVIEWED", "RESULT_OVERRIDDEN"],
+  "POST /api/v1/admin/backups": ["BACKUP_CREATED"],
 };
 
 const EXEMPT: Record<string, string> = {

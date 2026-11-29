@@ -51,7 +51,7 @@ async function logAudit(
 }
 
 /** Student QR seat claim: PENDING_SEAT -> OCCUPIED (SPEC rule 2). */
-export function claimSeat(deps: AttendanceDeps, who: Principal, sessionId: string, input: { qrToken: string; lat: number; lng: number }): R {
+export function claimSeat(deps: AttendanceDeps, who: Principal, sessionId: string, input: { qrToken: string; lat: number; lng: number; accuracyM?: number }): R {
   return withEvents(deps, async (c, events) => {
     const s = (
       await c.query<{ user_id: string; status: string } & Lab>(
@@ -69,8 +69,15 @@ export function claimSeat(deps: AttendanceDeps, who: Principal, sessionId: strin
 
     const now = deps.clock.now();
     const distance = round2(haversineMeters(input.lat, input.lng, s.lat, s.lng));
+    const trace = {
+      session_id: sessionId,
+      workstation_id: pc.id,
+      user_id: who.id,
+      version: deps.appVersion ?? "dev",
+      ...(input.accuracyM !== undefined ? { accuracy_m: round2(input.accuracyM) } : {}),
+    };
     if (distance > s.radius) {
-      await logAttempt(c, s, "QR_CLAIM", now, distance, { outcome: "BLOCKED", session_id: sessionId, workstation_id: pc.id });
+      await logAttempt(c, s, "QR_CLAIM", now, distance, { outcome: "BLOCKED", ...trace });
       return fail("OUT_OF_GEOFENCE", "you are too far from the laboratory", { distance_m: distance });
     }
     if (pc.status !== "AVAILABLE") return fail("WORKSTATION_UNAVAILABLE", "this PC is not available");
@@ -81,7 +88,7 @@ export function claimSeat(deps: AttendanceDeps, who: Principal, sessionId: strin
     );
     if (!taken.rowCount) return fail("WORKSTATION_UNAVAILABLE", "this PC is not available");
     await c.query("UPDATE attendance_sessions SET status = 'OCCUPIED', workstation_id = $2, claim_lat = $3, claim_lng = $4 WHERE id = $1", [sessionId, pc.id, input.lat, input.lng]);
-    await logAttempt(c, s, "QR_CLAIM", now, distance, { outcome: "OK", session_id: sessionId, workstation_id: pc.id });
+    await logAttempt(c, s, "QR_CLAIM", now, distance, { outcome: "OK", ...trace });
 
     events.push({ event: "WORKSTATION_UPDATED", payload: taken.rows[0] });
     return ok(await emitView(deps, c, sessionId, events));
@@ -89,7 +96,7 @@ export function claimSeat(deps: AttendanceDeps, who: Principal, sessionId: strin
 }
 
 /** Student remote time-out inside the grace window: AWAITING_TIMEOUT -> COMPLETED (SPEC rule 6). */
-export function remoteTimeout(deps: AttendanceDeps, who: Principal, sessionId: string, input: { lat: number; lng: number }): R {
+export function remoteTimeout(deps: AttendanceDeps, who: Principal, sessionId: string, input: { lat: number; lng: number; accuracyM?: number }): R {
   return withEvents(deps, async (c, events) => {
     const s = (
       await c.query<{ user_id: string; status: string } & Lab>(`SELECT s.user_id, s.status, ${LAB_COLUMNS} ${SESSION_JOIN} WHERE s.id = $1 FOR UPDATE OF s`, [sessionId])
@@ -100,12 +107,18 @@ export function remoteTimeout(deps: AttendanceDeps, who: Principal, sessionId: s
 
     const now = deps.clock.now();
     const distance = round2(haversineMeters(input.lat, input.lng, s.lat, s.lng));
+    const trace = {
+      session_id: sessionId,
+      user_id: who.id,
+      version: deps.appVersion ?? "dev",
+      ...(input.accuracyM !== undefined ? { accuracy_m: round2(input.accuracyM) } : {}),
+    };
     if (distance > s.radius) {
-      await logAttempt(c, s, "REMOTE_TIMEOUT", now, distance, { outcome: "BLOCKED", session_id: sessionId });
+      await logAttempt(c, s, "REMOTE_TIMEOUT", now, distance, { outcome: "BLOCKED", ...trace });
       return fail("OUT_OF_GEOFENCE", "you are too far from the laboratory", { distance_m: distance });
     }
     await c.query("UPDATE attendance_sessions SET status = 'COMPLETED', time_out = $2, timeout_lat = $3, timeout_lng = $4 WHERE id = $1", [sessionId, now, input.lat, input.lng]);
-    await logAttempt(c, s, "REMOTE_TIMEOUT", now, distance, { outcome: "OK", session_id: sessionId });
+    await logAttempt(c, s, "REMOTE_TIMEOUT", now, distance, { outcome: "OK", ...trace });
     return ok(await emitView(deps, c, sessionId, events));
   });
 }

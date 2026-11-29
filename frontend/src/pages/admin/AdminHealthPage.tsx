@@ -13,7 +13,8 @@ import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from '@/
 import { Skeleton } from '@/components/ui/skeleton';
 import { cn } from '@/lib/utils';
 import type { SystemKiosk } from '@/types/api';
-import { Clock, Database, Radio, RefreshCw, Wifi } from 'lucide-react';
+import { useNavigate } from 'react-router';
+import { Clock, Database, DatabaseBackup, Radio, RefreshCw, Wifi } from 'lucide-react';
 
 function formatUptime(seconds: number): string {
   if (seconds < 60) return `${seconds}s`;
@@ -37,10 +38,12 @@ function ago(iso: string | null, nowMs: number): string {
 
 export const AdminHealthPage: React.FC = () => {
   const q = useSystemStatus();
+  const navigate = useNavigate();
   const now = useNow(1_000);
   const data = q.data;
 
-  const degraded = data ? !data.db.up || data.ticker.stale : false;
+  const backupRed = data?.backup?.enabled ? data.backup.stale || data.backup.last_attempt_ok === false : false;
+  const degraded = data ? !data.db.up || data.ticker.stale || backupRed : false;
   const kiosks = data?.kiosks ?? [];
   const onlineKiosks = kiosks.filter((k) => k.online).length;
 
@@ -249,6 +252,39 @@ export const AdminHealthPage: React.FC = () => {
           </Tip>
         </div>
       ) : null}
+
+      {data?.backup && (
+        <div
+          className={cn(
+            'px-3.5 py-3 bg-surface rounded-xl border shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-3',
+            backupRed ? 'border-status-red-dot/30 bg-status-red-bg/40' : 'border-hairline',
+          )}
+        >
+          <div className="flex items-center gap-3 min-w-0">
+            <DatabaseBackup className={cn('w-4 h-4 shrink-0', backupRed ? 'text-status-red-dot animate-pulse' : 'text-action')} />
+            <div className="min-w-0">
+              <div className="text-[11px] font-medium text-ink-muted">Database Backups</div>
+              {data.backup.enabled ? (
+                <>
+                  <div className={cn('text-base font-display font-bold', backupRed ? 'text-status-red-text' : 'text-ink')}>
+                    {data.backup.last_attempt_ok === false ? 'Last backup failed' : data.backup.stale ? 'Backup overdue' : 'Up to date'}
+                  </div>
+                  <div className="text-[11px] font-mono tabular-nums text-ink-muted truncate">
+                    Last success {ago(data.backup.last_success_at, now)} · red after 26 h or a failed run
+                  </div>
+                </>
+              ) : (
+                <div className="text-[13px] text-ink-secondary">
+                  Off: <span className="font-mono">BACKUP_ENCRYPTION_KEY</span> is not set.
+                </div>
+              )}
+            </div>
+          </div>
+          <Button variant="subtle" size="sm" className="text-xs self-start sm:self-auto cursor-pointer" onClick={() => navigate('/admin/backups')}>
+            Manage backups
+          </Button>
+        </div>
+      )}
 
       {/* Kiosk Fleet — matches Custodian KiosksPanel DataTable */}
       <div className="space-y-3">

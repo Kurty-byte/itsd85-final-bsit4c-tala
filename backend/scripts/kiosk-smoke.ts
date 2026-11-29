@@ -23,11 +23,14 @@ const KIOSK = process.env.KIOSK_ID ?? "kiosk-lab25";
 const ROUNDS = Number(process.env.ROUNDS ?? 20);
 const BUDGET_MS = 250; // NFR-01
 const runStart = new Date(Date.now() - 1000);
+// Runs against the dev seed (npm run db:seed): its accounts all use SEED_PASSWORD.
+const SEED_PASSWORD = process.env.SEED_PASSWORD;
+if (!SEED_PASSWORD) throw new Error("SEED_PASSWORD is required (the password npm run db:seed gave every account)");
 
 const login = await fetch(`${API}/api/v1/auth/login`, {
   method: "POST",
   headers: { "content-type": "application/json" },
-  body: JSON.stringify({ email: "custodian@tala.test", password: "tala1234" }),
+  body: JSON.stringify({ email: "custodian@tala.test", password: SEED_PASSWORD }),
 });
 if (!login.ok) throw new Error(`login failed: ${login.status}`);
 const { token } = (await login.json()) as { token: string };
@@ -81,7 +84,7 @@ if (process.env.DATABASE_URL) {
   const ins = await fetch(`${API}/api/v1/auth/login`, {
     method: "POST",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify({ email: "instructor@tala.test", password: "tala1234" }),
+    body: JSON.stringify({ email: "instructor@tala.test", password: SEED_PASSWORD }),
   });
   const { token: itoken } = (await ins.json()) as { token: string };
   const iws = new WebSocket(`${API.replace("http", "ws")}/api/v1/iot/live?token=${itoken}`);

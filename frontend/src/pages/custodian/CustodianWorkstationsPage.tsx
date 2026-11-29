@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { QRCodeSVG } from 'qrcode.react';
 import { useLab } from '@/lib/lab';
 import { errorMessage } from '@/lib/api';
-import { useBulkRotateWorkstations, useCreateWorkstation, useDeleteWorkstation, useSessions, useUpdateWorkstation, useWorkstations } from '@/lib/queries';
+import { useBulkRotateWorkstations, useCreateWorkstations, useDeleteWorkstation, useSessions, useUpdateWorkstation, useWorkstations } from '@/lib/queries';
 import { Button } from '@/components/ui/button';
 import { PageHeader } from '@/components/app/page-header';
 import { StatusBadge } from '@/components/app/status-badge';
@@ -76,9 +76,12 @@ export const CustodianWorkstationsPage: React.FC = () => {
   return <WorkstationsView lab={currentLab} />;
 };
 
+/** Most PCs one Add Workstation submit can create (matches the API limit). */
+const MAX_ADD = 100;
+
 const WorkstationsView: React.FC<{ lab: { id: string; room_name: string } }> = ({ lab: currentLab }) => {
   const wsQuery = useWorkstations({ lab_id: currentLab.id, limit: 200 });
-  const createWs = useCreateWorkstation();
+  const createWs = useCreateWorkstations();
   const updateWs = useUpdateWorkstation();
   const bulkRotateWs = useBulkRotateWorkstations();
   const deleteWs = useDeleteWorkstation();
@@ -103,33 +106,57 @@ const WorkstationsView: React.FC<{ lab: { id: string; room_name: string } }> = (
   const labWorkstations = wsQuery.data?.items ?? [];
 
   // Add / renumber form and delete confirmation
-  const [pcForm, setPcForm] = useState<{ ws: Workstation | null; value: string } | null>(null);
+  // `count` only applies when adding (ws === null): adds PCs value..value+count-1 in one go.
+  const [pcForm, setPcForm] = useState<{ ws: Workstation | null; value: string; count: string } | null>(null);
   const [pcFormError, setPcFormError] = useState<string | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<Workstation | null>(null);
   const [deleteError, setDeleteError] = useState<string | null>(null);
-  const pcGuard = useDiscardGuard(useDirty(pcForm !== null, pcForm?.value), () => setPcForm(null));
+  const pcGuard = useDiscardGuard(useDirty(pcForm !== null, [pcForm?.value, pcForm?.count]), () => setPcForm(null));
 
   const openAddForm = () => {
     const next = labWorkstations.reduce((max, w) => Math.max(max, w.pc_number), 0) + 1;
     setPcFormError(null);
-    setPcForm({ ws: null, value: String(next) });
+    setPcForm({ ws: null, value: String(next), count: '1' });
   };
   const openRenumberForm = (ws: Workstation) => {
     setPcFormError(null);
-    setPcForm({ ws, value: String(ws.pc_number) });
+    setPcForm({ ws, value: String(ws.pc_number), count: '1' });
   };
+  const pcLabel = (n: number) => `PC-${String(n).padStart(2, '0')}`;
+  // Add form: the planned range and any numbers already used in this lab (checked again on the server).
+  const addStart = Number(pcForm?.value);
+  const addCount = Number(pcForm?.count);
+  const addLast = addStart + addCount - 1;
+  const addValid =
+    pcForm !== null && pcForm.ws === null && Number.isInteger(addStart) && addStart >= 1 && Number.isInteger(addCount) && addCount >= 1 && addCount <= MAX_ADD && addLast <= 9999;
+  const usedNumbers = new Set(labWorkstations.map((w) => w.pc_number));
+  const addTaken = addValid ? Array.from({ length: addCount }, (_, i) => addStart + i).filter((n) => usedNumbers.has(n)) : [];
+  const nextFree = labWorkstations.reduce((max, w) => Math.max(max, w.pc_number), 0) + 1;
+
   const handleSubmitPcForm = (e: React.FormEvent) => {
     e.preventDefault();
     if (!pcForm) return;
     const num = Number(pcForm.value);
     const ws = pcForm.ws;
-    const onSuccess = () => {
-      toast.success(ws ? `Renumbered to PC-${String(num).padStart(2, '0')}` : `Added PC-${String(num).padStart(2, '0')}`);
-      setPcForm(null);
-    };
     const onError = (err: unknown) => setPcFormError(errorMessage(err));
-    if (ws) updateWs.mutate({ id: ws.id, pc_number: num }, { onSuccess, onError });
-    else createWs.mutate({ lab_id: currentLab.id, pc_number: num }, { onSuccess, onError });
+    if (ws) {
+      updateWs.mutate(
+        { id: ws.id, pc_number: num },
+        { onSuccess: () => { toast.success(`Renumbered to ${pcLabel(num)}`); setPcForm(null); }, onError },
+      );
+      return;
+    }
+    if (!addValid || addTaken.length) return;
+    createWs.mutate(
+      { lab_id: currentLab.id, start: addStart, count: addCount },
+      {
+        onSuccess: () => {
+          toast.success(addCount === 1 ? `Added ${pcLabel(addStart)}` : `Added ${addCount} PCs: ${pcLabel(addStart)} to ${pcLabel(addLast)}`);
+          setPcForm(null);
+        },
+        onError,
+      },
+    );
   };
   const handleConfirmDelete = () => {
     if (!deleteTarget) return;
@@ -659,26 +686,106 @@ const WorkstationsView: React.FC<{ lab: { id: string; room_name: string } }> = (
         isOpen={pcForm !== null}
         onClose={pcGuard.requestClose}
         title={pcForm?.ws ? `Change number for PC-${String(pcForm.ws.pc_number).padStart(2, '0')}` : 'Add Workstation'}
-        subtitle={pcForm?.ws ? 'The QR sticker stays valid. Only the label changes.' : 'A new QR token is generated for this PC.'}
+        subtitle={pcForm?.ws ? 'The QR sticker stays valid. Only the label changes.' : 'Add one PC or a numbered run of PCs. Each gets its own QR token.'}
         maxWidth="sm:max-w-sm"
       >
         {pcGuard.dialog}
         <form onSubmit={handleSubmitPcForm} className="space-y-4">
-          <Field className="gap-1">
-            <FieldLabel htmlFor="pc-number" className="text-xs font-medium text-ink-secondary">
-              PC number
-            </FieldLabel>
-            <Input
-              id="pc-number"
-              type="number"
-              min={1}
-              step={1}
-              autoFocus
-              value={pcForm?.value ?? ''}
-              onChange={(e) => setPcForm((f) => (f ? { ...f, value: e.target.value } : f))}
-              className="w-full h-8 px-2.5 text-xs bg-surface border-outline rounded-lg text-ink"
-            />
-          </Field>
+          <div className={cn('grid gap-3', !pcForm?.ws && 'grid-cols-2')}>
+            <Field className="gap-1">
+              <FieldLabel htmlFor="pc-number" className="text-xs font-medium text-ink-secondary">
+                {pcForm?.ws ? 'PC number' : 'Starting PC number'}
+              </FieldLabel>
+              <Input
+                id="pc-number"
+                type="number"
+                min={1}
+                max={9999}
+                step={1}
+                autoFocus
+                value={pcForm?.value ?? ''}
+                onChange={(e) => setPcForm((f) => (f ? { ...f, value: e.target.value } : f))}
+                className="w-full h-8 px-2.5 text-xs bg-surface border-outline rounded-lg text-ink font-mono tabular-nums"
+              />
+            </Field>
+            {!pcForm?.ws && (
+              <Field className="gap-1">
+                <FieldLabel htmlFor="pc-count" className="text-xs font-medium text-ink-secondary">
+                  How many PCs
+                </FieldLabel>
+                <Input
+                  id="pc-count"
+                  type="number"
+                  min={1}
+                  max={MAX_ADD}
+                  step={1}
+                  value={pcForm?.count ?? ''}
+                  onChange={(e) => setPcForm((f) => (f ? { ...f, count: e.target.value } : f))}
+                  className="w-full h-8 px-2.5 text-xs bg-surface border-outline rounded-lg text-ink font-mono tabular-nums"
+                />
+              </Field>
+            )}
+          </div>
+
+          {!pcForm?.ws && (
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="text-[11px] text-ink-muted mr-0.5">Quick:</span>
+              {[1, 5, 10, 20, 30].map((n) => (
+                <button
+                  key={n}
+                  type="button"
+                  onClick={() => setPcForm((f) => (f ? { ...f, count: String(n) } : f))}
+                  className={cn(
+                    'h-6 px-2 rounded-md border text-[11px] font-mono tabular-nums cursor-pointer transition-colors',
+                    pcForm?.count === String(n)
+                      ? 'border-action bg-status-blue-bg text-status-blue-text'
+                      : 'border-hairline bg-surface text-ink-secondary hover:bg-surface-low',
+                  )}
+                >
+                  {n}
+                </button>
+              ))}
+            </div>
+          )}
+
+          {!pcForm?.ws &&
+            (addValid ? (
+              addTaken.length ? (
+                <Alert variant="destructive" className="py-2 px-3">
+                  <AlertDescription className="text-xs space-y-1.5">
+                    <div>
+                      Already in {currentLab.room_name}: {addTaken.slice(0, 8).map(pcLabel).join(', ')}
+                      {addTaken.length > 8 ? ` +${addTaken.length - 8} more` : ''}. Nothing will be added.
+                    </div>
+                    <button
+                      type="button"
+                      className="underline font-medium cursor-pointer"
+                      onClick={() => setPcForm((f) => (f ? { ...f, value: String(nextFree) } : f))}
+                    >
+                      Start at {pcLabel(nextFree)} instead
+                    </button>
+                  </AlertDescription>
+                </Alert>
+              ) : (
+                <div className="px-3 py-2 rounded-lg bg-surface-low border border-hairline text-xs text-ink-secondary">
+                  {addCount === 1 ? (
+                    <>Adds <span className="font-mono font-semibold text-ink">{pcLabel(addStart)}</span> to {currentLab.room_name}.</>
+                  ) : (
+                    <>
+                      Adds <span className="font-semibold text-ink">{addCount} PCs</span>,{' '}
+                      <span className="font-mono font-semibold text-ink">{pcLabel(addStart)}</span> to{' '}
+                      <span className="font-mono font-semibold text-ink">{pcLabel(addLast)}</span>, to {currentLab.room_name}.
+                    </>
+                  )}{' '}
+                  Print their QR stickers afterwards.
+                </div>
+              )
+            ) : (
+              <div className="text-[11px] text-ink-muted">
+                Enter a starting number of 1 or more and between 1 and {MAX_ADD} PCs (last PC number at most 9999).
+              </div>
+            ))}
+
           {pcFormError && (
             <Alert variant="destructive" className="py-2 px-3">
               <AlertDescription className="text-xs">{pcFormError}</AlertDescription>
@@ -688,8 +795,13 @@ const WorkstationsView: React.FC<{ lab: { id: string; room_name: string } }> = (
             <Button type="button" variant="subtle" size="sm" onClick={pcGuard.requestClose}>
               Cancel
             </Button>
-            <Button type="submit" variant="primary" size="sm" disabled={createWs.isPending || updateWs.isPending}>
-              {pcForm?.ws ? 'Save' : 'Add PC'}
+            <Button
+              type="submit"
+              variant="primary"
+              size="sm"
+              disabled={createWs.isPending || updateWs.isPending || (!pcForm?.ws && (!addValid || addTaken.length > 0))}
+            >
+              {pcForm?.ws ? 'Save' : createWs.isPending ? 'Adding…' : addValid && addCount > 1 ? `Add ${addCount} PCs` : 'Add PC'}
             </Button>
           </div>
         </form>

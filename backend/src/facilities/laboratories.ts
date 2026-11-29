@@ -108,6 +108,11 @@ export function createLaboratories(db: Db, presence?: KioskPresence) {
       return (await db.query<DbLabRow>(`${LIST_SQL} ORDER BY l.room_name`)).rows.map(withPresence);
     },
 
+    async getById(id: string): Promise<Result<Laboratory, Failure>> {
+      const lab = await get(id);
+      return lab ? ok(lab) : fail("NOT_FOUND", "laboratory not found");
+    },
+
     async create(who: Principal, input: LaboratoryInput): Promise<Result<Laboratory, Failure>> {
       try {
         return await tx(db, async (c) => {

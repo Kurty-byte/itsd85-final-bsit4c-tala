@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
+import { Alert, AlertDescription } from '@/components/ui/alert';
 import { PageHeader } from '@/components/app/page-header';
 import { Tip } from '@/components/app/tip';
 import { StatusBadge } from '@/components/app/status-badge';
@@ -14,11 +15,12 @@ import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from '@/components/u
 import { toast } from 'sonner';
 import { errorMessage } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
+import { useLiveSocket } from '@/lib/live';
 import { useNow } from '@/lib/useNow';
 import { cn, noteLabel } from '@/lib/utils';
 import { useLiveClasses, useReviewSession, useSessions, useSetResult, useWorkstations } from '@/lib/queries';
 import type { AttendanceResult, Schedule, SessionView, Workstation } from '@/types/api';
-import { Monitor, Users, Clock, QrCode, ShieldAlert, CheckCircle2, XCircle, UserPlus } from 'lucide-react';
+import { Monitor, Users, Clock, QrCode, ShieldAlert, CheckCircle2, XCircle, UserPlus, WifiOff } from 'lucide-react';
 import { ShowQrModal } from '@/components/app/show-qr-modal';
 import { LabFloorPlan } from '@/components/app/lab-floor-plan';
 
@@ -35,6 +37,7 @@ const countdown = (session: SessionView, now: number): string => {
 
 const ClassSeatMap: React.FC<{ cls: Schedule }> = ({ cls }) => {
   const { user } = useAuth();
+  const { connected } = useLiveSocket();
   const now = useNow(1000);
   const [wsId, setWsId] = useState<string | null>(null);
   const [qrTarget, setQrTarget] = useState<Workstation | null>(null);
@@ -121,6 +124,28 @@ const ClassSeatMap: React.FC<{ cls: Schedule }> = ({ cls }) => {
           ) : undefined
         }
       />
+
+      {!connected && (
+        <Alert role="status" className="bg-status-amber-bg/60 border-status-amber-dot/30 text-status-amber-text py-2.5 px-3.5">
+          <WifiOff className="size-4 shrink-0 text-status-amber-dot" />
+          <AlertDescription className="text-xs flex flex-wrap items-center justify-between gap-2 text-status-amber-text">
+            <span>
+              Live connection lost — reconnecting automatically. The seat map will refresh once restored; use Manual Check-In if kiosk taps are delayed.
+            </span>
+            {cls.phase !== 'GRACE' && (
+              <Button
+                type="button"
+                variant="outline"
+                size="xs"
+                onClick={() => setManualCheckInOpen(true)}
+                className="bg-surface text-ink border-status-amber-dot/40 hover:bg-surface-low shrink-0"
+              >
+                Open Manual Check-In
+              </Button>
+            )}
+          </AlertDescription>
+        </Alert>
+      )}
 
       {/* Compact KPI Metrics Summary Strip */}
       <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2.5">

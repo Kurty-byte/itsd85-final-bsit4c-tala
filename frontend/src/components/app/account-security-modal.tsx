@@ -175,6 +175,8 @@ export const AccountSecurityModal: React.FC<AccountSecurityModalProps> = ({ open
                   id="acct-current-pw"
                   type={showPasswords ? 'text' : 'password'}
                   autoComplete="current-password"
+                  aria-invalid={Boolean(error)}
+                  aria-describedby={error ? 'acct-pw-error' : undefined}
                   value={currentPassword}
                   onChange={(e) => setCurrentPassword(e.target.value)}
                   className="text-xs text-ink"
@@ -204,6 +206,8 @@ export const AccountSecurityModal: React.FC<AccountSecurityModalProps> = ({ open
                   type={showPasswords ? 'text' : 'password'}
                   autoComplete="new-password"
                   placeholder="At least 8 characters"
+                  aria-invalid={Boolean(error)}
+                  aria-describedby={error ? 'acct-pw-error' : undefined}
                   value={newPassword}
                   onChange={(e) => setNewPassword(e.target.value)}
                   className="text-xs text-ink placeholder:text-ink-muted"
@@ -220,6 +224,8 @@ export const AccountSecurityModal: React.FC<AccountSecurityModalProps> = ({ open
                   id="acct-confirm-pw"
                   type={showPasswords ? 'text' : 'password'}
                   autoComplete="new-password"
+                  aria-invalid={Boolean(error)}
+                  aria-describedby={error ? 'acct-pw-error' : undefined}
                   value={confirmPassword}
                   onChange={(e) => setConfirmPassword(e.target.value)}
                   className="text-xs text-ink"
@@ -228,7 +234,7 @@ export const AccountSecurityModal: React.FC<AccountSecurityModalProps> = ({ open
             </Field>
 
             {error && (
-              <Alert variant="destructive" role="alert" className="py-2 px-3">
+              <Alert id="acct-pw-error" variant="destructive" role="alert" className="py-2 px-3">
                 <AlertCircle className="size-3.5 shrink-0" />
                 <AlertDescription className="text-xs">{error}</AlertDescription>
               </Alert>

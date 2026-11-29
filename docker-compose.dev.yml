@@ -1,0 +1,9 @@
+# Opt-in loopback port bindings for host development and tests (npm run dev / npm test):
+#   docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d
+services:
+  postgres:
+    ports:
+      - "127.0.0.1:5432:5432"
+  backend:
+    ports:
+      - "127.0.0.1:3000:3000"

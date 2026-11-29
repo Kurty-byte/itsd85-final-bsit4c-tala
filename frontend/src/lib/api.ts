@@ -1,4 +1,4 @@
-import type { ApiErrorBody } from '@/types/api';
+import type { ApiErrorBody, FieldErrorDetail } from '@/types/api';
 
 const TOKEN_KEY = 'tala_token';
 export const getToken = (): string | null => {
@@ -85,12 +85,32 @@ const MESSAGES: Record<string, string> = {
   PASSWORD_CHANGE_REQUIRED: 'Change your temporary password first.',
 };
 
+/** Extracts per-field validation errors from `{ error: { details: [{ field, message }] } }`. */
+export function fieldErrorMap(err: unknown): Record<string, string> {
+  if (!(err instanceof ApiError)) return {};
+  const list = err.details.details;
+  if (!Array.isArray(list)) return {};
+  const out: Record<string, string> = {};
+  for (const item of list as Partial<FieldErrorDetail>[]) {
+    if (typeof item?.field === 'string' && typeof item?.message === 'string' && !(item.field in out)) {
+      out[item.field] = item.message;
+    }
+  }
+  return out;
+}
+
 /** Friendly text for an error thrown by `api`. Unmapped codes show the server's message. */
 export function errorMessage(err: unknown): string {
   if (!(err instanceof ApiError)) return err instanceof Error ? err.message : 'Something went wrong.';
   if (err.code === 'OUT_OF_GEOFENCE') {
     const d = Number(err.details.distance_m);
     return Number.isFinite(d) ? `You are ${Math.round(d)} m from the lab, outside the allowed area.` : 'You are outside the allowed lab area.';
+  }
+  if (err.code === 'VALIDATION_ERROR') {
+    const fields = Object.entries(fieldErrorMap(err));
+    if (fields.length > 0) {
+      return fields.map(([f, m]) => `${f}: ${m}`).join('; ');
+    }
   }
   return MESSAGES[err.code] ?? err.message;
 }

@@ -1,8 +1,8 @@
 import type { FastifyPluginAsync } from "fastify";
 import { Type, type Static } from "@sinclair/typebox";
 import type { Services } from "../deps.js";
-import { respond } from "../errors.js";
-import { IdParams, OneOf, Page, Uuid } from "../schemas.js";
+import { respond, respondCreated } from "../errors.js";
+import { IdParams, OneOf, Page, resolvePagination, Uuid, withPageMeta } from "../schemas.js";
 
 const ListQuery = Type.Object({
   ...Page,
@@ -33,21 +33,24 @@ export const enrollmentBatchRoutes: FastifyPluginAsync<{ services: Services }> =
   app.get<{ Querystring: Static<typeof ListQuery> }>(
     "/api/v1/enrollment-batches",
     { ...custodian, schema: { querystring: ListQuery } },
-    (req) => batches.list(req.query),
+    async (req) => {
+      const { limit, offset } = resolvePagination(req.query);
+      return withPageMeta(await batches.list({ status: req.query.status, limit, offset }), limit, offset);
+    },
   );
 
   app.post<{ Body: Static<typeof CreateBody> }>(
     "/api/v1/enrollment-batches",
     { ...custodian, schema: { body: CreateBody } },
     async (req, reply) =>
-      respond(
+      respondCreated(
         reply,
         await batches.create(req.principal, {
           csv: req.body.csv,
           name: req.body.name,
           scheduleIds: req.body.schedule_ids,
         }),
-        201,
+        (v) => `/api/v1/enrollment-batches/${v.batch.id}`,
       ),
   );
 

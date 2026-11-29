@@ -1,0 +1,144 @@
+name: CI/CD
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  backend:
+    name: backend
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: tala
+          POSTGRES_PASSWORD: testpassword
+          POSTGRES_DB: tala_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U tala -d tala_test"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=10
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: backend/package-lock.json
+
+      - name: Install dependencies
+        working-directory: backend
+        run: npm ci
+
+      - name: Lint
+        working-directory: backend
+        run: npm run lint
+
+      - name: Typecheck
+        working-directory: backend
+        run: npm run typecheck
+
+      - name: Build
+        working-directory: backend
+        run: npm run build
+
+      - name: Run API tests with coverage (>= 60% lines)
+        working-directory: backend
+        env:
+          TEST_DATABASE_URL: postgres://tala:testpassword@localhost:5432/tala_test
+        run: npm run test:coverage
+
+      - name: Upload backend coverage report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: backend-coverage
+          path: backend/coverage/lcov.info
+          if-no-files-found: ignore
+
+  frontend:
+    name: frontend
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install dependencies
+        working-directory: frontend
+        run: npm ci
+
+      - name: Lint
+        working-directory: frontend
+        run: npm run lint
+
+      - name: Unit tests
+        working-directory: frontend
+        run: npm test
+
+      - name: Production build
+        working-directory: frontend
+        run: npm run build
+
+  deploy:
+    name: deploy
+    needs: [backend, frontend]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: [self-hosted, linux, deploy]
+    concurrency:
+      group: production
+      cancel-in-progress: false
+    env:
+      APP_VERSION: ${{ github.sha }}
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Prepare secrets and broker config
+        run: |
+          if [ ! -f "$HOME/secrets/tala.env" ]; then
+            echo "Missing $HOME/secrets/tala.env on deploy host" >&2
+            exit 1
+          fi
+          cp "$HOME/secrets/tala.env" .env
+          chmod 600 .env
+          ./broker/gen-passwd.sh
+          mkdir -p "${BACKUP_HOST_DIR:-$HOME/tala-backups}" ./backups
+
+      - name: Deploy with Docker Compose
+        run: |
+          PROFILE_FLAGS=""
+          if grep -Eq '^TUNNEL_TOKEN=.+' .env && ! grep -Eq '^TUNNEL_TOKEN=change-me' .env; then
+            PROFILE_FLAGS="--profile tunnel"
+          fi
+          docker compose -p tala $PROFILE_FLAGS up -d --build --remove-orphans
+
+      - name: Health check
+        run: |
+          for i in $(seq 1 20); do
+            if curl -fs http://localhost:8080/api/health | grep -q "$APP_VERSION"; then
+              echo "Deployed $APP_VERSION"
+              exit 0
+            fi
+            sleep 3
+          done
+          docker compose -p tala logs --tail 80 backend proxy
+          exit 1
+
+      - name: Prune dangling images
+        if: always()
+        run: docker image prune -f

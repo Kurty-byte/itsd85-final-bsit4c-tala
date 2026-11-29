@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
+import { Writable } from "node:stream";
 import { test } from "node:test";
 import type { Db } from "../../src/db/pool.js";
-import { buildApp } from "../../src/app.js";
+import { buildApp, redactUrl } from "../../src/app.js";
+import { resolvePagination, resolveSort, withPageMeta } from "../../src/adapters/http/schemas.js";
 import { loadConfig } from "../../src/config.js";
 
 // No database: a stub answers only the per-request principal lookup. These tests cover wiring
@@ -29,8 +31,79 @@ test("health reports 503 degraded when the database is down", async () => {
   const app = await boot();
   const res = await app.inject("/api/health");
   assert.equal(res.statusCode, 503);
-  assert.deepEqual(res.json(), { status: "degraded", db: "down", commit: "dev" });
+  assert.deepEqual(res.json(), { status: "degraded", version: "dev", commit: "dev", db: "down" });
   await app.close();
+});
+
+test("health returns 200 ok with APP_VERSION taking precedence over GIT_SHA", async () => {
+  const okDb = { query: async () => ({ rows: [{ "?column?": 1 }], rowCount: 1 }), end: async () => {} } as unknown as Db;
+  const cfg = loadConfig({ NODE_ENV: "test", JWT_SECRET: "j", KIOSK_SECRET: "k", APP_VERSION: "abc1234", GIT_SHA: "old999" });
+  const app = await buildApp({ config: cfg, db: okDb, logger: false, mqtt: false, ticker: false });
+  const res = await app.inject("/api/health");
+  assert.equal(res.statusCode, 200);
+  assert.deepEqual(res.json(), { status: "ok", version: "abc1234", commit: "abc1234", db: "up" });
+  assert.equal(res.headers["x-content-type-options"], "nosniff");
+  assert.equal(res.headers["x-frame-options"], "SAMEORIGIN");
+  assert.ok(res.headers["content-security-policy"]);
+  assert.ok(res.headers["referrer-policy"]);
+  await app.close();
+});
+
+test("request logger redacts WebSocket ?token= query param and sensitive fields", async () => {
+  assert.equal(redactUrl("/api/v1/iot/live?token=secret.jwt.here"), "/api/v1/iot/live?token=[REDACTED]");
+  assert.equal(redactUrl("/api/v1/attendance-sessions?me=true&active=true"), "/api/v1/attendance-sessions?me=true&active=true");
+
+  const lines: string[] = [];
+  const stream = new Writable({
+    write(chunk, _enc, cb) {
+      lines.push(chunk.toString());
+      cb();
+    },
+  });
+  const app = await buildApp({ config, db, logger: { stream }, mqtt: false, ticker: false });
+  const secretToken = "super-secret-jwt-value";
+  try {
+    await app.inject(`/api/v1/iot/live?token=${secretToken}`);
+    app.log.info({ headers: { authorization: "Bearer another-secret" }, body: { password: "my-password-123" } }, "audit check");
+  } finally {
+    await app.close();
+  }
+
+  const output = lines.join("\n");
+  assert.ok(!output.includes(secretToken), "WS token leaked into request logs");
+  assert.ok(!output.includes("another-secret"), "Authorization header leaked into logs");
+  assert.ok(!output.includes("my-password-123"), "Password leaked into logs");
+  assert.ok(output.includes("token=[REDACTED]"), "Redacted WS URL was not logged");
+});
+
+test("pagination and sort helpers support Section 6.3 page/meta and -field syntax", () => {
+  assert.deepEqual(resolvePagination({ page: 2, limit: 20, offset: 0 }), { limit: 20, offset: 20 });
+  assert.deepEqual(resolvePagination({ limit: 50, offset: 100 }), { limit: 50, offset: 100 });
+  assert.deepEqual(resolveSort("-created_at"), { sort: "created_at", order: "desc" });
+  assert.deepEqual(resolveSort("created_at", "asc"), { sort: "created_at", order: "asc" });
+  const wrapped = withPageMeta({ items: [{ id: 41 }], total: 137 }, 20, 20);
+  assert.deepEqual(wrapped.meta, { page: 2, limit: 20, total: 137, total_pages: 7 });
+  assert.deepEqual(wrapped.data, wrapped.items);
+});
+
+test("OpenAPI 3 docs are served at /api/docs and /api/docs/json", async () => {
+  const app = await boot();
+  try {
+    const ui = await app.inject("/api/docs/");
+    assert.equal(ui.statusCode, 200);
+    assert.match(ui.body, /swagger/i);
+
+    const specRes = await app.inject("/api/docs/json");
+    assert.equal(specRes.statusCode, 200);
+    const spec = specRes.json();
+    assert.equal(spec.openapi, "3.0.3");
+    assert.ok(spec.components.securitySchemes.bearerAuth);
+    assert.ok(spec.paths["/api/health"]?.get?.summary);
+    assert.ok(spec.paths["/api/v1/auth/login"]?.post?.responses["429"]);
+    assert.ok(spec.paths["/api/v1/users/{id}"]?.get?.summary);
+  } finally {
+    await app.close();
+  }
 });
 
 test("errors share one envelope: unknown route, bad body, missing token", async () => {
@@ -38,7 +111,10 @@ test("errors share one envelope: unknown route, bad body, missing token", async 
   assert.equal((await app.inject("/api/v1/nope")).json().error.code, "NOT_FOUND");
   const bad = await app.inject({ method: "POST", url: "/api/v1/auth/login", payload: { email: "a@b.c" } });
   assert.equal(bad.statusCode, 400);
-  assert.equal(bad.json().error.code, "BAD_REQUEST");
+  assert.equal(bad.json().error.code, "VALIDATION_ERROR");
+  assert.ok(Array.isArray(bad.json().error.details));
+  assert.equal(bad.json().error.details[0].field, "password");
+  assert.equal(typeof bad.json().error.details[0].message, "string");
   const noToken = await app.inject("/api/v1/users");
   assert.equal(noToken.statusCode, 401);
   assert.equal(noToken.json().error.code, "UNAUTHENTICATED");

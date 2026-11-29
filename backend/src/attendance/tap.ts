@@ -64,13 +64,14 @@ async function tapInTx(deps: AttendanceDeps, c: pg.PoolClient, input: TapInput):
   const skewed = input.mode === "LIVE" && Math.abs(recordedAt.getTime() - now.getTime()) > CLOCK_SKEW_LIMIT_MS;
   const t = skewed ? now : recordedAt;
 
+  const version = deps.appVersion ?? "dev";
   // Rule 9: the unique index on (kiosk_id, uid_hash, recorded_at) decides, so concurrent duplicates are safe.
   const inserted = await c.query<{ id: string }>(
     `INSERT INTO telemetry_logs (kiosk_id, lab_id, event_type, payload, uid_hash, recorded_at)
      VALUES ($1, $2, $3, $4, $5, $6)
      ON CONFLICT (kiosk_id, uid_hash, recorded_at) WHERE uid_hash IS NOT NULL DO NOTHING
      RETURNING id`,
-    [input.kioskId, lab.id, input.mode === "LIVE" ? "LIVE_TAP" : "OFFLINE_BATCH", { recorded_at_ms: input.recordedAtMs }, uidHash, recordedAt],
+    [input.kioskId, lab.id, input.mode === "LIVE" ? "LIVE_TAP" : "OFFLINE_BATCH", { recorded_at_ms: input.recordedAtMs, version }, uidHash, recordedAt],
   );
   if (!inserted.rowCount) {
     const prev = await c.query<{ ack: Ack | null }>("SELECT ack FROM telemetry_logs WHERE kiosk_id = $1 AND uid_hash = $2 AND recorded_at = $3", [
@@ -83,8 +84,17 @@ async function tapInTx(deps: AttendanceDeps, c: pg.PoolClient, input: TapInput):
   }
   const telemetryId = inserted.rows[0].id;
   const events: LiveEvent[] = [];
+  let resolvedUserId: string | undefined;
   const done = async (ack: Ack): Promise<TapOutcome> => {
-    await c.query("UPDATE telemetry_logs SET ack = $1 WHERE id = $2", [JSON.stringify(ack), telemetryId]);
+    if (resolvedUserId) {
+      await c.query("UPDATE telemetry_logs SET ack = $1, payload = payload || $2::jsonb WHERE id = $3", [
+        JSON.stringify(ack),
+        JSON.stringify({ user_id: resolvedUserId }),
+        telemetryId,
+      ]);
+    } else {
+      await c.query("UPDATE telemetry_logs SET ack = $1 WHERE id = $2", [JSON.stringify(ack), telemetryId]);
+    }
     return { ack, events };
   };
 
@@ -98,6 +108,7 @@ async function tapInTx(deps: AttendanceDeps, c: pg.PoolClient, input: TapInput):
 
   if (!lab.is_active) return done(acks.noSchedule("LAB INACTIVE"));
   if (!user) return done(acks.invalidCard("UNKNOWN CARD"));
+  resolvedUserId = user.id;
   const name = shortName(user);
   if (!user.is_active) return done(acks.invalidCard("ACCOUNT INACTIVE", name));
   if (user.role === "CUSTODIAN") return done(acks.invalidCard("NOT PERMITTED", name));

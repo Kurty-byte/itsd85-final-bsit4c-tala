@@ -1,8 +1,8 @@
 import type { FastifyPluginAsync } from "fastify";
 import { Type, type Static } from "@sinclair/typebox";
 import type { Services } from "../deps.js";
-import { respond, sendFailure } from "../errors.js";
-import { BulkIds, IdParams, Order, Page, sortKeys, Uuid } from "../schemas.js";
+import { respond, respondCreated, sendFailure } from "../errors.js";
+import { BulkIds, IdParams, Order, Page, resolvePagination, resolveSort, sortKeys, Uuid, withPageMeta } from "../schemas.js";
 
 const Role = Type.Union([Type.Literal("STUDENT"), Type.Literal("INSTRUCTOR"), Type.Literal("CUSTODIAN"), Type.Literal("ADMIN")]);
 const ImportRole = Type.Union([Type.Literal("STUDENT"), Type.Literal("INSTRUCTOR")]);
@@ -59,10 +59,12 @@ export const userRoutes: FastifyPluginAsync<{ services: Services }> = async (app
   const userManager = { preHandler: app.requireRole("CUSTODIAN", "ADMIN") };
   const staff = { preHandler: app.requireRole("INSTRUCTOR", "CUSTODIAN") };
 
-  app.get<{ Querystring: Static<typeof DirectoryQuery> }>("/api/v1/students", { ...staff, schema: { querystring: DirectoryQuery } }, (req) => {
-    const { student_ids, ...rest } = req.query;
+  app.get<{ Querystring: Static<typeof DirectoryQuery> }>("/api/v1/students", { ...staff, schema: { querystring: DirectoryQuery } }, async (req) => {
+    const { student_ids, page: _p, ...rest } = req.query;
+    void _p;
+    const { limit, offset } = resolvePagination(req.query);
     const ids = student_ids?.split(",").map((s) => s.trim()).filter(Boolean).slice(0, 200);
-    return users.listDirectory({ ...rest, ...(ids ? { student_ids: ids } : {}) });
+    return withPageMeta(await users.listDirectory({ ...rest, limit, offset, ...(ids ? { student_ids: ids } : {}) }), limit, offset);
   });
 
   app.post<{ Body: Static<typeof ResolveBody> }>("/api/v1/students/resolve", { ...staff, schema: { body: ResolveBody } }, async (req, reply) => {
@@ -72,11 +74,18 @@ export const userRoutes: FastifyPluginAsync<{ services: Services }> = async (app
     return respond(reply, await users.resolveStudents(req.body));
   });
 
-  app.get<{ Querystring: Static<typeof ListQuery> }>("/api/v1/users", { ...userManager, schema: { querystring: ListQuery } }, (req) => {
-    const { student_ids, ...rest } = req.query;
+  app.get<{ Querystring: Static<typeof ListQuery> }>("/api/v1/users", { ...userManager, schema: { querystring: ListQuery } }, async (req) => {
+    const { student_ids, page: _p, sort, order, ...rest } = req.query;
+    void _p;
+    const { limit, offset } = resolvePagination(req.query);
+    const resolvedSort = resolveSort(sort, order);
     const ids = student_ids?.split(",").map((s) => s.trim()).filter(Boolean).slice(0, 200);
-    return users.list(req.principal, { ...rest, ...(ids ? { student_ids: ids } : {}) });
+    return withPageMeta(await users.list(req.principal, { ...rest, ...resolvedSort, limit, offset, ...(ids ? { student_ids: ids } : {}) }), limit, offset);
   });
+
+  app.get<{ Params: Static<typeof IdParams> }>("/api/v1/users/:id", { ...userManager, schema: { params: IdParams } }, async (req, reply) =>
+    respond(reply, await users.getById(req.principal, req.params.id)),
+  );
 
   app.post<{ Body: Static<typeof BulkBody> }>("/api/v1/users/bulk", { ...custodian, schema: { body: BulkBody } }, async (req, reply) => {
     const r = await users.bulk(req.principal, req.body.action, req.body.ids);
@@ -84,7 +93,7 @@ export const userRoutes: FastifyPluginAsync<{ services: Services }> = async (app
   });
 
   app.post<{ Body: Static<typeof CreateBody> }>("/api/v1/users", { ...userManager, schema: { body: CreateBody } }, async (req, reply) =>
-    respond(reply, await users.create(req.principal, req.body), 201),
+    respondCreated(reply, await users.create(req.principal, req.body), (v) => `/api/v1/users/${v.user.id}`),
   );
 
   app.patch<{ Params: Static<typeof IdParams>; Body: Static<typeof PatchBody> }>(
@@ -110,7 +119,7 @@ export const userRoutes: FastifyPluginAsync<{ services: Services }> = async (app
       }
       if (typeof csv !== "string" || !csv.trim()) return sendFailure(reply, { code: "BAD_REQUEST", message: "send the CSV as text/csv or JSON { csv }" });
       const r = role === "INSTRUCTOR" ? await identity.importInstructors(req.principal, csv) : await identity.importStudents(req.principal, csv);
-      if (r.ok) return reply.code(201).send({ created: r.created });
+      if (r.ok) return reply.code(201).header("location", "/api/v1/users").send({ created: r.created });
       return sendFailure(reply, { code: "IMPORT_INVALID", message: "import rejected, nothing was created", details: { errors: r.errors } });
     },
   );

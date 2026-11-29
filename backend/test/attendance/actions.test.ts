@@ -42,7 +42,7 @@ describe("claimSeat, remoteTimeout, review, setResult", { skip: dbSkip }, () => 
       assert.equal(Number(s.claim_lat), LAB.lat);
       assert.equal((await db.query("SELECT status FROM workstations WHERE id = $1", [w.pcs[0].id])).rows[0].status, "OCCUPIED");
       assert.equal(w.events.of("WORKSTATION_UPDATED").length, 1);
-      assert.equal((w.events.of("SESSION_UPDATED").at(-1)?.payload as { status: string }).status, "OCCUPIED");
+      assert.equal((w.events.of("SESSION_UPDATED").at(-1)?.payload as { status: string } | undefined)?.status, "OCCUPIED");
     });
 
     test("a claim from the other side of the planet is still a clean 422 (distance column must not overflow)", async () => {

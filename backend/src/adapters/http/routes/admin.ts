@@ -1,10 +1,12 @@
 import { performance } from "node:perf_hooks";
 import type { FastifyPluginAsync } from "fastify";
 import { Type, type Static } from "@sinclair/typebox";
-import { AUDIT_ACTIONS, type AuditAction, type AuditTargetType } from "../../../audit/index.js";
+import { AUDIT_ACTIONS, recordAudit, type AuditAction, type AuditTargetType } from "../../../audit/index.js";
+import { BackupError } from "../../../backup/index.js";
+import { sendFailure } from "../errors.js";
 import { toCsv } from "../csv.js";
 import type { Services } from "../deps.js";
-import { OneOf, Page, Uuid } from "../schemas.js";
+import { OneOf, Page, resolvePagination, Uuid, withPageMeta } from "../schemas.js";
 
 const STALE_TICK_MS = 120_000;
 
@@ -21,6 +23,7 @@ const TargetTypeEnum = OneOf(
   "enrollment_batch",
   "room_use_request",
   "attendance_session",
+  "backup",
 );
 
 const AuditListQuery = Type.Object({
@@ -48,7 +51,7 @@ const CSV_COLUMNS = [
 
 export const adminRoutes: FastifyPluginAsync<{ services: Services }> = async (
   app,
-  { services: { config, db, clock, audit, status, facilities, clientCount } },
+  { services: { config, db, clock, audit, backups, status, facilities, clientCount } },
 ) => {
   const admin = { preHandler: app.requireRole("ADMIN") };
 
@@ -56,7 +59,11 @@ export const adminRoutes: FastifyPluginAsync<{ services: Services }> = async (
     "/api/v1/admin/audit-logs",
     { ...admin, schema: { querystring: AuditListQuery } },
     async (req, reply) => {
-      const { export: exportAs, limit, offset, action, target_type, ...rest } = req.query;
+      const { export: exportAs, page: _p, limit: _l, offset: _o, action, target_type, ...rest } = req.query;
+      void _p;
+      void _l;
+      void _o;
+      const { limit, offset } = resolvePagination(req.query);
       const actions = action === undefined ? undefined : ((Array.isArray(action) ? action : [action]) as AuditAction[]);
       const filters = {
         ...rest,
@@ -84,7 +91,7 @@ export const adminRoutes: FastifyPluginAsync<{ services: Services }> = async (
           .send(toCsv([...CSV_COLUMNS], flat));
       }
 
-      return audit.list({ ...filters, limit, offset });
+      return withPageMeta(await audit.list({ ...filters, limit, offset }), limit, offset);
     },
   );
 
@@ -125,6 +132,43 @@ export const adminRoutes: FastifyPluginAsync<{ services: Services }> = async (
       ticker: { last_run_at: lastTick ? lastTick.toISOString() : null, stale },
       websocket: { clients: clientCount() },
       kiosks,
+      backup: await backupSummary(),
     };
   });
+
+  const backupSummary = async () => {
+    const s = await backups.status(clock.now());
+    return s.enabled ? { enabled: true, last_success_at: s.last_success_at, last_attempt_ok: s.last_attempt_ok, stale: s.stale } : { enabled: false };
+  };
+
+  app.get("/api/v1/admin/backups", admin, async () => {
+    const [items, status] = await Promise.all([backups.list(), backups.status(clock.now())]);
+    return { items, ...status };
+  });
+
+  app.post("/api/v1/admin/backups", admin, async (req, reply) => {
+    try {
+      const b = await backups.create("manual");
+      await recordAudit(db, req.principal, { action: "BACKUP_CREATED", target_type: "backup", target_id: b.name, details: { size_bytes: b.size_bytes } });
+      return reply.code(201).header("location", `/api/v1/admin/backups/${b.name}/download`).send(b);
+    } catch (err) {
+      if (err instanceof BackupError) return sendFailure(reply, { code: err.code, message: err.message });
+      throw err;
+    }
+  });
+
+  app.get<{ Params: { name: string } }>(
+    "/api/v1/admin/backups/:name/download",
+    { ...admin, schema: { params: Type.Object({ name: Type.String({ maxLength: 64 }) }) } },
+    async (req, reply) => {
+      const file = await backups.open(req.params.name);
+      if (!file) return sendFailure(reply, { code: "NOT_FOUND", message: "backup not found" });
+      await recordAudit(db, req.principal, { action: "BACKUP_DOWNLOADED", target_type: "backup", target_id: req.params.name });
+      return reply
+        .header("content-type", "application/octet-stream")
+        .header("content-length", file.size)
+        .header("content-disposition", `attachment; filename="${req.params.name}"`)
+        .send(file.stream);
+    },
+  );
 };

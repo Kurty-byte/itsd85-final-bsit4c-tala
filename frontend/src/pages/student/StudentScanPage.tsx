@@ -53,7 +53,7 @@ export const StudentScanPage: React.FC = () => {
   // The camera effect reads these so it does not restart on GPS/claim updates.
   const gpsRef = useRef(currentGps);
   const busyRef = useRef(false);
-  const claimRef = useRef<(token: string, lat: number, lng: number) => Promise<void>>(async () => {});
+  const claimRef = useRef<(token: string, lat: number, lng: number, accuracyM?: number) => Promise<void>>(async () => {});
   const lastFailRef = useRef<{ token: string; at: number } | null>(null);
   useEffect(() => {
     gpsRef.current = currentGps;
@@ -101,7 +101,7 @@ export const StudentScanPage: React.FC = () => {
 
   // Handle Workstation Claim Execution
   const processQrToken = useCallback(
-    async (token: string, lat: number, lng: number) => {
+    async (token: string, lat: number, lng: number, accuracyM?: number) => {
       if (isProcessingClaim) return;
       setIsProcessingClaim(true);
       setClaimError(null);
@@ -113,7 +113,13 @@ export const StudentScanPage: React.FC = () => {
       }
 
       try {
-        await claim.mutateAsync({ id: activeStudentSession.id, qr_token: token, lat, lng });
+        await claim.mutateAsync({
+          id: activeStudentSession.id,
+          qr_token: token,
+          lat,
+          lng,
+          ...(typeof accuracyM === 'number' && Number.isFinite(accuracyM) ? { accuracy_m: accuracyM } : {}),
+        });
         setClaimSuccess('Workstation claimed successfully!');
         toast.success('Workstation claimed successfully!');
         setTimeout(() => {
@@ -197,7 +203,7 @@ export const StudentScanPage: React.FC = () => {
             if (!(fail && fail.token === code.data && Date.now() - fail.at < 3000)) {
               if (gps.hasFix) {
                 setWaitingForGps(false);
-                claimRef.current(code.data, gps.lat, gps.lng);
+                claimRef.current(code.data, gps.lat, gps.lng, gps.accuracy);
               } else {
                 setWaitingForGps(true);
               }
@@ -367,8 +373,11 @@ export const StudentScanPage: React.FC = () => {
         )}
       </div>
 
-      <div className="text-center text-sm text-ink-muted">
-        Position the camera over the static QR code sticker on the PC terminal.
+      <div className="text-center text-sm text-ink-muted space-y-1">
+        <p>Position the camera over the static QR code sticker on the PC terminal.</p>
+        <p className="text-xs">
+          Distance to the lab is automatically verified once via GPS on scan. If indoor GPS is unavailable, ask your instructor or custodian to assign your seat manually.
+        </p>
       </div>
       </>)}
 

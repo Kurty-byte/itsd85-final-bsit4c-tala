@@ -65,7 +65,8 @@ export const LabFloorPlan: React.FC<LabFloorPlanProps> = ({
           {/* Podium */}
           <div className="py-2.5 px-4 rounded-xl bg-navy text-white flex flex-wrap items-center justify-between gap-2 text-xs">
             <span className="font-display font-semibold uppercase tracking-wider">
-              Instructor Podium &amp; Whiteboard
+              {/* Instructor Podium &amp; Whiteboard */}
+              Front
             </span>
             <span className="text-white/75">
               {instructorName || subjectCode || 'Idle'}

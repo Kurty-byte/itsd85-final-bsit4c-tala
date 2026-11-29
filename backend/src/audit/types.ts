@@ -11,7 +11,8 @@ export type AuditTargetType =
   | "section"
   | "enrollment_batch"
   | "room_use_request"
-  | "attendance_session";
+  | "attendance_session"
+  | "backup";
 
 export const AUDIT_ACTIONS = [
   "LOGIN_SUCCEEDED",
@@ -63,6 +64,9 @@ export const AUDIT_ACTIONS = [
   "ROOM_REQUEST_CANCELLED",
   "SESSION_REVIEWED",
   "RESULT_OVERRIDDEN",
+  "BACKUP_CREATED",
+  "BACKUP_DOWNLOADED",
+  "RESTORE_PERFORMED",
 ] as const;
 
 export type AuditAction = (typeof AUDIT_ACTIONS)[number];

@@ -7,6 +7,6 @@ export const healthRoutes: FastifyPluginAsync<{ db: Db; commit: string }> = asyn
       () => true,
       () => false,
     );
-    return reply.code(dbUp ? 200 : 503).send({ status: dbUp ? "ok" : "degraded", db: dbUp ? "up" : "down", commit });
+    return reply.code(dbUp ? 200 : 503).send({ status: dbUp ? "ok" : "degraded", version: commit, commit, db: dbUp ? "up" : "down" });
   });
 };

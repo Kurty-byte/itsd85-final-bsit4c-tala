@@ -182,6 +182,7 @@ export function createUsers({ db, rfidSecret }: UserDeps) {
 
   return {
     getUser,
+    getById: (who: Principal, id: string): R<PublicUser> => manageable(who, id),
 
     async list(who: Principal, f: { role?: string; q?: string; student_ids?: string[]; section_id?: string; is_active?: boolean; has_rfid?: boolean; sort?: string; order?: "asc" | "desc"; limit: number; offset: number }) {
       const allowed = scopeRolesFor(who.role);

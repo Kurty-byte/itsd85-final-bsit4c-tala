@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router';
-import { useSessions, useRemoteTimeout } from '../../lib/queries';
+import { useMyClasses, useSessions, useRemoteTimeout } from '../../lib/queries';
+import { TodayClasses } from './TodayClasses';
 import { useLab } from '../../lib/lab';
 import { errorMessage } from '../../lib/api';
 import { noteLabel } from '../../lib/utils';
@@ -22,6 +23,13 @@ export const StudentSessionPage: React.FC = () => {
   const { currentLab } = useLab();
   const sessionsQ = useSessions({ me: true, active: true, limit: 1 }, { refetchInterval: 5000 });
   const activeStudentSession = sessionsQ.data?.items[0];
+  const classesQ = useMyClasses();
+  // A tap or a timeout changes a class's state: refresh the list as soon as the session changes.
+  const sessionKey = `${activeStudentSession?.id ?? ''}:${activeStudentSession?.status ?? ''}`;
+  const refetchClasses = classesQ.refetch;
+  useEffect(() => {
+    void refetchClasses();
+  }, [sessionKey, refetchClasses]);
   const remoteTimeout = useRemoteTimeout();
 
   const [now, setNow] = useState(() => Date.now());
@@ -51,7 +59,12 @@ export const StudentSessionPage: React.FC = () => {
     navigator.geolocation.getCurrentPosition(
       (pos) =>
         remoteTimeout.mutate(
-          { id, lat: pos.coords.latitude, lng: pos.coords.longitude },
+          {
+            id,
+            lat: pos.coords.latitude,
+            lng: pos.coords.longitude,
+            ...(Number.isFinite(pos.coords.accuracy) ? { accuracy_m: pos.coords.accuracy } : {}),
+          },
           {
             onSuccess: () => toast.success('Remote exit verified successfully!'),
             onError: (err) => setRemoteTimeoutError(errorMessage(err)),
@@ -101,24 +114,22 @@ export const StudentSessionPage: React.FC = () => {
 
       {chips}
 
-      {/* STATE 1: IDLE (No Active Session) */}
-      {sessionsQ.isSuccess && !s && (
-        <div className="space-y-4">
-          <Card className="border border-hairline shadow-sm overflow-hidden">
-            <div className="p-5 text-center space-y-3">
-              <div className="size-12 rounded-full bg-navy-tint text-navy mx-auto flex items-center justify-center">
-                <Clock className="size-6 text-action" />
-              </div>
-              <div className="space-y-1">
-                <h2 className="font-display font-semibold text-base text-ink">Ready for Check-In</h2>
-                <p className="text-xs text-ink-secondary leading-relaxed">
-                  Tap your RFID card at the laboratory door kiosk to register your attendance and begin claiming your PC.
-                </p>
-              </div>
+      {/* STATE 1: IDLE (No Active Session): today's classes take the place of the generic card */}
+      {sessionsQ.isSuccess && !s && classesQ.isSuccess && <TodayClasses items={classesQ.data.items} now={now} />}
+      {sessionsQ.isSuccess && !s && classesQ.isError && (
+        <Card className="border border-hairline shadow-sm overflow-hidden">
+          <div className="p-5 text-center space-y-3">
+            <div className="size-12 rounded-full bg-navy-tint text-navy mx-auto flex items-center justify-center">
+              <Clock className="size-6 text-action" />
             </div>
-          </Card>
-
-        </div>
+            <div className="space-y-1">
+              <h2 className="font-display font-semibold text-base text-ink">Ready for Check-In</h2>
+              <p className="text-xs text-ink-secondary leading-relaxed">
+                Tap your RFID card at the laboratory door kiosk to register your attendance and begin claiming your PC.
+              </p>
+            </div>
+          </div>
+        </Card>
       )}
 
       {/* STATE 2: PENDING_SEAT (10-minute timer) */}
@@ -255,6 +266,9 @@ export const StudentSessionPage: React.FC = () => {
         </Card>
       )}
 
+      {/* With a session open, the rest of today's classes follow below it */}
+      {s && classesQ.isSuccess && classesQ.data.items.length > 1 && <TodayClasses items={classesQ.data.items} now={now} />}
+
       <ConfirmDialog
         open={confirmExit}
         onOpenChange={setConfirmExit}
@@ -265,9 +279,9 @@ export const StudentSessionPage: React.FC = () => {
         onConfirm={() => { handleRemoteTimeout(); setConfirmExit(false); }}
       />
 
-      {/* Quick Status Guidelines */}
+      {/* Quick Status & Automated Decision Disclosure (T6 / RA 10173) */}
       <p className="px-1 text-xs text-ink-muted leading-relaxed text-center">
-        Location is read only when you claim a PC or confirm an exit, never in the background (RA 10173).
+        Attendance status (Present / Late / Absent) and geofence checks are automatically computed from kiosk taps and one-time GPS readings, and can be reviewed or overridden by your instructor. Location is never tracked in the background (RA 10173).
       </p>
     </div>
   );
