@@ -11,8 +11,10 @@
     "lint": "oxlint --deny-warnings src test scripts",
     "test": "node --import tsx --test --test-concurrency=1 \"test/**/*.test.ts\"",
     "test:coverage": "node -e \"import('node:fs').then(fs=>fs.mkdirSync('coverage',{recursive:true}))\" && node --import tsx --test --test-concurrency=1 --experimental-test-coverage --test-coverage-lines=60 --test-coverage-include=\"src/**/*.ts\" --test-coverage-exclude=\"src/seed*.ts\" --test-coverage-exclude=\"src/server.ts\" --test-reporter=spec --test-reporter-destination=stdout --test-reporter=lcov --test-reporter-destination=coverage/lcov.info \"test/**/*.test.ts\"",
+    
     "migrate": "tsx --env-file-if-exists=../.env --env-file-if-exists=.env src/db/migrate.ts",
     "migrate:prod": "node dist/db/migrate.js",
+    
     "db:seed": "tsx --env-file-if-exists=../.env --env-file-if-exists=.env src/seed.ts",
     "db:seed:rich": "tsx --env-file-if-exists=../.env --env-file-if-exists=.env src/seed-rich.ts",
     "db:seed:custodian": "tsx --env-file-if-exists=../.env --env-file-if-exists=.env src/seed-custodian.ts",
@@ -21,11 +23,14 @@
     "db:reset": "tsx --env-file-if-exists=../.env --env-file-if-exists=.env src/db/reset.ts",
     "db:fresh": "npm run db:reset && npm run db:seed",
     "db:fresh:rich": "npm run db:reset && npm run db:seed:rich",
+
     "live:seed": "tsx --env-file-if-exists=../.env --env-file-if-exists=.env scripts/live-db.ts seed",
     "live:seed:rich": "tsx --env-file-if-exists=../.env --env-file-if-exists=.env scripts/live-db.ts seed:rich",
+    "live:seed:staff": "tsx --env-file-if-exists=../.env --env-file-if-exists=.env scripts/live-db.ts seed:staff",
     "live:reset": "tsx --env-file-if-exists=../.env --env-file-if-exists=.env scripts/live-db.ts reset",
     "live:fresh": "tsx --env-file-if-exists=../.env --env-file-if-exists=.env scripts/live-db.ts fresh",
     "live:fresh:rich": "tsx --env-file-if-exists=../.env --env-file-if-exists=.env scripts/live-db.ts fresh:rich",
+    
     "smoke:kiosk": "tsx --env-file-if-exists=../.env --env-file-if-exists=.env scripts/kiosk-smoke.ts",
     "eval:t5": "tsx --env-file-if-exists=../.env --env-file-if-exists=.env scripts/eval-t5.ts",
     "openapi:export": "tsx scripts/export-openapi.ts",
