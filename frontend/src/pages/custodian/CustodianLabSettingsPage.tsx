@@ -1,8 +1,10 @@
 import React, { useEffect, useImperativeHandle, useRef, useState } from 'react';
 import { Tip } from '@/components/app/tip';
-import { MapContainer, TileLayer, Marker, Circle, useMap } from 'react-leaflet';
+import { MapContainer, TileLayer, Marker, Circle, Polyline, useMap, useMapEvents } from 'react-leaflet';
 import L from 'leaflet';
 import { errorMessage } from '@/lib/api';
+import { calculateHaversineMeters } from '@/lib/geo';
+import type { PlaceSuggestion } from '@/lib/geocode';
 import { useLab } from '@/lib/lab';
 import { useLabs, useUpdateLab } from '@/lib/queries';
 import { Button } from '@/components/ui/button';
@@ -14,8 +16,10 @@ import { Slider } from '../../components/ui/slider';
 import { Alert, AlertDescription } from '../../components/ui/alert';
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs';
 import { PageHeader } from '@/components/app/page-header';
+import { useDiscardGuard } from '@/components/app/confirm-dialog';
 import { LaboratoriesPanel, type LaboratoriesPanelHandle } from './LaboratoriesPanel';
 import { KiosksPanel, type KiosksPanelHandle } from './KiosksPanel';
+import { RelocateSearchCard } from './RelocateSearchCard';
 import { PageSkeleton } from '@/components/app/skeletons';
 import { toast } from 'sonner';
 import type { Laboratory } from '../../types/api';
@@ -43,12 +47,62 @@ const labMarkerIcon = L.divIcon({
   iconAnchor: [16, 32],
 });
 
+// Faded ghost marker showing the laboratory's previous saved position during relocation
+const previousLabMarkerIcon = L.divIcon({
+  className: 'custom-lab-marker-previous',
+  html: `<div style="background-color: rgba(100,116,139,0.22); width: 26px; height: 26px; border-radius: 50%; border: 2px dashed #64748B; display: flex; align-items: center; justify-content: center; color: #475569;">
+    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M20 10c0 6-8 12-8 12s-8-6-8-12a8 8 0 0 1 16 0Z"/>
+      <circle cx="12" cy="10" r="3"/>
+    </svg>
+  </div>`,
+  iconSize: [26, 26],
+  iconAnchor: [13, 26],
+});
+
 // Helper component to pan map when coordinates change
-function MapViewUpdater({ center }: { center: [number, number] }) {
+function MapViewUpdater({ center, minZoom }: { center: [number, number]; minZoom?: number }) {
   const map = useMap();
+  const [lat, lng] = center;
   React.useEffect(() => {
-    map.setView(center, map.getZoom());
-  }, [center, map]);
+    const nextZoom = minZoom ? Math.max(map.getZoom(), minZoom) : map.getZoom();
+    map.setView([lat, lng], nextZoom);
+  }, [lat, lng, minZoom, map]);
+  return null;
+}
+
+// Enables double-left-click pinning and scroll-wheel zooming while in Relocate mode
+function MapRelocateController({
+  relocating,
+  onPin,
+}: {
+  relocating: boolean;
+  onPin: (lat: number, lng: number) => void;
+}) {
+  const map = useMap();
+
+  useEffect(() => {
+    if (relocating) {
+      map.doubleClickZoom.disable();
+      map.scrollWheelZoom.enable();
+    } else {
+      map.doubleClickZoom.enable();
+      map.scrollWheelZoom.disable();
+    }
+    return () => {
+      map.doubleClickZoom.enable();
+      map.scrollWheelZoom.disable();
+    };
+  }, [map, relocating]);
+
+  useMapEvents({
+    dblclick(e) {
+      if (relocating) {
+        onPin(e.latlng.lat, e.latlng.lng);
+      }
+    },
+  });
+
   return null;
 }
 
@@ -74,6 +128,43 @@ const LabEditor: React.FC<LabEditorProps> = ({ lab, onSave, onValidChange, ref }
   const lngValid = lngText.trim() !== '' && Number.isFinite(Number(lngText)) && Math.abs(Number(lngText)) <= 180;
   const [radiusM, setRadiusM] = useState<number>(lab.geofence_radius_m);
   const [isCalibratingGps, setIsCalibratingGps] = useState(false);
+  const [relocating, setRelocating] = useState(false);
+  const [panMinZoom, setPanMinZoom] = useState<number | undefined>(undefined);
+
+  const hasMoved =
+    Math.abs(lat - lab.location_lat) > 1e-6 || Math.abs(lng - lab.location_lng) > 1e-6;
+  const movedDistanceM = hasMoved
+    ? calculateHaversineMeters(lab.location_lat, lab.location_lng, lat, lng)
+    : 0;
+
+  const applyCoordinates = (nextLat: number, nextLng: number, minZoom?: number) => {
+    const la = Number(nextLat.toFixed(6));
+    const ln = Number(nextLng.toFixed(6));
+    setPanMinZoom(minZoom);
+    setLat(la);
+    setLng(ln);
+    setLatText(String(la));
+    setLngText(String(ln));
+  };
+
+  const handleSelectPlace = (place: PlaceSuggestion) => {
+    applyCoordinates(place.lat, place.lng, 17);
+  };
+
+  const handleMapDoubleClick = (nextLat: number, nextLng: number) => {
+    applyCoordinates(nextLat, nextLng, undefined);
+  };
+
+  const resetRelocate = () => {
+    setPanMinZoom(undefined);
+    setLat(lab.location_lat);
+    setLng(lab.location_lng);
+    setLatText(String(lab.location_lat));
+    setLngText(String(lab.location_lng));
+    setRelocating(false);
+  };
+
+  const discardGuard = useDiscardGuard(hasMoved, resetRelocate);
 
   // Snap to current browser GPS coordinates
   const handleSnapBrowserGps = () => {
@@ -81,9 +172,7 @@ const LabEditor: React.FC<LabEditorProps> = ({ lab, onSave, onValidChange, ref }
     setIsCalibratingGps(true);
     navigator.geolocation.getCurrentPosition(
       (pos) => {
-        const la = Number(pos.coords.latitude.toFixed(6));
-        const ln = Number(pos.coords.longitude.toFixed(6));
-        setLat(la); setLng(ln); setLatText(String(la)); setLngText(String(ln));
+        applyCoordinates(pos.coords.latitude, pos.coords.longitude, undefined);
         setIsCalibratingGps(false);
       },
       (err) => {
@@ -99,6 +188,7 @@ const LabEditor: React.FC<LabEditorProps> = ({ lab, onSave, onValidChange, ref }
 
   return (
     <div className="space-y-5">
+      {discardGuard.dialog}
       <div>
         <h2 className="font-display font-semibold text-base text-ink">
           Geofence Calibration · {lab.room_name}
@@ -122,7 +212,18 @@ const LabEditor: React.FC<LabEditorProps> = ({ lab, onSave, onValidChange, ref }
             </span>
           </div>
 
-          <div className="h-[380px] w-full rounded-2xl overflow-hidden border border-hairline shadow-sm relative z-10">
+          <div
+            className={`h-[380px] w-full rounded-2xl overflow-hidden border shadow-sm relative z-10 ${
+              relocating
+                ? 'border-action/50 ring-2 ring-action/20 [&_.leaflet-container]:cursor-crosshair'
+                : 'border-hairline'
+            }`}
+          >
+            {relocating && (
+              <div className="pointer-events-none absolute top-3 left-1/2 -translate-x-1/2 z-[400] px-3 py-1 rounded-full bg-navy/90 text-white text-[11px] font-medium shadow-md whitespace-nowrap">
+                Relocate mode · Double-left-click to place pin
+              </div>
+            )}
             <MapContainer
               center={[lat, lng]}
               zoom={18}
@@ -133,7 +234,27 @@ const LabEditor: React.FC<LabEditorProps> = ({ lab, onSave, onValidChange, ref }
                 attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'
                 url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
               />
-              <MapViewUpdater center={[lat, lng]} />
+              <MapViewUpdater center={[lat, lng]} minZoom={panMinZoom} />
+              <MapRelocateController relocating={relocating} onPin={handleMapDoubleClick} />
+
+              {/* Previous saved anchor & dashed connector when relocating */}
+              {relocating && hasMoved && (
+                <>
+                  <Marker position={[lab.location_lat, lab.location_lng]} icon={previousLabMarkerIcon} />
+                  <Polyline
+                    positions={[
+                      [lab.location_lat, lab.location_lng],
+                      [lat, lng],
+                    ]}
+                    pathOptions={{
+                      color: '#64748B',
+                      weight: 2,
+                      dashArray: '5, 6',
+                      opacity: 0.75,
+                    }}
+                  />
+                </>
+              )}
 
               {/* Laboratory Anchor Pin */}
               <Marker position={[lat, lng]} icon={labMarkerIcon} />
@@ -158,8 +279,18 @@ const LabEditor: React.FC<LabEditorProps> = ({ lab, onSave, onValidChange, ref }
           </p>
         </div>
 
-        {/* Right Column: Coordinate & Radius Slider Controls */}
+        {/* Right Column: Relocate Search + Coordinate & Radius Slider Controls */}
         <div className="lg:col-span-5 space-y-4">
+          <RelocateSearchCard
+            relocating={relocating}
+            hasMoved={hasMoved}
+            movedDistanceM={movedDistanceM}
+            bias={[lab.location_lat, lab.location_lng]}
+            onStartRelocate={() => setRelocating(true)}
+            onRequestCancel={discardGuard.requestClose}
+            onSelectPlace={handleSelectPlace}
+          />
+
           <Card>
             <CardHeader className="px-4 py-3 border-b border-hairline bg-surface-low/50">
               <CardTitle className="flex items-center gap-2 font-display font-semibold text-sm text-ink">
