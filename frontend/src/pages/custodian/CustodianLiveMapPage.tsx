@@ -14,10 +14,12 @@ import { ManualCheckInModal, SessionFallbackControls } from '@/components/app/se
 import { GridSkeleton } from '@/components/app/skeletons';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
+import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from '@/components/ui/empty';
 import { toast } from 'sonner';
+import { useLiveSocket } from '@/lib/live';
 import type { SessionView, Workstation } from '@/types/api';
-import { Building2, CheckCircle2, Clock, Monitor, QrCode, ShieldAlert, UserPlus, Users, Wrench, XCircle } from 'lucide-react';
+import { Building2, CheckCircle2, Clock, Monitor, QrCode, ShieldAlert, UserPlus, Users, WifiOff, Wrench, XCircle } from 'lucide-react';
 import { ShowQrModal } from '@/components/app/show-qr-modal';
 import { LabFloorPlan } from '@/components/app/lab-floor-plan';
 
@@ -52,6 +54,7 @@ export const CustodianLiveMapPage: React.FC = () => {
 
 const CustodianLabMapView: React.FC<{ lab: NonNullable<ReturnType<typeof useLab>['currentLab']> }> = ({ lab }) => {
   const now = useNow(1000);
+  const { connected } = useLiveSocket();
   const fullLab = useLabs().data?.find((l) => l.id === lab.id);
   const stations = useWorkstations({ lab_id: lab.id, limit: 200 });
   const liveClasses = useLiveClasses('current');
@@ -164,6 +167,32 @@ const CustodianLabMapView: React.FC<{ lab: NonNullable<ReturnType<typeof useLab>
           )
         }
       />
+
+      {(!connected || (fullLab && (!fullLab.kiosk_id || !fullLab.kiosk_online))) && (
+        <Alert role="status" className="bg-status-amber-bg/60 border-status-amber-dot/30 text-status-amber-text py-2.5 px-3.5">
+          <WifiOff className="size-4 shrink-0 text-status-amber-dot" />
+          <AlertDescription className="text-xs flex flex-wrap items-center justify-between gap-2 text-status-amber-text">
+            <span>
+              {!connected
+                ? 'Live telemetry connection lost — reconnecting automatically. The seat map will sync once restored.'
+                : !fullLab?.kiosk_id
+                  ? 'No RFID kiosk is assigned to this laboratory. Assign one in Laboratories or use Manual Check-In.'
+                  : `Kiosk ${fullLab.kiosk_name ?? fullLab.kiosk_id} is offline${fullLab.kiosk_offline_queue_count ? ` (${fullLab.kiosk_offline_queue_count} queued offline)` : ''}. Door taps are cached on the device until it reconnects — use Manual Check-In as a fallback.`}
+            </span>
+            {activeClass && activeClass.phase !== 'GRACE' && (
+              <Button
+                type="button"
+                variant="outline"
+                size="xs"
+                onClick={() => { setDefaultPcId(null); setManualCheckInOpen(true); }}
+                className="bg-surface text-ink border-status-amber-dot/40 hover:bg-surface-low shrink-0"
+              >
+                Open Manual Check-In
+              </Button>
+            )}
+          </AlertDescription>
+        </Alert>
+      )}
 
       {labClasses.length > 1 && (
         <div className="flex flex-wrap gap-2">

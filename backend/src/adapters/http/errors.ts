@@ -71,10 +71,41 @@ export function respond<T>(reply: FastifyReply, r: Result<T, Failure>, okStatus 
   return r.ok ? reply.code(okStatus).send(r.value) : sendFailure(reply, r.error);
 }
 
+/** Sends a 201 Created response with a `Location` header on success, or the mapped error otherwise. */
+export function respondCreated<T>(reply: FastifyReply, r: Result<T, Failure>, location: (value: T) => string) {
+  if (!r.ok) return sendFailure(reply, r.error);
+  return reply.code(201).header("location", location(r.value)).send(r.value);
+}
+
+/** Maps Fastify/Ajv validation items into `{ field, message }[]` (ITSD 85 Section 6.2). */
+function formatValidationDetails(err: FastifyError): { field: string; message: string }[] {
+  const ctx = err.validationContext ?? "body";
+  return (err.validation ?? []).map((v) => {
+    const path = v.instancePath ? v.instancePath.replace(/^\//, "").replace(/\//g, ".") : "";
+    const params = (v.params ?? {}) as Record<string, unknown>;
+    const extra =
+      typeof params.missingProperty === "string"
+        ? params.missingProperty
+        : typeof params.additionalProperty === "string"
+          ? params.additionalProperty
+          : "";
+    const field = path && extra ? `${path}.${extra}` : path || extra || ctx;
+    return { field, message: v.message ?? "invalid value" };
+  });
+}
+
 /** One error envelope for schema errors, framework errors (404, 429) and unexpected throws. */
 export function installErrorHandler(app: FastifyInstance) {
   app.setErrorHandler((err: FastifyError, req, reply) => {
-    if (err.validation) return reply.code(400).send({ error: { code: "BAD_REQUEST", message: err.message } });
+    if (err.validation) {
+      return reply.code(400).send({
+        error: {
+          code: "VALIDATION_ERROR",
+          message: err.message,
+          details: formatValidationDetails(err),
+        },
+      });
+    }
     const status = err.statusCode ?? 500;
     if (status >= 500) {
       req.log.error({ err }, "unhandled error");

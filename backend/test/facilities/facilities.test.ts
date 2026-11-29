@@ -246,7 +246,7 @@ describe("facilities: laboratories, workstations, schedules, rosters", { skip: d
       await db.query("UPDATE users SET is_active = FALSE WHERE id = $1", [w.ids.carla]);
       const r = await w.facilities.rosters.replace(w.ids.cs101, custodian(), [w.ids.ben, w.ids.instructor, w.ids.carla]);
       assert.ok(!r.ok && r.error.code === "INVALID_ROSTER");
-      assert.deepEqual([...(r.error.details?.user_ids as string[])].sort(), [w.ids.carla, w.ids.instructor].sort());
+      assert.deepEqual([...((r.error.details?.user_ids as string[] | undefined) ?? [])].sort(), [w.ids.carla, w.ids.instructor].sort());
       const now = await w.facilities.rosters.get(w.ids.cs101, custodian());
       assert.ok(now.ok && now.value.map((s) => s.id).join() === w.ids.ana);
     });

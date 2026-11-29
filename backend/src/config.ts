@@ -48,7 +48,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     kioskSecret: env.KIOSK_SECRET ?? "dev-kiosk-secret",
     labTz: env.LAB_TZ ?? "Asia/Manila",
     corsOrigins: (env.CORS_ORIGINS ?? "http://localhost:5173").split(",").map((s) => s.trim()).filter(Boolean),
-    gitSha: env.GIT_SHA ?? "dev",
+    gitSha: env.APP_VERSION || env.GIT_SHA || "dev",
     backupKey: env.BACKUP_ENCRYPTION_KEY ? parseKey(env.BACKUP_ENCRYPTION_KEY) : null,
     backupDir: env.BACKUP_DIR || DEFAULT_BACKUP_DIR,
     pgBinDir: env.PG_BIN_DIR || undefined,

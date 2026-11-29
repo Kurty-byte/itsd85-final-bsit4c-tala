@@ -815,7 +815,7 @@ export async function seedRich(db: Db, opts: { rfidSecret: string; labTz: string
           lab_id: labId[t.lab],
           event_type: t.event,
           payload: {
-            ...(t.payload ?? {}),
+            ...t.payload,
             rich_seed_key: `rtel-${i}`,
             ...(t.student != null && !hash ? { student: shortName(t.student) } : {}),
           },

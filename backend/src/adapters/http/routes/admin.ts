@@ -6,7 +6,7 @@ import { BackupError } from "../../../backup/index.js";
 import { sendFailure } from "../errors.js";
 import { toCsv } from "../csv.js";
 import type { Services } from "../deps.js";
-import { OneOf, Page, Uuid } from "../schemas.js";
+import { OneOf, Page, resolvePagination, Uuid, withPageMeta } from "../schemas.js";
 
 const STALE_TICK_MS = 120_000;
 
@@ -59,7 +59,11 @@ export const adminRoutes: FastifyPluginAsync<{ services: Services }> = async (
     "/api/v1/admin/audit-logs",
     { ...admin, schema: { querystring: AuditListQuery } },
     async (req, reply) => {
-      const { export: exportAs, limit, offset, action, target_type, ...rest } = req.query;
+      const { export: exportAs, page: _p, limit: _l, offset: _o, action, target_type, ...rest } = req.query;
+      void _p;
+      void _l;
+      void _o;
+      const { limit, offset } = resolvePagination(req.query);
       const actions = action === undefined ? undefined : ((Array.isArray(action) ? action : [action]) as AuditAction[]);
       const filters = {
         ...rest,
@@ -87,7 +91,7 @@ export const adminRoutes: FastifyPluginAsync<{ services: Services }> = async (
           .send(toCsv([...CSV_COLUMNS], flat));
       }
 
-      return audit.list({ ...filters, limit, offset });
+      return withPageMeta(await audit.list({ ...filters, limit, offset }), limit, offset);
     },
   );
 
@@ -146,7 +150,7 @@ export const adminRoutes: FastifyPluginAsync<{ services: Services }> = async (
     try {
       const b = await backups.create("manual");
       await recordAudit(db, req.principal, { action: "BACKUP_CREATED", target_type: "backup", target_id: b.name, details: { size_bytes: b.size_bytes } });
-      return reply.code(201).send(b);
+      return reply.code(201).header("location", `/api/v1/admin/backups/${b.name}/download`).send(b);
     } catch (err) {
       if (err instanceof BackupError) return sendFailure(reply, { code: err.code, message: err.message });
       throw err;

@@ -59,7 +59,12 @@ export const StudentSessionPage: React.FC = () => {
     navigator.geolocation.getCurrentPosition(
       (pos) =>
         remoteTimeout.mutate(
-          { id, lat: pos.coords.latitude, lng: pos.coords.longitude },
+          {
+            id,
+            lat: pos.coords.latitude,
+            lng: pos.coords.longitude,
+            ...(Number.isFinite(pos.coords.accuracy) ? { accuracy_m: pos.coords.accuracy } : {}),
+          },
           {
             onSuccess: () => toast.success('Remote exit verified successfully!'),
             onError: (err) => setRemoteTimeoutError(errorMessage(err)),
@@ -274,9 +279,9 @@ export const StudentSessionPage: React.FC = () => {
         onConfirm={() => { handleRemoteTimeout(); setConfirmExit(false); }}
       />
 
-      {/* Quick Status Guidelines */}
+      {/* Quick Status & Automated Decision Disclosure (T6 / RA 10173) */}
       <p className="px-1 text-xs text-ink-muted leading-relaxed text-center">
-        Location is read only when you claim a PC or confirm an exit, never in the background (RA 10173).
+        Attendance status (Present / Late / Absent) and geofence checks are automatically computed from kiosk taps and one-time GPS readings, and can be reviewed or overridden by your instructor. Location is never tracked in the background (RA 10173).
       </p>
     </div>
   );

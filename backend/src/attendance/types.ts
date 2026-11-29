@@ -14,6 +14,7 @@ export interface AttendanceDeps {
   log: Logger;
   rfidSecret: string;
   labTz: string;
+  appVersion?: string;
 }
 
 export type SessionStatus = "PENDING_SEAT" | "OCCUPIED" | "AWAITING_TIMEOUT" | "COMPLETED" | "UNVERIFIED_EXIT" | "EXPIRED";

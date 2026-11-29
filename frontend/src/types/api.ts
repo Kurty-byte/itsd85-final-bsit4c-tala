@@ -280,8 +280,18 @@ export type LiveEvent =
       payload: { kiosk_id: string; user_id: string; full_name: string; student_name: string };
     };
 
+export interface FieldErrorDetail {
+  field: string;
+  message: string;
+}
+
 export interface ApiErrorBody {
-  error: { code: string; message: string; [detail: string]: unknown };
+  error: {
+    code: string;
+    message: string;
+    details?: FieldErrorDetail[];
+    [detail: string]: unknown;
+  };
 }
 
 export type RoomRequestStatus =

@@ -150,8 +150,8 @@ export const TablePagination: React.FC<TablePaginationProps> = ({
         )}
       </div>
       {totalPages > 1 && (
-        <Pagination className="w-auto mx-0">
-          <PaginationContent>
+        <Pagination className="w-auto max-w-full mx-0">
+          <PaginationContent className="flex-wrap justify-center">
             <PaginationItem>
               <PaginationPrevious
                 href="#"

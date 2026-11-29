@@ -1,100 +1,170 @@
 # Tala
 
-An IoT-enabled RFID laboratory attendance, workstation seat-mapping, and attendance enforcement system. Tala replaces paper logbooks with ESP32 RFID kiosk tap-ins, live-camera QR workstation claiming, geofenced remote time-outs, and a live WebSocket seat map.
+An IoT-enabled RFID laboratory attendance, workstation seat-mapping, and attendance enforcement system.  
+**Live URL:** [https://tala.velascokvm.me](https://tala.velascokvm.me) · **API docs:** [https://tala.velascokvm.me/api/docs](https://tala.velascokvm.me/api/docs)  
+**Team:** Kurt Vincent M. Velasco (Sole Developer — Project Lead, Full-Stack, IoT & DevOps) · **Section:** BSIT-4C (ITSD 85) · **Adviser/Instructor:** Rinante M. Buntod
 
-## Features
+---
 
-- **RFID tap-in/out** from ESP32 kiosks (RC522 reader, 16x2 LCD, buzzer) over MQTT, with an offline queue (LittleFS) flushed via `POST /api/v1/iot/telemetry`.
-- **Schedule-aware check-in** against room class schedules and rosters. Each tap is classified `PRESENT`, `LATE` or `ABSENT`; the instructor can override.
-- **QR workstation claim** with a live camera (no gallery uploads) plus GPS verified against the lab geofence (30–50 m). Out-of-range claims return `422 OUT_OF_GEOFENCE`.
-- **Automatic PC release** at class end, then a 30-minute grace window for geolocation-backed Remote Time-Out (else `UNVERIFIED_EXIT`, queued for instructor review).
-- **Live seat map** over WebSocket. Instructors see their current class; custodians see the whole lab.
-- **Kiosk card enrollment** driven from the custodian web UI.
-- **Privacy (RA 10173):** RFID UIDs stored only as HMAC-SHA256 hashes, Argon2id passwords, GPS captured only on user action.
+## Features (by role)
 
-## Roles
+- **`STUDENT`**
+  - RFID door tap-in/out on ESP32 kiosks (RC522 reader, 16×2 LCD, buzzer) with schedule & roster validation, automatic `PRESENT` / `LATE` / `ABSENT` classification, and safe idempotent re-taps.
+  - Live-camera QR workstation claiming (`getUserMedia` + `jsQR`, gallery uploads blocked) paired with one-time Browser Geolocation verification against the lab's geofence (`30–150 m`).
+  - 30-minute post-class grace window for geolocation-backed Remote Time-Out after automatic PC release.
+  - Mobile-first PWA with active session countdowns, today's schedule, monthly attendance calendar, history, and room-use request submission.
+- **`INSTRUCTOR`**
+  - Real-time WebSocket Live Seat Map scoped to the instructor's current class, showing PC occupancy, door queue, on-screen workstation QR modal, and offline fallback banners.
+  - Human-in-the-loop Anomaly Review Queue (`PENDING_REVIEW` → `APPROVED` / `REJECTED`) for unverified exits, manual attendance result overrides, and 1-step manual check-in / seat / checkout / PC reassignment fallbacks.
+  - Class roster management (search, paste, CSV resolve), absence reports, attendance sheet PDFs, CSV exports, and student room-use request endorsement.
+- **`CUSTODIAN`**
+  - Lab-wide Live Map with live kiosk presence/offline-queue badges, workstation status management (`AVAILABLE` / `OCCUPIED` / `MAINTENANCE`), QR token rotation, and printable 2.5" × 2.5" QR sticker PDFs.
+  - Full management of kiosks, laboratories (interactive Leaflet geofence picker), subjects, sections (many-to-many bindings), class schedules, and users (all-or-nothing CSV imports).
+  - Match-or-Create Bulk Student & RFID Card Enrollment with continuous kiosk `ENROLL` mode (`SINGLE` 60 s / `BULK` 180 s) over MQTT/WebSocket, PC usage audit history, and room-use request approval with printable permission slips.
+- **`ADMIN`**
+  - System Health dashboard (PostgreSQL latency, MQTT broker state, ticker liveness, WebSocket client count, kiosk fleet, backup freshness).
+  - Append-only Audit Log viewer with filters, CSV/PDF export, staff (`ADMIN` / `CUSTODIAN`) account management with `LAST_ADMIN`/`SELF_LOCKOUT` guards, atomic Next Semester advancement, and AES-256-GCM encrypted database backup management.
 
-| Role | Can do |
-| :--- | :--- |
-| `STUDENT` | Claim a PC (QR + GPS), remote time-out, view own history |
-| `INSTRUCTOR` | Live seat map, review unverified exits, override results, absence report, CSV export |
-| `CUSTODIAN` | Manage labs, PCs, QR tokens, schedules, rosters, users, RFID cards |
+---
 
-## Stack
+## Architecture
 
-- **Backend:** Node.js 22+, TypeScript, Fastify, PostgreSQL 17, MQTT (Eclipse Mosquitto), `@fastify/websocket`
-- **Frontend:** React 19, Vite, Tailwind CSS v4, Leaflet, jsQR
-- **Firmware:** ESP32 (PlatformIO), in a separate repo
-- **Deployment:** Docker Compose, Caddy, Cloudflare Tunnel
-
-## Repository layout
-
+```mermaid
+graph LR
+  Browser["Browser (Phone / Desktop)"] -->|HTTPS| Tunnel["Cloudflare Tunnel"]
+  Tunnel --> Caddy["Caddy Proxy (:8080)"]
+  Caddy -->|"/"| Web["React 19 SPA (Nginx)"]
+  Caddy -->|"/api/* & WS"| API["Fastify API (:3000)"]
+  ESP32["ESP32 RFID Kiosk"] <-->|"LAN MQTT :1883"| Mosquitto["Eclipse Mosquitto"]
+  ESP32 -->|"Offline Batch HTTP"| API
+  Mosquitto <-->|"mqtt.js"| API
+  API --> PG[("PostgreSQL 17 (named volume)")]
 ```
-backend/    Fastify API, MQTT ingestion, WebSocket hub, ticker, migrations, tests
-frontend/   React SPA (student mobile PWA, instructor and custodian desktop)
-broker/     Mosquitto config; gen-passwd.sh builds passwd and acl from .env
-docs/       PRODUCT.md, PRD.md, SPEC.md (source of truth), DESIGN.md
-AGENTS.md   Architecture manual
-```
 
-## Getting started
+*(Exported diagram sources and high-resolution images are stored under `docs/diagrams/`.)*
 
-Requires Node.js 22+, Docker, and npm.
+---
 
-### 1. Configure
+## Tech stack
+
+- **Frontend:** React 19, Vite, TypeScript, Tailwind CSS v4, shadcn/ui, TanStack Query & Table, Leaflet, jsQR, jsPDF
+- **Backend:** Node.js 22+, TypeScript, Fastify 5 (`@fastify/helmet`, `@fastify/cors`, `@fastify/jwt`, `@fastify/rate-limit`, `@fastify/websocket`), TypeBox, Argon2id
+- **Database:** PostgreSQL 17 (raw SQL migrations, named Docker volume, AES-256-GCM encrypted `pg_dump` backups)
+- **IoT & Real-Time:** ESP32 (RC522 RFID, 16×2 I2C LCD, buzzer, LittleFS offline queue), Eclipse Mosquitto (MQTT), WebSockets
+- **Deployment & CI/CD:** Docker Compose, Nginx, Caddy v2, Cloudflare Tunnel (`cloudflared`), GitHub Actions + self-hosted runner
+
+---
+
+## Run locally
+
+Requires **Node.js 22+**, **Docker**, and **npm**.
 
 ```bash
+# 1. Clone and configure environment variables
 cp .env.example .env
-```
+# Edit .env and replace placeholder secrets (POSTGRES_PASSWORD, JWT_SECRET,
+# RFID_HMAC_SECRET, KIOSK_SECRET, BACKUP_ENCRYPTION_KEY, MQTT passwords, SEED_PASSWORD)
 
-Fill in the secrets (`POSTGRES_PASSWORD`, `JWT_SECRET`, `RFID_HMAC_SECRET`, `KIOSK_SECRET`, MQTT passwords, custodian login). Keep secrets in the root `.env` only. `backend/.env` is for host-only overrides (see `backend/.env.example`).
+# 2. Prepare broker credentials & backups directory
+./broker/gen-passwd.sh
+mkdir -p backups
 
-### 2. Start infrastructure
+# 3. Start the stack
+docker compose up -d --build
 
-```bash
-./broker/gen-passwd.sh        # builds broker passwd + acl from .env
-docker compose up -d          # postgres :5432, mosquitto :1883, backend :3000
-```
-
-### 3. Backend (host dev)
-
-```bash
+# 4. (Optional) Seed development/demo sample data
 cd backend
 npm install
 npm run migrate
-npm run db:seed               # dev data; every account gets SEED_PASSWORD from backend/.env (refuses production)
-npm run dev
+npm run db:seed
 ```
 
-### 4. Frontend
+For hot-reload host development:
 
 ```bash
-cd frontend
-npm install
-npm run dev                   # proxies /api (and WebSocket) to localhost:3000
+# Backend (stop the backend container first — single-instance ticker/WS hub)
+cd backend && npm run dev
+
+# Frontend (proxies /api and WebSockets to http://localhost:3000)
+cd frontend && npm install && npm run dev
 ```
 
-## Common commands
+---
 
-| Where | Command | Purpose |
+## Test
+
+```bash
+# Backend lint, typecheck & tests (real PostgreSQL; set TEST_DATABASE_URL to a throwaway DB)
+cd backend
+npm run lint
+npm run typecheck
+npm test
+
+# Frontend lint, unit tests & production build
+cd frontend
+npm run lint
+npm test
+npm run build
+
+# Live IoT kiosk smoke check (stack running, DB seeded)
+cd backend && npm run smoke:kiosk
+```
+
+---
+
+## Deployment
+
+- **Hosting option:** Self-hosted Ubuntu/WSL2 server running Docker Compose (`postgres`, `mosquitto`, `backend`, `web`, `proxy` Caddy, `tunnel` `cloudflared`) behind a Cloudflare Zero Trust Tunnel for free public HTTPS.
+- **CI/CD pipeline:** GitHub Actions (`.github/workflows/ci-cd.yml`) runs backend and frontend lint, typecheck, and automated tests on every pull request to `main`. Merging to `main` triggers the self-hosted runner deploy job, which copies server-side secrets, rebuilds containers with `APP_VERSION=${{ github.sha }}`, applies idempotent migrations, and verifies `GET /api/health` returns the deployed commit SHA.
+- **Backups:** Automated nightly (02:00 `Asia/Manila`) and pre-migration AES-256-GCM encrypted backups with documented restore procedure ([docs/BACKUP.md](docs/BACKUP.md)) and verified drill record ([docs/BACKUP_RESTORE_DRILL.md](docs/BACKUP_RESTORE_DRILL.md)).
+
+---
+
+## Demo accounts
+
+Sample accounts created by `npm run db:seed` (synthetic `@tala.test` data only; all seeded accounts share `SEED_PASSWORD` configured in `.env` — never use real student accounts):
+
+| Role | Email | Notes |
 | :--- | :--- | :--- |
-| backend | `npm test` | Tests (real PostgreSQL). Set `TEST_DATABASE_URL`; DB suites skip without it. **TRUNCATEs every table, use a throwaway DB.** |
-| backend | `npm run typecheck` / `npm run build` | Type-check / compile to `dist/` |
-| backend | `npm run db:fresh` | Reset and reseed the database |
-| backend | `npm run smoke:kiosk` | Live kiosk tap path check (stack up) |
-| backend | `npm run enroll:card -- <email>` | Bind a physical card; tap it on the kiosk within 60 s |
-| frontend | `npm run lint` / `npm test` / `npm run build` | Lint / unit tests / production build |
+| `ADMIN` | `admin@tala.test` | System Health, Audit Log, Staff Accounts, Semesters, Backups |
+| `CUSTODIAN` | `custodian@tala.test` | Live Map, Labs/Kiosks, Workstations, People, Bulk Enrollment, Schedules |
+| `INSTRUCTOR` | `instructor@tala.test` | Live Seat Map, Anomaly Queue, Classes & Rosters, Attendance & Reports |
+| `STUDENT` | `student1@tala.test` | Active Session, Live QR Scanner, Room Requests, Attendance History |
 
-## Notes
-
-- Run exactly **one** backend instance: the 1-minute ticker and WebSocket hub are in-process.
-- Production runs compiled output (`node dist/server.js`), not `tsx`.
-- A kiosk has a fixed `kiosk_id` and logs in to the broker with it; the custodian assigns it to a lab in the web UI.
+---
 
 ## Documentation
 
-- [docs/PRODUCT.md](docs/PRODUCT.md): proposal and scope
-- [docs/PRD.md](docs/PRD.md): requirements (`FR-01`–`FR-14`, `NFR-01`–`NFR-04`)
+### Final Submission Set (`docs/`)
+- **D1 — System Documentation:** `docs/01-system-documentation/` *(PDF & editable source)*
+- **D2 — User Manual:** `docs/02-user-manual/` *(PDF & editable source)*
+- **D3 — API Reference (OpenAPI 3):** `docs/03-api/openapi.yaml` & live `/api/docs`
+- **D4 — Research Paper (IEEE Format):** `docs/04-paper/` *(PDF & editable source)*
+
+### Technical & Operational Specs
+- [docs/PRODUCT.md](docs/PRODUCT.md): project proposal and scope
+- [docs/PRD.md](docs/PRD.md): functional and non-functional requirements (`FR-01`–`FR-14`, `NFR-01`–`NFR-04`)
 - [docs/SPEC.md](docs/SPEC.md): state machine, schema, API/MQTT/WebSocket contracts, kiosk LCD states
 - [docs/DESIGN.md](docs/DESIGN.md): Aether Desktop design tokens
-- [AGENTS.md](AGENTS.md): architecture and contributor guidelines
+- [docs/BACKUP.md](docs/BACKUP.md) & [docs/BACKUP_RESTORE_DRILL.md](docs/BACKUP_RESTORE_DRILL.md): backup/restore runbook and verified drill record
+
+---
+
+## License and credits
+
+Tala is built exclusively with free and open-source software and hardware libraries:
+
+| Component / Library | Purpose | License |
+| :--- | :--- | :--- |
+| [Fastify](https://fastify.dev/) (`@fastify/cors`, `@fastify/helmet`, `@fastify/jwt`, `@fastify/rate-limit`, `@fastify/websocket`) | Backend REST API & WebSocket server | MIT |
+| [PostgreSQL 17](https://www.postgresql.org/) & [`pg`](https://node-postgres.com/) | Relational database & Node.js client | PostgreSQL License / MIT |
+| [Eclipse Mosquitto](https://mosquitto.org/) & [`mqtt.js`](https://github.com/mqttjs/MQTT.js) | Local LAN MQTT broker & client | EPL-2.0 / EDL-1.0 & MIT |
+| [`@node-rs/argon2`](https://github.com/napi-rs/node-rs) | Password hashing (Argon2id) | MIT |
+| [`@sinclair/typebox`](https://github.com/sinclairzx81/typebox) & [`csv-parse`](https://csv.js.org/) | Runtime schema validation & CSV parsing | MIT |
+| [React 19](https://react.dev/), [Vite](https://vite.dev/), [React Router](https://reactrouter.com/), [TanStack Query & Table](https://tanstack.com/) | Frontend SPA, routing, data fetching & tables | MIT |
+| [Tailwind CSS v4](https://tailwindcss.com/), [shadcn/ui](https://ui.shadcn.com/), [Base UI](https://base-ui.com/), [Lucide Icons](https://lucide.dev/) | UI styling, accessible primitives & icons | MIT / ISC |
+| [Leaflet](https://leafletjs.com/) & [OpenStreetMap](https://www.openstreetmap.org/copyright) | Interactive lab geofence map & tiles | BSD-2-Clause & ODbL |
+| [`jsQR`](https://github.com/cozmo/jsQR), [`qrcode`](https://github.com/soldair/node-qrcode), [`qrcode.react`](https://github.com/zpao/qrcode.react), [`jsPDF`](https://github.com/parallax/jsPDF) | Live-camera QR decoding, QR rendering & PDF exports | Apache-2.0 / MIT / ISC |
+| [Vitest](https://vitest.dev/), [ESLint](https://eslint.org/), [Oxlint](https://oxc.rs/) | Automated testing & linting | MIT |
+| [Docker](https://www.docker.com/), [Caddy](https://caddyserver.com/), [Cloudflare Tunnel (`cloudflared`)](https://github.com/cloudflare/cloudflared) | Containerization, reverse proxy & HTTPS tunnel | Apache-2.0 |
+| ESP32 Firmware (`Arduino-ESP32`, `MFRC522`, `PubSubClient`, `LiquidCrystal_I2C`, `ArduinoJson`) | RFID kiosk edge firmware | LGPL-2.1 / Unlicense / MIT |

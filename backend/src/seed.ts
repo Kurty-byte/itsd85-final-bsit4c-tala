@@ -420,7 +420,7 @@ export async function seed(db: Db, opts: { rfidSecret: string; labTz: string; no
       await q(
         `INSERT INTO telemetry_logs (kiosk_id, lab_id, event_type, payload, distance_m, uid_hash, ack, recorded_at)
          VALUES ($1, $2, $3::telemetry_event, $4, $5, $6, $7, now() - ($8::int + $9::int) * interval '1 minute')`,
-        [lab.kiosk, labId[t.lab], t.event, { ...(t.payload ?? {}), seed_key: `tel-${i}`, ...(t.student != null && !hash ? { student: shortName(t.student) } : {}) }, t.dist ?? null, hash, t.ack ? JSON.stringify(t.ack) : null, t.ago, i],
+        [lab.kiosk, labId[t.lab], t.event, { ...t.payload, seed_key: `tel-${i}`, ...(t.student != null && !hash ? { student: shortName(t.student) } : {}) }, t.dist ?? null, hash, t.ack ? JSON.stringify(t.ack) : null, t.ago, i],
       );
     }
 

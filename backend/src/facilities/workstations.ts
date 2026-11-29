@@ -92,6 +92,22 @@ export function createWorkstations({ db, events }: { db: Db; events: Events }) {
       return { items: rows.rows.map((r) => publicShape(r, includeFor(r.lab_id))), total: total.rows[0].n };
     },
 
+    async getById(id: string, principal: Principal): Promise<Result<Workstation, Failure>> {
+      if (principal.role === "ADMIN") return fail("FORBIDDEN", "your role cannot do this");
+      const row = (await db.query<Workstation & { qr_token: string }>("SELECT id, lab_id, pc_number, status, qr_token FROM workstations WHERE id = $1", [id])).rows[0];
+      if (!row) return fail("NOT_FOUND", "workstation not found");
+      let includeQr = principal.role === "CUSTODIAN";
+      if (principal.role === "INSTRUCTOR") {
+        const owns = await db.query(
+          `SELECT 1 FROM class_schedules cs JOIN semesters sem ON sem.id = cs.semester_id
+           WHERE cs.instructor_id = $1 AND cs.lab_id = $2 AND sem.is_active = TRUE LIMIT 1`,
+          [principal.id, row.lab_id],
+        );
+        includeQr = Boolean(owns.rowCount);
+      }
+      return ok(publicShape(row, includeQr));
+    },
+
     async create(who: Principal, input: { lab_id: string; pc_number: number }): Promise<Result<Workstation, Failure>> {
       const r = await createMany(who, { lab_id: input.lab_id, start: input.pc_number, count: 1 });
       return r.ok ? ok(r.value.items[0]) : r;

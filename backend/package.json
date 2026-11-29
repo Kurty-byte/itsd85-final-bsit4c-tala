@@ -8,7 +8,9 @@
     "build": "tsc",
     "start": "node dist/server.js",
     "typecheck": "tsc --noEmit && tsc -p tsconfig.test.json",
+    "lint": "oxlint --deny-warnings src test scripts",
     "test": "node --import tsx --test --test-concurrency=1 \"test/**/*.test.ts\"",
+    "test:coverage": "node -e \"import('node:fs').then(fs=>fs.mkdirSync('coverage',{recursive:true}))\" && node --import tsx --test --test-concurrency=1 --experimental-test-coverage --test-coverage-lines=60 --test-coverage-include=\"src/**/*.ts\" --test-coverage-exclude=\"src/seed*.ts\" --test-coverage-exclude=\"src/server.ts\" --test-reporter=spec --test-reporter-destination=stdout --test-reporter=lcov --test-reporter-destination=coverage/lcov.info \"test/**/*.test.ts\"",
     "migrate": "tsx --env-file-if-exists=../.env --env-file-if-exists=.env src/db/migrate.ts",
     "migrate:prod": "node dist/db/migrate.js",
     "db:seed": "tsx --env-file-if-exists=../.env --env-file-if-exists=.env src/seed.ts",
@@ -20,12 +22,17 @@
     "db:fresh": "npm run db:reset && npm run db:seed",
     "db:fresh:rich": "npm run db:reset && npm run db:seed:rich",
     "smoke:kiosk": "tsx --env-file-if-exists=../.env --env-file-if-exists=.env scripts/kiosk-smoke.ts",
+    "eval:t5": "tsx --env-file-if-exists=../.env --env-file-if-exists=.env scripts/eval-t5.ts",
+    "openapi:export": "tsx scripts/export-openapi.ts",
     "enroll:card": "tsx --env-file-if-exists=../.env --env-file-if-exists=.env scripts/enroll-card.ts"
   },
   "dependencies": {
     "@fastify/cors": "^11.4.3",
+    "@fastify/helmet": "^13.2.0",
     "@fastify/jwt": "^10.2.8",
     "@fastify/rate-limit": "^11.2.2",
+    "@fastify/swagger": "^9.9.5",
+    "@fastify/swagger-ui": "^6.1.5",
     "@fastify/websocket": "^11.3.7",
     "@node-rs/argon2": "^2.2.2",
     "@sinclair/typebox": "^0.34.52",
@@ -39,6 +46,7 @@
     "@types/node": "^26.6.6",
     "@types/pg": "^8.23.1",
     "@types/ws": "^8.18.2",
+    "oxlint": "^1.95.0",
     "tsx": "^4.23.15",
     "typescript": "^7.0.2"
   }

@@ -100,6 +100,8 @@ export const LoginPage: React.FC = () => {
                       id="current-password"
                       type={showNewPasswords ? 'text' : 'password'}
                       autoComplete="current-password"
+                      aria-invalid={Boolean(error)}
+                      aria-describedby={error ? 'set-password-error' : undefined}
                       value={currentPassword}
                       onChange={(e) => setCurrentPassword(e.target.value)}
                       className="text-base sm:text-sm text-ink placeholder:text-ink-muted"
@@ -124,6 +126,8 @@ export const LoginPage: React.FC = () => {
                     id="new-password"
                     type={showNewPasswords ? 'text' : 'password'}
                     autoComplete="new-password"
+                    aria-invalid={Boolean(error)}
+                    aria-describedby={error ? 'set-password-error' : undefined}
                     value={newPassword}
                     onChange={(e) => setNewPassword(e.target.value)}
                     className="w-full h-11 sm:h-9 px-3 text-base sm:text-sm bg-surface border-outline rounded-lg text-ink"
@@ -135,13 +139,15 @@ export const LoginPage: React.FC = () => {
                     id="confirm-password"
                     type={showNewPasswords ? 'text' : 'password'}
                     autoComplete="new-password"
+                    aria-invalid={Boolean(error)}
+                    aria-describedby={error ? 'set-password-error' : undefined}
                     value={confirmPassword}
                     onChange={(e) => setConfirmPassword(e.target.value)}
                     className="w-full h-11 sm:h-9 px-3 text-base sm:text-sm bg-surface border-outline rounded-lg text-ink"
                   />
                 </Field>
                 {error && (
-                  <Alert variant="destructive" className="py-2.5 px-3">
+                  <Alert id="set-password-error" variant="destructive" role="alert" className="py-2.5 px-3">
                     <AlertCircle className="size-4 shrink-0" />
                     <AlertDescription className="text-xs leading-relaxed">{error}</AlertDescription>
                   </Alert>
@@ -165,6 +171,8 @@ export const LoginPage: React.FC = () => {
                   className="w-full h-11 sm:h-9 px-3 text-base sm:text-sm bg-surface border-outline rounded-lg text-ink placeholder:text-ink-muted hover:border-ink-muted focus-visible:border-navy focus-visible:ring-2 focus-visible:ring-action/25"
                   type="email"
                   placeholder="name@university.edu"
+                  aria-invalid={Boolean(error)}
+                  aria-describedby={error ? 'login-error' : undefined}
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
                   autoComplete="email"
@@ -181,6 +189,8 @@ export const LoginPage: React.FC = () => {
                     className="text-base sm:text-sm text-ink placeholder:text-ink-muted"
                     type={showPassword ? 'text' : 'password'}
                     placeholder="Enter your password"
+                    aria-invalid={Boolean(error)}
+                    aria-describedby={error ? 'login-error' : undefined}
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
                     autoComplete="current-password"
@@ -201,7 +211,7 @@ export const LoginPage: React.FC = () => {
               </Field>
 
               {error && (
-                <Alert variant="destructive" className="py-2.5 px-3">
+                <Alert id="login-error" variant="destructive" role="alert" className="py-2.5 px-3">
                   <AlertCircle className="size-4 shrink-0" />
                   <AlertDescription className="text-xs leading-relaxed">{error}</AlertDescription>
                 </Alert>

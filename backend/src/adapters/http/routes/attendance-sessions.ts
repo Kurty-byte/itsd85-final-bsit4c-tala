@@ -4,8 +4,8 @@ import type { ExportRow } from "../../../attendance/index.js";
 import type { Role } from "../../../shared/principal.js";
 import { toCsv } from "../csv.js";
 import type { Services } from "../deps.js";
-import { respond, sendFailure } from "../errors.js";
-import { BulkIds, IdParams, IsoDate, Lat, Lng, OneOf, Order, Page, sortKeys, Uuid } from "../schemas.js";
+import { respond, respondCreated, sendFailure } from "../errors.js";
+import { BulkIds, IdParams, IsoDate, Lat, Lng, OneOf, Order, Page, resolvePagination, resolveSort, sortKeys, Uuid, withPageMeta } from "../schemas.js";
 
 const ListQuery = Type.Object({
   ...Page,
@@ -45,6 +45,7 @@ const ActionBody = Type.Object({
   qr_token: Type.Optional(Type.String({ minLength: 1, maxLength: 64 })),
   lat: Type.Optional(Lat),
   lng: Type.Optional(Lng),
+  accuracy_m: Type.Optional(Type.Number({ minimum: 0, maximum: 100_000 })),
   workstation_id: Type.Optional(Uuid),
   mark_previous_maintenance: Type.Optional(Type.Boolean()),
   review_status: Type.Optional(Type.Union([Type.Literal("APPROVED"), Type.Literal("REJECTED")])),
@@ -92,30 +93,41 @@ export const attendanceSessionRoutes: FastifyPluginAsync<{ services: Services }>
     "/api/v1/attendance-sessions",
     { preHandler: nonAdmin, schema: { querystring: ListQuery } },
     async (req, reply) => {
-      const { export: exportAs, limit, offset, ...filters } = req.query;
+      const { export: exportAs, page: _p, limit: _l, offset: _o, sort, order, ...filters } = req.query;
+      void _p;
+      void _l;
+      void _o;
+      const resolvedSort = resolveSort(sort, order);
       if (exportAs === "csv") {
-        const rows = await attendance.exportSessions(req.principal, filters);
+        const rows = await attendance.exportSessions(req.principal, { ...filters, ...resolvedSort });
         return reply
           .header("content-type", "text/csv; charset=utf-8")
           .header("content-disposition", 'attachment; filename="attendance.csv"')
           .send(toCsv(CSV_COLUMNS, rows));
       }
-      return attendance.listSessions(req.principal, { ...filters, limit, offset });
+      const { limit, offset } = resolvePagination(req.query);
+      return withPageMeta(await attendance.listSessions(req.principal, { ...filters, ...resolvedSort, limit, offset }), limit, offset);
     },
+  );
+
+  app.get<{ Params: Static<typeof IdParams> }>(
+    "/api/v1/attendance-sessions/:id",
+    { preHandler: nonAdmin, schema: { params: IdParams } },
+    async (req, reply) => respond(reply, await attendance.getSession(req.principal, req.params.id)),
   );
 
   app.post<{ Body: Static<typeof ManualCheckInBody> }>(
     "/api/v1/attendance-sessions/manual",
     { preHandler: app.requireRole("INSTRUCTOR", "CUSTODIAN"), schema: { body: ManualCheckInBody } },
     async (req, reply) =>
-      respond(
+      respondCreated(
         reply,
         await attendance.manualCheckIn(req.principal, {
           scheduleId: req.body.schedule_id,
           userId: req.body.user_id,
           workstationId: req.body.workstation_id,
         }),
-        201,
+        (v) => `/api/v1/attendance-sessions/${v.id}`,
       ),
   );
 
@@ -142,12 +154,12 @@ export const attendanceSessionRoutes: FastifyPluginAsync<{ services: Services }>
         case "claim_seat": {
           const m = missing("qr_token", "lat", "lng");
           if (m.length) return sendFailure(reply, { code: "BAD_REQUEST", message: `claim_seat needs ${m.join(", ")}` });
-          return respond(reply, await attendance.claimSeat(who, id, { qrToken: b.qr_token!, lat: b.lat!, lng: b.lng! }));
+          return respond(reply, await attendance.claimSeat(who, id, { qrToken: b.qr_token!, lat: b.lat!, lng: b.lng!, accuracyM: b.accuracy_m }));
         }
         case "remote_timeout": {
           const m = missing("lat", "lng");
           if (m.length) return sendFailure(reply, { code: "BAD_REQUEST", message: `remote_timeout needs ${m.join(", ")}` });
-          return respond(reply, await attendance.remoteTimeout(who, id, { lat: b.lat!, lng: b.lng! }));
+          return respond(reply, await attendance.remoteTimeout(who, id, { lat: b.lat!, lng: b.lng!, accuracyM: b.accuracy_m }));
         }
         case "instructor_review":
           if (!b.review_status) return sendFailure(reply, { code: "BAD_REQUEST", message: "instructor_review needs review_status" });

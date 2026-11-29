@@ -9,9 +9,6 @@ services:
       POSTGRES_USER: tala
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
       POSTGRES_DB: tala
-    ports:
-      # Loopback only: for running the backend and its tests from the host (npm run dev / npm test).
-      - "127.0.0.1:5432:5432"
     volumes:
       - pgdata:/var/lib/postgresql/data
     healthcheck:
@@ -24,6 +21,7 @@ services:
     image: eclipse-mosquitto:2
     container_name: mosquitto
     restart: unless-stopped
+    # Exposed on LAN for physical ESP32 RFID kiosks; never exposed publicly through Cloudflare Tunnel.
     ports:
       - "1883:1883"
     volumes:
@@ -49,15 +47,40 @@ services:
       RFID_HMAC_SECRET: ${RFID_HMAC_SECRET:?set RFID_HMAC_SECRET in .env}
       KIOSK_SECRET: ${KIOSK_SECRET:?set KIOSK_SECRET in .env}
       LAB_TZ: ${LAB_TZ:-Asia/Manila}
+      APP_VERSION: ${APP_VERSION:-${GIT_SHA:-dev}}
       GIT_SHA: ${GIT_SHA:-dev}
-      CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:5173}
+      CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:8080,http://localhost:5173}
       BACKUP_ENCRYPTION_KEY: ${BACKUP_ENCRYPTION_KEY:?set BACKUP_ENCRYPTION_KEY in .env (openssl rand -hex 32)}
       BACKUP_DIR: /app/backups
-    ports:
-      - "3000:3000"
     volumes:
       # Encrypted dumps land on the host (named volumes live inside the Docker VM). Create it first: mkdir -p backups
-      - ./backups:/app/backups
+      - ${BACKUP_HOST_DIR:-./backups}:/app/backups
+
+  web:
+    build: ./frontend
+    container_name: tala-web
+    restart: unless-stopped
+
+  proxy:
+    image: caddy:2-alpine
+    container_name: tala-proxy
+    restart: unless-stopped
+    ports:
+      - "8080:80"
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+    depends_on:
+      - backend
+      - web
+
+  tunnel:
+    image: cloudflare/cloudflared:latest
+    container_name: tala-tunnel
+    profiles: ["tunnel"]
+    restart: unless-stopped
+    command: tunnel --no-autoupdate run --token ${TUNNEL_TOKEN:?set TUNNEL_TOKEN in .env}
+    depends_on:
+      - proxy
 
 volumes:
   pgdata:

@@ -1,8 +1,8 @@
 import type { FastifyPluginAsync } from "fastify";
 import { Type, type Static } from "@sinclair/typebox";
 import type { Services } from "../deps.js";
-import { respond, sendFailure } from "../errors.js";
-import { IdParams, Page, Uuid } from "../schemas.js";
+import { respond, respondCreated, sendFailure } from "../errors.js";
+import { IdParams, Page, resolvePagination, Uuid, withPageMeta } from "../schemas.js";
 
 const PcNumber = Type.Integer({ minimum: 1, maximum: 9999 });
 const ListQuery = Type.Object({
@@ -29,16 +29,25 @@ export const workstationRoutes: FastifyPluginAsync<{ services: Services }> = asy
   app.get<{ Querystring: Static<typeof ListQuery> }>(
     "/api/v1/workstations",
     { preHandler: app.requireRole("STUDENT", "INSTRUCTOR", "CUSTODIAN"), schema: { querystring: ListQuery } },
-    (req) => facilities.workstations.list({ ...req.query, principal: req.principal }),
+    async (req) => {
+      const { limit, offset } = resolvePagination(req.query);
+      return withPageMeta(await facilities.workstations.list({ ...req.query, limit, offset, principal: req.principal }), limit, offset);
+    },
+  );
+
+  app.get<{ Params: Static<typeof IdParams> }>(
+    "/api/v1/workstations/:id",
+    { preHandler: app.requireRole("STUDENT", "INSTRUCTOR", "CUSTODIAN"), schema: { params: IdParams } },
+    async (req, reply) => respond(reply, await facilities.workstations.getById(req.params.id, req.principal)),
   );
 
   app.post<{ Body: Static<typeof CreateBody> }>("/api/v1/workstations", { ...custodian, schema: { body: CreateBody } }, async (req, reply) =>
-    respond(reply, await facilities.workstations.create(req.principal, req.body), 201),
+    respondCreated(reply, await facilities.workstations.create(req.principal, req.body), (v) => `/api/v1/workstations/${v.id}`),
   );
 
   app.post<{ Body: Static<typeof BatchBody> }>("/api/v1/workstations/batch", { ...custodian, schema: { body: BatchBody } }, async (req, reply) => {
     if (req.body.start + req.body.count - 1 > 9999) return sendFailure(reply, { code: "VALIDATION_ERROR", message: "the last PC number would be above 9999" });
-    return respond(reply, await facilities.workstations.createMany(req.principal, req.body), 201);
+    return respondCreated(reply, await facilities.workstations.createMany(req.principal, req.body), () => "/api/v1/workstations");
   });
 
   app.patch<{ Params: Static<typeof IdParams>; Body: Static<typeof PatchBody> }>(

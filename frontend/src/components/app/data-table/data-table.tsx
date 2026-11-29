@@ -200,7 +200,7 @@ export function DataTable<T>({
           </Button>
         )}
       </div>
-      <div className="flex items-center gap-2 self-start sm:self-auto">
+      <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto">
         {toolbarExtra}
         <ViewOptions table={table} />
       </div>

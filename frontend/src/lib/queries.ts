@@ -265,10 +265,20 @@ function useInvalidating<V, R>(fn: (v: V) => Promise<R>, ...invalidate: (readonl
 const patchSession = (id: string, body: object) => api<SessionView>('PATCH', `/api/v1/attendance-sessions/${id}`, body);
 
 export const useClaimSeat = () =>
-  useInvalidating((v: { id: string; qr_token: string; lat: number; lng: number }) => patchSession(v.id, { action: 'claim_seat', qr_token: v.qr_token, lat: v.lat, lng: v.lng }), keys.sessions, keys.workstations);
+  useInvalidating(
+    (v: { id: string; qr_token: string; lat: number; lng: number; accuracy_m?: number }) =>
+      patchSession(v.id, { action: 'claim_seat', qr_token: v.qr_token, lat: v.lat, lng: v.lng, ...(v.accuracy_m !== undefined ? { accuracy_m: v.accuracy_m } : {}) }),
+    keys.sessions,
+    keys.workstations,
+  );
 
 export const useRemoteTimeout = () =>
-  useInvalidating((v: { id: string; lat: number; lng: number }) => patchSession(v.id, { action: 'remote_timeout', lat: v.lat, lng: v.lng }), keys.sessions, keys.workstations);
+  useInvalidating(
+    (v: { id: string; lat: number; lng: number; accuracy_m?: number }) =>
+      patchSession(v.id, { action: 'remote_timeout', lat: v.lat, lng: v.lng, ...(v.accuracy_m !== undefined ? { accuracy_m: v.accuracy_m } : {}) }),
+    keys.sessions,
+    keys.workstations,
+  );
 
 export const useReviewSession = () =>
   useInvalidating((v: { id: string; review_status: 'APPROVED' | 'REJECTED' }) => patchSession(v.id, { action: 'instructor_review', review_status: v.review_status }), keys.sessions, keys.absences);

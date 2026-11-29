@@ -1,8 +1,8 @@
 import type { FastifyPluginAsync } from "fastify";
 import { Type, type Static } from "@sinclair/typebox";
 import type { Services } from "../deps.js";
-import { respond, sendFailure } from "../errors.js";
-import { BulkIds, IdParams, IsoDate, Order, Page, sortKeys, Time, Uuid } from "../schemas.js";
+import { respond, respondCreated, sendFailure } from "../errors.js";
+import { BulkIds, IdParams, IsoDate, Order, Page, resolvePagination, resolveSort, sortKeys, Time, Uuid, withPageMeta } from "../schemas.js";
 
 const SemesterFilter = Type.Union([Uuid, Type.Literal("all")]);
 const ListQuery = Type.Object({ ...Page, lab_id: Type.Optional(Uuid), instructor_id: Type.Optional(Uuid), semester_id: Type.Optional(SemesterFilter), day_of_week: Type.Optional(Type.Array(Type.Integer({ minimum: 0, maximum: 6 }))), sort: sortKeys("day", "subject", "instructor"), order: Order, current: Type.Optional(Type.Boolean()), upcoming: Type.Optional(Type.Boolean()) });
@@ -29,11 +29,22 @@ export const classScheduleRoutes: FastifyPluginAsync<{ services: Services }> = a
   // Instructors list only their own classes (My Classes); custodians list all.
   // `current` / `upcoming` feed the live seat map: the server decides "now" in LAB_TZ, never the browser.
   app.get<{ Querystring: Static<typeof ListQuery> }>("/api/v1/class-schedules", { ...staff, schema: { querystring: ListQuery } }, async (req, reply) => {
-    const { current, upcoming, ...filters } = req.query;
+    const { current, upcoming, page: _p, sort, order, ...filters } = req.query;
+    void _p;
     if (current && upcoming) return reply.code(400).send({ error: { code: "BAD_REQUEST", message: "current and upcoming are exclusive" } });
     if (current || upcoming) return attendance.classesForLiveMap(req.principal, current ? "current" : "upcoming");
-    return schedules.list({ ...filters, ...(req.principal.role === "INSTRUCTOR" ? { instructor_id: req.principal.id } : {}) });
+    const { limit, offset } = resolvePagination(req.query);
+    const resolvedSort = resolveSort(sort, order);
+    return withPageMeta(
+      await schedules.list({ ...filters, ...resolvedSort, limit, offset, ...(req.principal.role === "INSTRUCTOR" ? { instructor_id: req.principal.id } : {}) }),
+      limit,
+      offset,
+    );
   });
+
+  app.get<{ Params: Static<typeof IdParams> }>("/api/v1/class-schedules/:id", { ...staff, schema: { params: IdParams } }, async (req, reply) =>
+    respond(reply, await schedules.getById(req.params.id, req.principal)),
+  );
 
   app.post<{ Body: Static<typeof BulkBody> }>("/api/v1/class-schedules/bulk", { ...custodian, schema: { body: BulkBody } }, async (req, reply) => {
     const r = await schedules.bulkRemove(req.principal, req.body.ids);
@@ -41,7 +52,7 @@ export const classScheduleRoutes: FastifyPluginAsync<{ services: Services }> = a
   });
 
   app.post<{ Body: Static<typeof CreateBody> }>("/api/v1/class-schedules", { ...custodian, schema: { body: CreateBody } }, async (req, reply) =>
-    respond(reply, await schedules.create(req.principal, req.body), 201),
+    respondCreated(reply, await schedules.create(req.principal, req.body), (v) => `/api/v1/class-schedules/${v.id}`),
   );
   app.patch<{ Params: Static<typeof IdParams>; Body: Static<typeof Body> }>(
     "/api/v1/class-schedules/:id",

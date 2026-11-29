@@ -141,6 +141,13 @@ export function createSchedules(db: Db) {
   return {
     get,
 
+    async getById(id: string, who: Principal): Promise<Result<Schedule, Failure>> {
+      const s = await get(id);
+      if (!s) return fail("NOT_FOUND", "schedule not found");
+      if (who.role === "INSTRUCTOR" && s.instructor_id !== who.id) return fail("FORBIDDEN", "not your class");
+      return ok(s);
+    },
+
     async list(f: { lab_id?: string; instructor_id?: string; semester_id?: string; day_of_week?: number[]; sort?: string; order?: "asc" | "desc"; limit: number; offset: number }) {
       const where: string[] = [];
       const params: unknown[] = [];

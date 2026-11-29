@@ -12,7 +12,7 @@ import { needsPreMigrationBackup } from "../../src/db/migrate.js";
 import { fakeClock } from "../helpers/clock.js";
 import { closeDb, dbSkip, resetDb, testDb } from "../helpers/db.js";
 import { pgBinDir, pgToolsSkip } from "../helpers/pg-tools.js";
-import { at, config, makeWorld, type World } from "../helpers/world.js";
+import { at, config, makeWorld } from "../helpers/world.js";
 
 const MIGRATIONS = fileURLToPath(new URL("../../migrations", import.meta.url));
 
@@ -46,7 +46,6 @@ describe("pre-migration check", { skip: dbSkip }, () => {
 
 describe("backup and restore against real PostgreSQL", { skip: dbSkip || pgToolsSkip }, () => {
   let db: pg.Pool;
-  let w: World;
   let dir: string;
   let backups: Backups;
   const key = randomBytes(32);
@@ -55,7 +54,7 @@ describe("backup and restore against real PostgreSQL", { skip: dbSkip || pgTools
   before(async () => (db = await testDb()));
   beforeEach(async () => {
     await resetDb(db);
-    w = await makeWorld(db);
+    await makeWorld(db);
     dir = await mkdtemp(path.join(tmpdir(), "tala-bk-"));
     backups = createBackups({ db, databaseUrl: process.env.TEST_DATABASE_URL!, dir, key, labTz: "Asia/Manila", clock, pgBinDir });
   });

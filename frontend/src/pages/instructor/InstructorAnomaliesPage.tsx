@@ -49,7 +49,7 @@ export const InstructorAnomaliesPage: React.FC = () => {
     <div className="space-y-6 max-w-7xl mx-auto font-sans">
       <PageHeader
         title="Anomaly Review Queue"
-        description="Unverified exits waiting for your decision. Approve to keep the recorded result, reject to mark the student absent (FR-07)."
+        description="Automatically flagged unverified exits awaiting human confirmation. No penalty is applied until you decide: approve to keep the recorded result, or reject to mark the student absent (FR-07)."
         badge={
           total > 0 ? (
             <span className="px-2 py-0.5 rounded-full font-mono text-xs font-semibold bg-status-red-bg text-status-red-text border border-status-red-dot/30 animate-pulse">

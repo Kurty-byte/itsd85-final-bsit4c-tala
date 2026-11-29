@@ -1,6 +1,6 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { AlertCircle } from 'lucide-react';
-import { errorMessage } from '@/lib/api';
+import { errorMessage, fieldErrorMap } from '@/lib/api';
 import { useCreateRoomUseRequest, useRoomUseOptions } from '@/lib/queries';
 import type { Role } from '@/types/api';
 import { Modal } from './modal';
@@ -45,6 +45,8 @@ export const RoomUseRequestModal: React.FC<Props> = ({ open, onClose, role }) =>
     setStartTime('13:00');
     setEndTime('15:00');
     setPurpose('');
+    setApiError(null);
+    setFieldErrors({});
     onClose();
   };
   const guard = useDiscardGuard(dirty, discard);
@@ -58,23 +60,16 @@ export const RoomUseRequestModal: React.FC<Props> = ({ open, onClose, role }) =>
     [options.data?.instructors],
   );
 
-  useEffect(() => {
-    if (!open) return;
-    setApiError(null);
-    setFieldErrors({});
-    if (!labId && labItems.length) setLabId(labItems[0].value);
-    if (role === 'STUDENT' && !endorserId && instructorItems.length) {
-      setEndorserId(instructorItems[0].value);
-    }
-  }, [open, labItems, instructorItems, labId, endorserId, role]);
+  const selectedLabId = labId || labItems[0]?.value || '';
+  const selectedEndorserId = endorserId || instructorItems[0]?.value || '';
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     setApiError(null);
 
     const nextErrors: typeof fieldErrors = {};
-    if (!labId) nextErrors.lab = 'Please select a laboratory.';
-    if (role === 'STUDENT' && !endorserId) nextErrors.endorser = 'Please select an endorsing instructor.';
+    if (!selectedLabId) nextErrors.lab = 'Please select a laboratory.';
+    if (role === 'STUDENT' && !selectedEndorserId) nextErrors.endorser = 'Please select an endorsing instructor.';
     if (endTime <= startTime) nextErrors.time = 'End time must be after start time.';
     if (!purpose.trim()) nextErrors.purpose = 'Please enter a purpose for using the room.';
 
@@ -86,20 +81,33 @@ export const RoomUseRequestModal: React.FC<Props> = ({ open, onClose, role }) =>
 
     create.mutate(
       {
-        lab_id: labId,
+        lab_id: selectedLabId,
         request_date: requestDate,
         start_time: startTime,
         end_time: endTime,
         purpose: purpose.trim(),
-        endorser_id: role === 'STUDENT' ? endorserId : null,
+        endorser_id: role === 'STUDENT' ? selectedEndorserId : null,
       },
       {
         onSuccess: () => {
           toast.success(role === 'STUDENT' ? 'Request sent for instructor endorsement' : 'Request sent for custodian approval');
           setPurpose('');
+          setApiError(null);
+          setFieldErrors({});
           onClose();
         },
-        onError: (err) => setApiError(errorMessage(err)),
+        onError: (err) => {
+          const map = fieldErrorMap(err);
+          if (Object.keys(map).length > 0) {
+            setFieldErrors({
+              lab: map.lab_id,
+              endorser: map.endorser_id,
+              time: map.start_time ?? map.end_time,
+              purpose: map.purpose,
+            });
+          }
+          setApiError(errorMessage(err));
+        },
       },
     );
   };
@@ -119,7 +127,7 @@ export const RoomUseRequestModal: React.FC<Props> = ({ open, onClose, role }) =>
       {guard.dialog}
       <form onSubmit={handleSubmit} className="space-y-3.5" noValidate>
         {apiError && (
-          <Alert variant="destructive" className="py-2.5 px-3">
+          <Alert variant="destructive" role="alert" className="py-2.5 px-3">
             <AlertCircle className="size-4 shrink-0" />
             <AlertDescription className="text-xs">{apiError}</AlertDescription>
           </Alert>
@@ -127,8 +135,8 @@ export const RoomUseRequestModal: React.FC<Props> = ({ open, onClose, role }) =>
 
         <Field className="gap-1">
           <FieldLabel htmlFor="rur-lab" className="text-xs font-medium text-ink-secondary">Laboratory</FieldLabel>
-          <Select value={labId} items={labItems} onValueChange={(v) => { if (v) setLabId(v); }}>
-            <SelectTrigger id="rur-lab" className="w-full h-9 text-xs bg-surface border-outline">
+          <Select value={selectedLabId} items={labItems} onValueChange={(v) => { if (v) setLabId(v); }}>
+            <SelectTrigger id="rur-lab" aria-invalid={Boolean(fieldErrors.lab)} aria-describedby={fieldErrors.lab ? 'rur-lab-error' : undefined} className="w-full h-9 text-xs bg-surface border-outline">
               <SelectValue placeholder="Select laboratory" />
             </SelectTrigger>
             <SelectContent>
@@ -139,14 +147,14 @@ export const RoomUseRequestModal: React.FC<Props> = ({ open, onClose, role }) =>
               </SelectGroup>
             </SelectContent>
           </Select>
-          {fieldErrors.lab && <FieldError>{fieldErrors.lab}</FieldError>}
+          {fieldErrors.lab && <FieldError id="rur-lab-error">{fieldErrors.lab}</FieldError>}
         </Field>
 
         {role === 'STUDENT' && (
           <Field className="gap-1">
             <FieldLabel htmlFor="rur-endorser" className="text-xs font-medium text-ink-secondary">Endorsing Instructor</FieldLabel>
-            <Select value={endorserId} items={instructorItems} onValueChange={(v) => { if (v) setEndorserId(v); }}>
-              <SelectTrigger id="rur-endorser" className="w-full h-9 text-xs bg-surface border-outline">
+            <Select value={selectedEndorserId} items={instructorItems} onValueChange={(v) => { if (v) setEndorserId(v); }}>
+              <SelectTrigger id="rur-endorser" aria-invalid={Boolean(fieldErrors.endorser)} aria-describedby={fieldErrors.endorser ? 'rur-endorser-error' : undefined} className="w-full h-9 text-xs bg-surface border-outline">
                 <SelectValue placeholder="Select instructor" />
               </SelectTrigger>
               <SelectContent>
@@ -157,7 +165,7 @@ export const RoomUseRequestModal: React.FC<Props> = ({ open, onClose, role }) =>
                 </SelectGroup>
               </SelectContent>
             </Select>
-            {fieldErrors.endorser && <FieldError>{fieldErrors.endorser}</FieldError>}
+            {fieldErrors.endorser && <FieldError id="rur-endorser-error">{fieldErrors.endorser}</FieldError>}
           </Field>
         )}
 
@@ -170,14 +178,14 @@ export const RoomUseRequestModal: React.FC<Props> = ({ open, onClose, role }) =>
           <div className="grid grid-cols-2 gap-3">
             <Field className="gap-1">
               <FieldLabel htmlFor="rur-start" className="text-xs font-medium text-ink-secondary">Start Time</FieldLabel>
-              <Input id="rur-start" type="time" value={startTime} onChange={(e) => setStartTime(e.target.value)} className="h-9 text-xs" required />
+              <Input id="rur-start" type="time" aria-invalid={Boolean(fieldErrors.time)} aria-describedby={fieldErrors.time ? 'rur-time-error' : undefined} value={startTime} onChange={(e) => setStartTime(e.target.value)} className="h-9 text-xs" required />
             </Field>
             <Field className="gap-1">
               <FieldLabel htmlFor="rur-end" className="text-xs font-medium text-ink-secondary">End Time</FieldLabel>
-              <Input id="rur-end" type="time" value={endTime} onChange={(e) => setEndTime(e.target.value)} className="h-9 text-xs" required />
+              <Input id="rur-end" type="time" aria-invalid={Boolean(fieldErrors.time)} aria-describedby={fieldErrors.time ? 'rur-time-error' : undefined} value={endTime} onChange={(e) => setEndTime(e.target.value)} className="h-9 text-xs" required />
             </Field>
           </div>
-          {fieldErrors.time && <FieldError>{fieldErrors.time}</FieldError>}
+          {fieldErrors.time && <FieldError id="rur-time-error">{fieldErrors.time}</FieldError>}
         </div>
 
         <Field className="gap-1">
@@ -186,13 +194,15 @@ export const RoomUseRequestModal: React.FC<Props> = ({ open, onClose, role }) =>
             id="rur-purpose"
             rows={3}
             maxLength={1000}
+            aria-invalid={Boolean(fieldErrors.purpose)}
+            aria-describedby={fieldErrors.purpose ? 'rur-purpose-error' : undefined}
             value={purpose}
             onChange={(e) => setPurpose(e.target.value)}
             placeholder="Describe the activity (e.g., Capstone dry run, makeup lab work)..."
             className="text-xs"
             required
           />
-          {fieldErrors.purpose && <FieldError>{fieldErrors.purpose}</FieldError>}
+          {fieldErrors.purpose && <FieldError id="rur-purpose-error">{fieldErrors.purpose}</FieldError>}
         </Field>
 
         <div className="flex justify-end gap-2 pt-2">

@@ -50,6 +50,22 @@ export async function listSessions(deps: AttendanceDeps, who: Principal, f: Sess
   return { items: items.rows, total: total.rows[0].n };
 }
 
+export async function getSession(deps: AttendanceDeps, who: Principal, id: string): Promise<Result<SessionView, Failure>> {
+  if (who.role === "ADMIN") return fail("FORBIDDEN", "your role cannot do this");
+  const row = (
+    await deps.db.query<SessionView & { instructor_id: string }>(
+      `SELECT v.*, cs.instructor_id FROM (${SESSION_VIEW}) v JOIN class_schedules cs ON cs.id = v.schedule_id WHERE v.id = $2`,
+      [deps.labTz, id],
+    )
+  ).rows[0];
+  if (!row) return fail("NOT_FOUND", "session not found");
+  if (who.role === "STUDENT" && row.user_id !== who.id) return fail("FORBIDDEN", "not your session");
+  if (who.role === "INSTRUCTOR" && row.instructor_id !== who.id) return fail("FORBIDDEN", "not your class");
+  const { instructor_id: _, ...view } = row;
+  void _;
+  return ok(view);
+}
+
 export interface ExportRow {
   student_id: string | null;
   full_name: string;

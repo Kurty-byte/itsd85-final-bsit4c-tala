@@ -2,7 +2,8 @@ import type { FastifyPluginAsync } from "fastify";
 import { Type, type Static } from "@sinclair/typebox";
 import type { RoomRequestStatus } from "../../../facilities/types.js";
 import type { Services } from "../deps.js";
-import { respond } from "../errors.js";
+import { respond, respondCreated } from "../errors.js";
+import { resolvePagination, withPageMeta } from "../schemas.js";
 
 const StatusEnum = Type.Union([
   Type.Literal("PENDING_ENDORSEMENT"),
@@ -18,6 +19,7 @@ const ListQuery = Type.Object({
   from: Type.Optional(Type.String({ pattern: "^\\d{4}-\\d{2}-\\d{2}$" })),
   to: Type.Optional(Type.String({ pattern: "^\\d{4}-\\d{2}-\\d{2}$" })),
   mine: Type.Optional(Type.Boolean()),
+  page: Type.Optional(Type.Integer({ minimum: 1 })),
   limit: Type.Optional(Type.Integer({ minimum: 1, maximum: 200 })),
   offset: Type.Optional(Type.Integer({ minimum: 0 })),
 });
@@ -56,16 +58,21 @@ export const roomUseRequestRoutes: FastifyPluginAsync<{ services: Services }> = 
     { ...anyUser, schema: { querystring: ListQuery } },
     async (req) => {
       const q = req.query;
+      const { limit, offset } = resolvePagination(q);
       const statuses = q.status === undefined ? undefined : ((Array.isArray(q.status) ? q.status : [q.status]) as RoomRequestStatus[]);
-      return facilities.roomRequests.list(req.principal, {
-        statuses,
-        lab_id: q.lab_id,
-        from: q.from,
-        to: q.to,
-        mine: q.mine,
-        limit: q.limit,
-        offset: q.offset,
-      });
+      return withPageMeta(
+        await facilities.roomRequests.list(req.principal, {
+          statuses,
+          lab_id: q.lab_id,
+          from: q.from,
+          to: q.to,
+          mine: q.mine,
+          limit,
+          offset,
+        }),
+        limit,
+        offset,
+      );
     },
   );
 
@@ -78,7 +85,7 @@ export const roomUseRequestRoutes: FastifyPluginAsync<{ services: Services }> = 
   app.post<{ Body: Static<typeof CreateBody> }>(
     "/api/v1/room-use-requests",
     { ...requester, schema: { body: CreateBody } },
-    async (req, reply) => respond(reply, await facilities.roomRequests.create(req.principal, req.body), 201),
+    async (req, reply) => respondCreated(reply, await facilities.roomRequests.create(req.principal, req.body), (v) => `/api/v1/room-use-requests/${v.id}`),
   );
 
   app.post<{ Params: Static<typeof IdParams>; Body: Static<typeof EndorseBody> }>(

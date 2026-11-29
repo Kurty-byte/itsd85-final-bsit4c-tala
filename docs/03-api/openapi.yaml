@@ -1,0 +1,6686 @@
+openapi: 3.0.3
+info:
+  title: Tala REST API
+  version: dev
+  description: "IoT-Enabled RFID Laboratory Attendance, Workstation Seat-Mapping,
+    and Attendance Enforcement System. All dates are returned in ISO 8601 UTC;
+    errors use a consistent `{ error: { code, message, details? } }` JSON
+    envelope."
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: JWT issued by POST /api/v1/auth/login (HS256, 12h TTL).
+    kioskSecret:
+      type: apiKey
+      in: header
+      name: X-Kiosk-Secret
+      description: Shared secret for ESP32 kiosk LAN telemetry uploads.
+  schemas: {}
+paths:
+  /api/health:
+    get:
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+              example:
+                status: ok
+                version: a1b2c3d
+                commit: a1b2c3d
+                db: up
+        "503":
+          description: Service degraded (database unreachable)
+          content:
+            application/json:
+              schema:
+                type: object
+              example:
+                status: degraded
+                version: dev
+                commit: dev
+                db: down
+      tags:
+        - Health
+      summary: Service and database health check
+      description: "**Required role:** Public"
+      security: []
+  /api/v1/auth/login:
+    post:
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - email
+                - password
+              properties:
+                email:
+                  minLength: 3
+                  maxLength: 255
+                  type: string
+                password:
+                  minLength: 1
+                  maxLength: 200
+                  type: string
+            example:
+              email: instructor@tala.test
+              password: password123
+      responses:
+        "201":
+          description: Created (includes Location header)
+          content:
+            application/json:
+              schema:
+                type: object
+              example:
+                token: eyJhbGciOiJIUzI1NiIs...
+                user:
+                  id: uuid
+                  full_name: Prof. Gil
+                  email: instructor@tala.test
+                  role: INSTRUCTOR
+        "400":
+          description: Invalid input / schema validation failed
+          content:
+            application/json:
+              schema:
+                type: object
+              example: &a3
+                error:
+                  code: VALIDATION_ERROR
+                  message: body/email must match format "email"
+                  details:
+                    - field: email
+                      message: must match format "email"
+        "401":
+          description: Missing, invalid, or expired credentials
+          content:
+            application/json:
+              schema:
+                type: object
+              example: &a1
+                error:
+                  code: UNAUTHENTICATED
+                  message: missing, invalid or expired token
+        "429":
+          description: Rate limit exceeded
+          content:
+            application/json:
+              schema:
+                type: object
+              example:
+                error:
+                  code: RATE_LIMITED
+                  message: Rate limit exceeded, retry in 1 minute
+        "500":
+          description: Unexpected server error
+          content:
+            application/json:
+              schema:
+                type: object
+              example: &a2
+                error:
+                  code: INTERNAL
+                  message: internal server error
+      tags:
+        - Auth
+      summary: "Authenticate with university email and password (rate-limited: 10/min)"
+      description: "**Required role:** Public"
+      security: []
+  /api/v1/auth/me:
+    get:
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+              example:
+                id: uuid
+                full_name: Ana Reyes
+                email: student1@tala.test
+                role: STUDENT
+                must_change_password: false
+        "401":
+          description: Missing, invalid, or expired credentials
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a1
+        "500":
+          description: Unexpected server error
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a2
+      tags:
+        - Auth
+      summary: Return the authenticated user's profile
+      description: "**Required role:** STUDENT, INSTRUCTOR, CUSTODIAN, ADMIN"
+      security:
+        - bearerAuth: []
+  /api/v1/auth/change-password:
+    post:
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - current_password
+                - new_password
+              properties:
+                current_password:
+                  minLength: 1
+                  maxLength: 200
+                  type: string
+                new_password:
+                  minLength: 8
+                  maxLength: 200
+                  type: string
+            example:
+              current_password: temp-password
+              new_password: NewSecurePassword1
+      responses:
+        "204":
+          description: Success (No Content)
+        "400":
+          description: Invalid input / schema validation failed
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a3
+        "401":
+          description: Missing, invalid, or expired credentials
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a1
+        "422":
+          description: Business-rule validation failed
+          content:
+            application/json:
+              schema:
+                type: object
+              example: &a5
+                error:
+                  code: OUT_OF_GEOFENCE
+                  message: you are too far from the laboratory
+                  distance_m: 84.5
+        "500":
+          description: Unexpected server error
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a2
+      tags:
+        - Auth
+      summary: Change current or temporary password
+      description: "**Required role:** STUDENT, INSTRUCTOR, CUSTODIAN, ADMIN"
+      security:
+        - bearerAuth: []
+  /api/v1/students:
+    get:
+      parameters:
+        - schema:
+            minimum: 1
+            type: integer
+          in: query
+          name: page
+          required: false
+        - schema:
+            minimum: 1
+            maximum: 200
+            default: 50
+            type: integer
+          in: query
+          name: limit
+          required: true
+        - schema:
+            minimum: 0
+            default: 0
+            type: integer
+          in: query
+          name: offset
+          required: true
+        - schema:
+            maxLength: 100
+            type: string
+          in: query
+          name: q
+          required: false
+        - schema:
+            format: uuid
+            type: string
+          in: query
+          name: section_id
+          required: false
+        - schema:
+            maxLength: 4000
+            type: string
+          in: query
+          name: student_ids
+          required: false
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+              example:
+                items: []
+                total: 0
+                data: []
+                meta:
+                  page: 1
+                  limit: 50
+                  total: 0
+                  total_pages: 0
+        "400":
+          description: Invalid input / schema validation failed
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a3
+        "401":
+          description: Missing, invalid, or expired credentials
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a1
+        "403":
+          description: Authenticated user lacks required role or ownership
+          content:
+            application/json:
+              schema:
+                type: object
+              example: &a4
+                error:
+                  code: FORBIDDEN
+                  message: your role cannot do this
+        "500":
+          description: Unexpected server error
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a2
+      tags:
+        - Users & Students
+      summary: Search active student directory (paginated)
+      description: "**Required role:** INSTRUCTOR, CUSTODIAN"
+      security:
+        - bearerAuth: []
+  /api/v1/students/resolve:
+    post:
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                csv:
+                  minLength: 1
+                  maxLength: 1048576
+                  type: string
+                identifiers:
+                  minItems: 1
+                  maxItems: 500
+                  type: array
+                  items:
+                    minLength: 1
+                    maxLength: 255
+                    type: string
+            example:
+              identifiers:
+                - 2024-0001
+                - student1@tala.test
+      responses:
+        "201":
+          description: Created (includes Location header)
+          content:
+            application/json:
+              schema:
+                type: object
+              example:
+                matched: []
+                skipped_inactive: []
+                failed_not_found: []
+        "400":
+          description: Invalid input / schema validation failed
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a3
+        "401":
+          description: Missing, invalid, or expired credentials
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a1
+        "403":
+          description: Authenticated user lacks required role or ownership
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a4
+        "500":
+          description: Unexpected server error
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a2
+      tags:
+        - Users & Students
+      summary: Resolve student IDs, emails, or CSV rows to active student accounts
+      description: "**Required role:** INSTRUCTOR, CUSTODIAN"
+      security:
+        - bearerAuth: []
+  /api/v1/users:
+    get:
+      parameters:
+        - schema:
+            minimum: 1
+            type: integer
+          in: query
+          name: page
+          required: false
+        - schema:
+            minimum: 1
+            maximum: 200
+            default: 50
+            type: integer
+          in: query
+          name: limit
+          required: true
+        - schema:
+            minimum: 0
+            default: 0
+            type: integer
+          in: query
+          name: offset
+          required: true
+        - schema:
+            anyOf:
+              - type: string
+                enum:
+                  - STUDENT
+              - type: string
+                enum:
+                  - INSTRUCTOR
+              - type: string
+                enum:
+                  - CUSTODIAN
+              - type: string
+                enum:
+                  - ADMIN
+          in: query
+          name: role
+          required: false
+        - schema:
+            maxLength: 100
+            type: string
+          in: query
+          name: q
+          required: false
+        - schema:
+            type: boolean
+          in: query
+          name: is_active
+          required: false
+        - schema:
+            type: boolean
+          in: query
+          name: has_rfid
+          required: false
+        - schema:
+            format: uuid
+            type: string
+          in: query
+          name: section_id
+          required: false
+        - schema:
+            type: string
+            enum:
+              - full_name
+              - email
+              - student_id
+              - is_active
+              - -full_name
+              - -email
+              - -student_id
+              - -is_active
+          in: query
+          name: sort
+          required: false
+        - schema:
+            anyOf:
+              - type: string
+                enum:
+                  - asc
+              - type: string
+                enum:
+                  - desc
+          in: query
+          name: order
+          required: false
+        - schema:
+            maxLength: 4000
+            type: string
+          in: query
+          name: student_ids
+          required: false
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+              example:
+                items: []
+                total: 0
+                data: []
+                meta:
+                  page: 1
+                  limit: 50
+                  total: 0
+                  total_pages: 0
+        "400":
+          description: Invalid input / schema validation failed
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a3
+        "401":
+          description: Missing, invalid, or expired credentials
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a1
+        "403":
+          description: Authenticated user lacks required role or ownership
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a4
+        "500":
+          description: Unexpected server error
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a2
+      tags:
+        - Users & Students
+      summary: List role-scoped users with search, filters, sorting, and pagination
+      description: "**Required role:** CUSTODIAN (students/instructors), ADMIN
+        (admins/custodians)"
+      security:
+        - bearerAuth: []
+    post:
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - f_name
+                - l_name
+                - email
+                - role
+              properties:
+                f_name:
+                  minLength: 1
+                  maxLength: 80
+                  type: string
+                m_name:
+                  maxLength: 80
+                  type: string
+                  nullable: true
+                l_name:
+                  minLength: 1
+                  maxLength: 80
+                  type: string
+                suffix:
+                  maxLength: 20
+                  type: string
+                  nullable: true
+                email:
+                  format: email
+                  maxLength: 255
+                  type: string
+                role:
+                  anyOf:
+                    - type: string
+                      enum:
+                        - STUDENT
+                    - type: string
+                      enum:
+                        - INSTRUCTOR
+                    - type: string
+                      enum:
+                        - CUSTODIAN
+                    - type: string
+                      enum:
+                        - ADMIN
+                student_id:
+                  maxLength: 50
+                  type: string
+                  nullable: true
+                rfid_uid:
+                  maxLength: 20
+                  type: string
+                  nullable: true
+                section_ids:
+                  maxItems: 50
+                  type: array
+                  items:
+                    format: uuid
+                    type: string
+                is_active:
+                  type: boolean
+            example:
+              f_name: Ana
+              l_name: Reyes
+              email: ana.reyes@tala.test
+              role: STUDENT
+              student_id: 2024-0001
+      responses:
+        "201":
+          description: Created (includes Location header)
+          content:
+            application/json:
+              schema:
+                type: object
+              example:
+                user:
+                  id: uuid
+                  full_name: Ana Reyes
+                  role: STUDENT
+                temporary_password: generated-temp-password
+        "400":
+          description: Invalid input / schema validation failed
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a3
+        "401":
+          description: Missing, invalid, or expired credentials
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a1
+        "403":
+          description: Authenticated user lacks required role or ownership
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a4
+        "409":
+          description: State or uniqueness conflict
+          content:
+            application/json:
+              schema:
+                type: object
+              example: &a7
+                error:
+                  code: CONFLICT
+                  message: duplicate or invalid state transition
+        "422":
+          description: Business-rule validation failed
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a5
+        "500":
+          description: Unexpected server error
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a2
+      tags:
+        - Users & Students
+      summary: Create a user account with a generated temporary password
+      description: "**Required role:** CUSTODIAN, ADMIN"
+      security:
+        - bearerAuth: []
+  /api/v1/users/{id}:
+    get:
+      parameters:
+        - schema:
+            format: uuid
+            type: string
+          in: path
+          name: id
+          required: true
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+              example:
+                id: uuid
+                full_name: Ana Reyes
+                email: student1@tala.test
+                role: STUDENT
+        "400":
+          description: Invalid input / schema validation failed
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a3
+        "401":
+          description: Missing, invalid, or expired credentials
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a1
+        "403":
+          description: Authenticated user lacks required role or ownership
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a4
+        "404":
+          description: Resource not found
+          content:
+            application/json:
+              schema:
+                type: object
+              example: &a6
+                error:
+                  code: NOT_FOUND
+                  message: resource not found
+        "500":
+          description: Unexpected server error
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a2
+      tags:
+        - Users & Students
+      summary: Get a single user by ID (role-scoped)
+      description: "**Required role:** CUSTODIAN, ADMIN"
+      security:
+        - bearerAuth: []
+    patch:
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                f_name:
+                  minLength: 1
+                  maxLength: 80
+                  type: string
+                m_name:
+                  maxLength: 80
+                  type: string
+                  nullable: true
+                l_name:
+                  minLength: 1
+                  maxLength: 80
+                  type: string
+                suffix:
+                  maxLength: 20
+                  type: string
+                  nullable: true
+                email:
+                  format: email
+                  maxLength: 255
+                  type: string
+                role:
+                  anyOf:
+                    - type: string
+                      enum:
+                        - STUDENT
+                    - type: string
+                      enum:
+                        - INSTRUCTOR
+                    - type: string
+                      enum:
+                        - CUSTODIAN
+                    - type: string
+                      enum:
+                        - ADMIN
+                student_id:
+                  maxLength: 50
+                  type: string
+                  nullable: true
+                rfid_uid:
+                  maxLength: 20
+                  type: string
+                  nullable: true
+                section_ids:
+                  maxItems: 50
+                  type: array
+                  items:
+                    format: uuid
+                    type: string
+                is_active:
+                  type: boolean
+            example:
+              is_active: true
+      parameters:
+        - schema:
+            format: uuid
+            type: string
+          in: path
+          name: id
+          required: true
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+        "400":
+          description: Invalid input / schema validation failed
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a3
+        "401":
+          description: Missing, invalid, or expired credentials
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a1
+        "403":
+          description: Authenticated user lacks required role or ownership
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a4
+        "404":
+          description: Resource not found
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a6
+        "409":
+          description: State or uniqueness conflict
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a7
+        "422":
+          description: Business-rule validation failed
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a5
+        "500":
+          description: Unexpected server error
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a2
+      tags:
+        - Users & Students
+      summary: Update user profile fields, sections, or active status
+      description: "**Required role:** CUSTODIAN, ADMIN"
+      security:
+        - bearerAuth: []
+    delete:
+      parameters:
+        - schema:
+            format: uuid
+            type: string
+          in: path
+          name: id
+          required: true
+      responses:
+        "204":
+          description: Success (No Content)
+        "400":
+          description: Invalid input / schema validation failed
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a3
+        "401":
+          description: Missing, invalid, or expired credentials
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a1
+        "403":
+          description: Authenticated user lacks required role or ownership
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a4
+        "404":
+          description: Resource not found
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a6
+        "409":
+          description: State or uniqueness conflict
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a7
+        "500":
+          description: Unexpected server error
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a2
+      tags:
+        - Users & Students
+      summary: Delete a user with no history (returns 409 if history exists)
+      description: "**Required role:** CUSTODIAN, ADMIN"
+      security:
+        - bearerAuth: []
+  /api/v1/users/bulk:
+    post:
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - action
+                - ids
+              properties:
+                action:
+                  anyOf:
+                    - type: string
+                      enum:
+                        - activate
+                    - type: string
+                      enum:
+                        - deactivate
+                    - type: string
+                      enum:
+                        - delete
+                ids:
+                  minItems: 1
+                  maxItems: 100
+                  uniqueItems: true
+                  type: array
+                  items:
+                    format: uuid
+                    type: string
+            example:
+              action: deactivate
+              ids:
+                - 00000000-0000-0000-0000-000000000001
+      responses:
+        "201":
+          description: Created (includes Location header)
+          content:
+            application/json:
+              schema:
+                type: object
+              example:
+                count: 1
+        "400":
+          description: Invalid input / schema validation failed
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a3
+        "401":
+          description: Missing, invalid, or expired credentials
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a1
+        "403":
+          description: Authenticated user lacks required role or ownership
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a4
+        "422":
+          description: Business-rule validation failed
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a5
+        "500":
+          description: Unexpected server error
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a2
+      tags:
+        - Users & Students
+      summary: Bulk activate, deactivate, or delete users
+      description: "**Required role:** CUSTODIAN"
+      security:
+        - bearerAuth: []
+  /api/v1/users/import:
+    post:
+      parameters:
+        - schema:
+            anyOf:
+              - type: string
+                enum:
+                  - STUDENT
+              - type: string
+                enum:
+                  - INSTRUCTOR
+          in: query
+          name: role
+          required: false
+      responses:
+        "201":
+          description: Created (includes Location header)
+          content:
+            application/json:
+              schema:
+                type: object
+              example:
+                created: []
+        "400":
+          description: Invalid input / schema validation failed
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a3
+        "401":
+          description: Missing, invalid, or expired credentials
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a1
+        "403":
+          description: Authenticated user lacks required role or ownership
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a4
+        "422":
+          description: Business-rule validation failed
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a5
+        "500":
+          description: Unexpected server error
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a2
+      tags:
+        - Users & Students
+      summary: All-or-nothing CSV import of students or instructors
+      description: "**Required role:** CUSTODIAN"
+      security:
+        - bearerAuth: []
+  /api/v1/users/{id}/rfid:
+    post:
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - rfid_uid
+              properties:
+                rfid_uid:
+                  minLength: 1
+                  maxLength: 20
+                  type: string
+            example:
+              rfid_uid: 04A1B2C3
+      parameters:
+        - schema:
+            format: uuid
+            type: string
+          in: path
+          name: id
+          required: true
+      responses:
+        "201":
+          description: Created (includes Location header)
+          content:
+            application/json:
+              schema:
+                type: object
+        "400":
+          description: Invalid input / schema validation failed
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a3
+        "401":
+          description: Missing, invalid, or expired credentials
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a1
+        "403":
+          description: Authenticated user lacks required role or ownership
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a4
+        "404":
+          description: Resource not found
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a6
+        "409":
+          description: State or uniqueness conflict
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a7
+        "422":
+          description: Business-rule validation failed
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a5
+        "500":
+          description: Unexpected server error
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a2
+      tags:
+        - Users & Students
+      summary: Bind an RFID card UID (stored only as HMAC-SHA256 hash) to a student
+      description: "**Required role:** CUSTODIAN"
+      security:
+        - bearerAuth: []
+    delete:
+      parameters:
+        - schema:
+            format: uuid
+            type: string
+          in: path
+          name: id
+          required: true
+      responses:
+        "204":
+          description: Success (No Content)
+        "400":
+          description: Invalid input / schema validation failed
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a3
+        "401":
+          description: Missing, invalid, or expired credentials
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a1
+        "403":
+          description: Authenticated user lacks required role or ownership
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a4
+        "404":
+          description: Resource not found
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a6
+        "409":
+          description: State or uniqueness conflict
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a7
+        "500":
+          description: Unexpected server error
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a2
+      tags:
+        - Users & Students
+      summary: Unbind a student's RFID card
+      description: "**Required role:** CUSTODIAN"
+      security:
+        - bearerAuth: []
+  /api/v1/users/{id}/rfid/block:
+    post:
+      parameters:
+        - schema:
+            format: uuid
+            type: string
+          in: path
+          name: id
+          required: true
+      responses:
+        "201":
+          description: Created (includes Location header)
+          content:
+            application/json:
+              schema:
+                type: object
+        "400":
+          description: Invalid input / schema validation failed
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a3
+        "401":
+          description: Missing, invalid, or expired credentials
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a1
+        "403":
+          description: Authenticated user lacks required role or ownership
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a4
+        "404":
+          description: Resource not found
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a6
+        "409":
+          description: State or uniqueness conflict
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a7
+        "500":
+          description: Unexpected server error
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a2
+      tags:
+        - Users & Students
+      summary: Block a lost/stolen RFID card
+      description: "**Required role:** CUSTODIAN"
+      security:
+        - bearerAuth: []
+    delete:
+      parameters:
+        - schema:
+            format: uuid
+            type: string
+          in: path
+          name: id
+          required: true
+      responses:
+        "204":
+          description: Success (No Content)
+        "400":
+          description: Invalid input / schema validation failed
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a3
+        "401":
+          description: Missing, invalid, or expired credentials
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a1
+        "403":
+          description: Authenticated user lacks required role or ownership
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a4
+        "404":
+          description: Resource not found
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a6
+        "409":
+          description: State or uniqueness conflict
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a7
+        "500":
+          description: Unexpected server error
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a2
+      tags:
+        - Users & Students
+      summary: Unblock a student's RFID card
+      description: "**Required role:** CUSTODIAN"
+      security:
+        - bearerAuth: []
+  /api/v1/users/{id}/reset-password:
+    post:
+      parameters:
+        - schema:
+            format: uuid
+            type: string
+          in: path
+          name: id
+          required: true
+      responses:
+        "201":
+          description: Created (includes Location header)
+          content:
+            application/json:
+              schema:
+                type: object
+              example:
+                temporary_password: generated-temp-password
+        "400":
+          description: Invalid input / schema validation failed
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a3
+        "401":
+          description: Missing, invalid, or expired credentials
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a1
+        "403":
+          description: Authenticated user lacks required role or ownership
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a4
+        "404":
+          description: Resource not found
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a6
+        "500":
+          description: Unexpected server error
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a2
+      tags:
+        - Users & Students
+      summary: Reset a user's password to a new temporary password
+      description: "**Required role:** CUSTODIAN, ADMIN"
+      security:
+        - bearerAuth: []
+  /api/v1/enrollment-batches:
+    get:
+      parameters:
+        - schema:
+            minimum: 1
+            type: integer
+          in: query
+          name: page
+          required: false
+        - schema:
+            minimum: 1
+            maximum: 200
+            default: 50
+            type: integer
+          in: query
+          name: limit
+          required: true
+        - schema:
+            minimum: 0
+            default: 0
+            type: integer
+          in: query
+          name: offset
+          required: true
+        - schema:
+            type: string
+            enum:
+              - ACTIVE
+              - ARCHIVED
+          in: query
+          name: status
+          required: false
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+        "400":
+          description: Invalid input / schema validation failed
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a3
+        "401":
+          description: Missing, invalid, or expired credentials
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a1
+        "403":
+          description: Authenticated user lacks required role or ownership
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a4
+        "404":
+          description: Resource not found
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a6
+        "500":
+          description: Unexpected server error
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a2
+      tags:
+        - Enrollment Batches
+      summary: GET /api/v1/enrollment-batches
+      description: "**Required role:** CUSTODIAN"
+      security:
+        - bearerAuth: []
+    post:
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - csv
+              properties:
+                csv:
+                  minLength: 1
+                  maxLength: 1048576
+                  type: string
+                name:
+                  minLength: 1
+                  maxLength: 150
+                  type: string
+                schedule_ids:
+                  maxItems: 50
+                  uniqueItems: true
+                  type: array
+                  items:
+                    format: uuid
+                    type: string
+      responses:
+        "201":
+          description: Created (includes Location header)
+          content:
+            application/json:
+              schema:
+                type: object
+        "400":
+          description: Invalid input / schema validation failed
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a3
+        "401":
+          description: Missing, invalid, or expired credentials
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a1
+        "403":
+          description: Authenticated user lacks required role or ownership
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a4
+        "404":
+          description: Resource not found
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a6
+        "500":
+          description: Unexpected server error
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a2
+      tags:
+        - Enrollment Batches
+      summary: POST /api/v1/enrollment-batches
+      description: "**Required role:** CUSTODIAN"
+      security:
+        - bearerAuth: []
+  /api/v1/enrollment-batches/{id}:
+    get:
+      parameters:
+        - schema:
+            format: uuid
+            type: string
+          in: path
+          name: id
+          required: true
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+        "400":
+          description: Invalid input / schema validation failed
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a3
+        "401":
+          description: Missing, invalid, or expired credentials
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a1
+        "403":
+          description: Authenticated user lacks required role or ownership
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a4
+        "404":
+          description: Resource not found
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a6
+        "500":
+          description: Unexpected server error
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a2
+      tags:
+        - Enrollment Batches
+      summary: GET /api/v1/enrollment-batches/{id}
+      description: "**Required role:** CUSTODIAN"
+      security:
+        - bearerAuth: []
+    patch:
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name:
+                  minLength: 1
+                  maxLength: 150
+                  type: string
+                status:
+                  type: string
+                  enum:
+                    - ACTIVE
+                    - ARCHIVED
+      parameters:
+        - schema:
+            format: uuid
+            type: string
+          in: path
+          name: id
+          required: true
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+        "400":
+          description: Invalid input / schema validation failed
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a3
+        "401":
+          description: Missing, invalid, or expired credentials
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a1
+        "403":
+          description: Authenticated user lacks required role or ownership
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a4
+        "404":
+          description: Resource not found
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a6
+        "500":
+          description: Unexpected server error
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a2
+      tags:
+        - Enrollment Batches
+      summary: PATCH /api/v1/enrollment-batches/{id}
+      description: "**Required role:** CUSTODIAN"
+      security:
+        - bearerAuth: []
+    delete:
+      parameters:
+        - schema:
+            format: uuid
+            type: string
+          in: path
+          name: id
+          required: true
+      responses:
+        "204":
+          description: Success (No Content)
+        "400":
+          description: Invalid input / schema validation failed
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a3
+        "401":
+          description: Missing, invalid, or expired credentials
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a1
+        "403":
+          description: Authenticated user lacks required role or ownership
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a4
+        "404":
+          description: Resource not found
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a6
+        "500":
+          description: Unexpected server error
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a2
+      tags:
+        - Enrollment Batches
+      summary: DELETE /api/v1/enrollment-batches/{id}
+      description: "**Required role:** CUSTODIAN"
+      security:
+        - bearerAuth: []
+  /api/v1/enrollment-batches/{id}/enroll-schedules:
+    post:
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - schedule_ids
+              properties:
+                schedule_ids:
+                  minItems: 1
+                  maxItems: 50
+                  uniqueItems: true
+                  type: array
+                  items:
+                    format: uuid
+                    type: string
+      parameters:
+        - schema:
+            format: uuid
+            type: string
+          in: path
+          name: id
+          required: true
+      responses:
+        "201":
+          description: Created (includes Location header)
+          content:
+            application/json:
+              schema:
+                type: object
+        "400":
+          description: Invalid input / schema validation failed
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a3
+        "401":
+          description: Missing, invalid, or expired credentials
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a1
+        "403":
+          description: Authenticated user lacks required role or ownership
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a4
+        "404":
+          description: Resource not found
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a6
+        "500":
+          description: Unexpected server error
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a2
+      tags:
+        - Enrollment Batches
+      summary: POST /api/v1/enrollment-batches/{id}/enroll-schedules
+      description: "**Required role:** CUSTODIAN"
+      security:
+        - bearerAuth: []
+  /api/v1/kiosks:
+    get:
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+        "400":
+          description: Invalid input / schema validation failed
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a3
+        "401":
+          description: Missing, invalid, or expired credentials
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a1
+        "403":
+          description: Authenticated user lacks required role or ownership
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a4
+        "404":
+          description: Resource not found
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a6
+        "500":
+          description: Unexpected server error
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a2
+      tags:
+        - Kiosks
+      summary: GET /api/v1/kiosks
+      description: "**Required role:** CUSTODIAN"
+      security:
+        - bearerAuth: []
+    post:
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - kiosk_id
+              properties:
+                kiosk_id:
+                  minLength: 1
+                  maxLength: 50
+                  pattern: ^[A-Za-z0-9_-]+$
+                  type: string
+                name:
+                  minLength: 1
+                  maxLength: 100
+                  type: string
+      responses:
+        "201":
+          description: Created (includes Location header)
+          content:
+            application/json:
+              schema:
+                type: object
+        "400":
+          description: Invalid input / schema validation failed
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a3
+        "401":
+          description: Missing, invalid, or expired credentials
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a1
+        "403":
+          description: Authenticated user lacks required role or ownership
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a4
+        "404":
+          description: Resource not found
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a6
+        "500":
+          description: Unexpected server error
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a2
+      tags:
+        - Kiosks
+      summary: POST /api/v1/kiosks
+      description: "**Required role:** CUSTODIAN"
+      security:
+        - bearerAuth: []
+  /api/v1/kiosks/{kiosk_id}:
+    patch:
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - name
+              properties:
+                name:
+                  minLength: 1
+                  maxLength: 100
+                  type: string
+      parameters:
+        - schema:
+            minLength: 1
+            maxLength: 50
+            pattern: ^[A-Za-z0-9_-]+$
+            type: string
+          in: path
+          name: kiosk_id
+          required: true
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+        "400":
+          description: Invalid input / schema validation failed
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a3
+        "401":
+          description: Missing, invalid, or expired credentials
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a1
+        "403":
+          description: Authenticated user lacks required role or ownership
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a4
+        "404":
+          description: Resource not found
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a6
+        "500":
+          description: Unexpected server error
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a2
+      tags:
+        - Kiosks
+      summary: PATCH /api/v1/kiosks/{kiosk_id}
+      description: "**Required role:** CUSTODIAN"
+      security:
+        - bearerAuth: []
+    delete:
+      parameters:
+        - schema:
+            minLength: 1
+            maxLength: 50
+            pattern: ^[A-Za-z0-9_-]+$
+            type: string
+          in: path
+          name: kiosk_id
+          required: true
+      responses:
+        "204":
+          description: Success (No Content)
+        "400":
+          description: Invalid input / schema validation failed
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a3
+        "401":
+          description: Missing, invalid, or expired credentials
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a1
+        "403":
+          description: Authenticated user lacks required role or ownership
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a4
+        "404":
+          description: Resource not found
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a6
+        "500":
+          description: Unexpected server error
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a2
+      tags:
+        - Kiosks
+      summary: DELETE /api/v1/kiosks/{kiosk_id}
+      description: "**Required role:** CUSTODIAN"
+      security:
+        - bearerAuth: []
+  /api/v1/laboratories:
+    get:
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+        "401":
+          description: Missing, invalid, or expired credentials
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a1
+        "403":
+          description: Authenticated user lacks required role or ownership
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a4
+        "500":
+          description: Unexpected server error
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a2
+      tags:
+        - Laboratories
+      summary: List laboratories with assigned kiosk presence
+      description: "**Required role:** CUSTODIAN"
+      security:
+        - bearerAuth: []
+    post:
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - room_name
+                - location_lat
+                - location_lng
+              properties:
+                room_name:
+                  minLength: 1
+                  maxLength: 100
+                  type: string
+                location_lat:
+                  minimum: -90
+                  maximum: 90
+                  type: number
+                location_lng:
+                  minimum: -180
+                  maximum: 180
+                  type: number
+                kiosk_id:
+                  minLength: 1
+                  maxLength: 50
+                  pattern: ^[A-Za-z0-9_-]+$
+                  type: string
+                  nullable: true
+                kiosk_name:
+                  minLength: 1
+                  maxLength: 100
+                  type: string
+                geofence_radius_m:
+                  minimum: 30
+                  maximum: 150
+                  type: number
+                is_active:
+                  type: boolean
+            example:
+              room_name: Lab 25
+              location_lat: 7.8596
+              location_lng: 125.0515
+              geofence_radius_m: 50
+              kiosk_id: kiosk-lab25
+      responses:
+        "201":
+          description: Created (includes Location header)
+          content:
+            application/json:
+              schema:
+                type: object
+        "400":
+          description: Invalid input / schema validation failed
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a3
+        "401":
+          description: Missing, invalid, or expired credentials
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a1
+        "403":
+          description: Authenticated user lacks required role or ownership
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a4
+        "409":
+          description: State or uniqueness conflict
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a7
+        "422":
+          description: Business-rule validation failed
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a5
+        "500":
+          description: Unexpected server error
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a2
+      tags:
+        - Laboratories
+      summary: Create a laboratory with geofence coordinates and optional kiosk
+        assignment
+      description: "**Required role:** CUSTODIAN"
+      security:
+        - bearerAuth: []
+  /api/v1/laboratories/geofence:
+    get:
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+        "401":
+          description: Missing, invalid, or expired credentials
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a1
+        "403":
+          description: Authenticated user lacks required role or ownership
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a4
+        "500":
+          description: Unexpected server error
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a2
+      tags:
+        - Laboratories
+      summary: List active laboratory coordinates and geofence radii (without kiosk IDs)
+      description: "**Required role:** STUDENT, INSTRUCTOR, CUSTODIAN"
+      security:
+        - bearerAuth: []
+  /api/v1/laboratories/{id}:
+    get:
+      parameters:
+        - schema:
+            format: uuid
+            type: string
+          in: path
+          name: id
+          required: true
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+        "400":
+          description: Invalid input / schema validation failed
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a3
+        "401":
+          description: Missing, invalid, or expired credentials
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a1
+        "403":
+          description: Authenticated user lacks required role or ownership
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a4
+        "404":
+          description: Resource not found
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a6
+        "500":
+          description: Unexpected server error
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a2
+      tags:
+        - Laboratories
+      summary: Get a single laboratory by ID
+      description: "**Required role:** CUSTODIAN"
+      security:
+        - bearerAuth: []
+    patch:
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                room_name:
+                  minLength: 1
+                  maxLength: 100
+                  type: string
+                kiosk_id:
+                  minLength: 1
+                  maxLength: 50
+                  pattern: ^[A-Za-z0-9_-]+$
+                  type: string
+                  nullable: true
+                kiosk_name:
+                  minLength: 1
+                  maxLength: 100
+                  type: string
+                location_lat:
+                  minimum: -90
+                  maximum: 90
+                  type: number
+                location_lng:
+                  minimum: -180
+                  maximum: 180
+                  type: number
+                geofence_radius_m:
+                  minimum: 30
+                  maximum: 150
+                  type: number
+                is_active:
+                  type: boolean
+      parameters:
+        - schema:
+            format: uuid
+            type: string
+          in: path
+          name: id
+          required: true
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+        "400":
+          description: Invalid input / schema validation failed
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a3
+        "401":
+          description: Missing, invalid, or expired credentials
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a1
+        "403":
+          description: Authenticated user lacks required role or ownership
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a4
+        "404":
+          description: Resource not found
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a6
+        "409":
+          description: State or uniqueness conflict
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a7
+        "422":
+          description: Business-rule validation failed
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a5
+        "500":
+          description: Unexpected server error
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a2
+      tags:
+        - Laboratories
+      summary: Update laboratory details, geofence, or kiosk assignment
+      description: "**Required role:** CUSTODIAN"
+      security:
+        - bearerAuth: []
+    delete:
+      parameters:
+        - schema:
+            format: uuid
+            type: string
+          in: path
+          name: id
+          required: true
+      responses:
+        "204":
+          description: Success (No Content)
+        "400":
+          description: Invalid input / schema validation failed
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a3
+        "401":
+          description: Missing, invalid, or expired credentials
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a1
+        "403":
+          description: Authenticated user lacks required role or ownership
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a4
+        "404":
+          description: Resource not found
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a6
+        "409":
+          description: State or uniqueness conflict
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a7
+        "500":
+          description: Unexpected server error
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a2
+      tags:
+        - Laboratories
+      summary: Delete a laboratory with no schedules or workstations in use
+      description: "**Required role:** CUSTODIAN"
+      security:
+        - bearerAuth: []
+  /api/v1/laboratories/import:
+    post:
+      responses:
+        "201":
+          description: Created (includes Location header)
+          content:
+            application/json:
+              schema:
+                type: object
+        "400":
+          description: Invalid input / schema validation failed
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a3
+        "401":
+          description: Missing, invalid, or expired credentials
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a1
+        "403":
+          description: Authenticated user lacks required role or ownership
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a4
+        "404":
+          description: Resource not found
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a6
+        "500":
+          description: Unexpected server error
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a2
+      tags:
+        - Laboratories
+      summary: POST /api/v1/laboratories/import
+      description: "**Required role:** CUSTODIAN"
+      security:
+        - bearerAuth: []
+  /api/v1/semesters:
+    get:
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+        "400":
+          description: Invalid input / schema validation failed
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a3
+        "401":
+          description: Missing, invalid, or expired credentials
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a1
+        "403":
+          description: Authenticated user lacks required role or ownership
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a4
+        "404":
+          description: Resource not found
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a6
+        "500":
+          description: Unexpected server error
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a2
+      tags:
+        - Semesters
+      summary: GET /api/v1/semesters
+      description: "**Required role:** CUSTODIAN, INSTRUCTOR, ADMIN"
+      security:
+        - bearerAuth: []
+  /api/v1/semesters/advance:
+    post:
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - name
+              properties:
+                name:
+                  minLength: 1
+                  maxLength: 100
+                  type: string
+      responses:
+        "201":
+          description: Created (includes Location header)
+          content:
+            application/json:
+              schema:
+                type: object
+        "400":
+          description: Invalid input / schema validation failed
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a3
+        "401":
+          description: Missing, invalid, or expired credentials
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a1
+        "403":
+          description: Authenticated user lacks required role or ownership
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a4
+        "404":
+          description: Resource not found
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a6
+        "500":
+          description: Unexpected server error
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a2
+      tags:
+        - Semesters
+      summary: POST /api/v1/semesters/advance
+      description: "**Required role:** ADMIN"
+      security:
+        - bearerAuth: []
+  /api/v1/workstations:
+    get:
+      parameters:
+        - schema:
+            minimum: 1
+            type: integer
+          in: query
+          name: page
+          required: false
+        - schema:
+            minimum: 1
+            maximum: 200
+            default: 50
+            type: integer
+          in: query
+          name: limit
+          required: true
+        - schema:
+            minimum: 0
+            default: 0
+            type: integer
+          in: query
+          name: offset
+          required: true
+        - schema:
+            format: uuid
+            type: string
+          in: query
+          name: lab_id
+          required: false
+        - schema:
+            anyOf:
+              - type: string
+                enum:
+                  - AVAILABLE
+              - type: string
+                enum:
+                  - OCCUPIED
+              - type: string
+                enum:
+                  - MAINTENANCE
+          in: query
+          name: status
+          required: false
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+        "400":
+          description: Invalid input / schema validation failed
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a3
+        "401":
+          description: Missing, invalid, or expired credentials
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a1
+        "403":
+          description: Authenticated user lacks required role or ownership
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a4
+        "500":
+          description: Unexpected server error
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a2
+      tags:
+        - Workstations
+      summary: List workstations (paginated; qr_token scoped by role)
+      description: "**Required role:** STUDENT, INSTRUCTOR, CUSTODIAN"
+      security:
+        - bearerAuth: []
+    post:
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - lab_id
+                - pc_number
+              properties:
+                lab_id:
+                  format: uuid
+                  type: string
+                pc_number:
+                  minimum: 1
+                  maximum: 9999
+                  type: integer
+            example:
+              lab_id: 00000000-0000-0000-0000-000000000001
+              pc_number: 1
+      responses:
+        "201":
+          description: Created (includes Location header)
+          content:
+            application/json:
+              schema:
+                type: object
+        "400":
+          description: Invalid input / schema validation failed
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a3
+        "401":
+          description: Missing, invalid, or expired credentials
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a1
+        "403":
+          description: Authenticated user lacks required role or ownership
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a4
+        "404":
+          description: Resource not found
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a6
+        "409":
+          description: State or uniqueness conflict
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a7
+        "500":
+          description: Unexpected server error
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a2
+      tags:
+        - Workstations
+      summary: Create a workstation with a generated QR token
+      description: "**Required role:** CUSTODIAN"
+      security:
+        - bearerAuth: []
+  /api/v1/workstations/{id}:
+    get:
+      parameters:
+        - schema:
+            format: uuid
+            type: string
+          in: path
+          name: id
+          required: true
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+        "400":
+          description: Invalid input / schema validation failed
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a3
+        "401":
+          description: Missing, invalid, or expired credentials
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a1
+        "403":
+          description: Authenticated user lacks required role or ownership
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a4
+        "404":
+          description: Resource not found
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a6
+        "500":
+          description: Unexpected server error
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a2
+      tags:
+        - Workstations
+      summary: Get a single workstation by ID (qr_token scoped by role)
+      description: "**Required role:** STUDENT, INSTRUCTOR, CUSTODIAN"
+      security:
+        - bearerAuth: []
+    patch:
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                status:
+                  anyOf:
+                    - type: string
+                      enum:
+                        - AVAILABLE
+                    - type: string
+                      enum:
+                        - MAINTENANCE
+                regenerate_qr:
+                  type: boolean
+                pc_number:
+                  minimum: 1
+                  maximum: 9999
+                  type: integer
+            example:
+              status: MAINTENANCE
+      parameters:
+        - schema:
+            format: uuid
+            type: string
+          in: path
+          name: id
+          required: true
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+        "400":
+          description: Invalid input / schema validation failed
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a3
+        "401":
+          description: Missing, invalid, or expired credentials
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a1
+        "403":
+          description: Authenticated user lacks required role or ownership
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a4
+        "404":
+          description: Resource not found
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a6
+        "409":
+          description: State or uniqueness conflict
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a7
+        "500":
+          description: Unexpected server error
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a2
+      tags:
+        - Workstations
+      summary: Toggle workstation maintenance status, rename PC number, or rotate QR
+        token
+      description: "**Required role:** CUSTODIAN"
+      security:
+        - bearerAuth: []
+    delete:
+      parameters:
+        - schema:
+            format: uuid
+            type: string
+          in: path
+          name: id
+          required: true
+      responses:
+        "204":
+          description: Success (No Content)
+        "400":
+          description: Invalid input / schema validation failed
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a3
+        "401":
+          description: Missing, invalid, or expired credentials
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a1
+        "403":
+          description: Authenticated user lacks required role or ownership
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a4
+        "404":
+          description: Resource not found
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a6
+        "409":
+          description: State or uniqueness conflict
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a7
+        "500":
+          description: Unexpected server error
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a2
+      tags:
+        - Workstations
+      summary: Delete a workstation with no session history
+      description: "**Required role:** CUSTODIAN"
+      security:
+        - bearerAuth: []
+  /api/v1/workstations/batch:
+    post:
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - lab_id
+                - start
+                - count
+              properties:
+                lab_id:
+                  format: uuid
+                  type: string
+                start:
+                  minimum: 1
+                  maximum: 9999
+                  type: integer
+                count:
+                  minimum: 1
+                  maximum: 100
+                  type: integer
+      responses:
+        "201":
+          description: Created (includes Location header)
+          content:
+            application/json:
+              schema:
+                type: object
+        "400":
+          description: Invalid input / schema validation failed
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a3
+        "401":
+          description: Missing, invalid, or expired credentials
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a1
+        "403":
+          description: Authenticated user lacks required role or ownership
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a4
+        "404":
+          description: Resource not found
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a6
+        "500":
+          description: Unexpected server error
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a2
+      tags:
+        - Workstations
+      summary: POST /api/v1/workstations/batch
+      description: "**Required role:** CUSTODIAN"
+      security:
+        - bearerAuth: []
+  /api/v1/workstations/bulk-rotate:
+    post:
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - lab_id
+              properties:
+                lab_id:
+                  format: uuid
+                  type: string
+                workstation_ids:
+                  minItems: 1
+                  maxItems: 500
+                  type: array
+                  items:
+                    format: uuid
+                    type: string
+      responses:
+        "201":
+          description: Created (includes Location header)
+          content:
+            application/json:
+              schema:
+                type: object
+        "400":
+          description: Invalid input / schema validation failed
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a3
+        "401":
+          description: Missing, invalid, or expired credentials
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a1
+        "403":
+          description: Authenticated user lacks required role or ownership
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a4
+        "404":
+          description: Resource not found
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a6
+        "500":
+          description: Unexpected server error
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a2
+      tags:
+        - Workstations
+      summary: POST /api/v1/workstations/bulk-rotate
+      description: "**Required role:** CUSTODIAN"
+      security:
+        - bearerAuth: []
+  /api/v1/class-schedules:
+    get:
+      parameters:
+        - schema:
+            minimum: 1
+            type: integer
+          in: query
+          name: page
+          required: false
+        - schema:
+            minimum: 1
+            maximum: 200
+            default: 50
+            type: integer
+          in: query
+          name: limit
+          required: true
+        - schema:
+            minimum: 0
+            default: 0
+            type: integer
+          in: query
+          name: offset
+          required: true
+        - schema:
+            format: uuid
+            type: string
+          in: query
+          name: lab_id
+          required: false
+        - schema:
+            format: uuid
+            type: string
+          in: query
+          name: instructor_id
+          required: false
+        - schema:
+            anyOf:
+              - format: uuid
+                type: string
+              - type: string
+                enum:
+                  - all
+          in: query
+          name: semester_id
+          required: false
+        - schema:
+            type: array
+            items:
+              minimum: 0
+              maximum: 6
+              type: integer
+          in: query
+          name: day_of_week
+          required: false
+        - schema:
+            type: string
+            enum:
+              - day
+              - subject
+              - instructor
+              - -day
+              - -subject
+              - -instructor
+          in: query
+          name: sort
+          required: false
+        - schema:
+            anyOf:
+              - type: string
+                enum:
+                  - asc
+              - type: string
+                enum:
+                  - desc
+          in: query
+          name: order
+          required: false
+        - schema:
+            type: boolean
+          in: query
+          name: current
+          required: false
+        - schema:
+            type: boolean
+          in: query
+          name: upcoming
+          required: false
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+        "400":
+          description: Invalid input / schema validation failed
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a3
+        "401":
+          description: Missing, invalid, or expired credentials
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a1
+        "403":
+          description: Authenticated user lacks required role or ownership
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a4
+        "404":
+          description: Resource not found
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a6
+        "500":
+          description: Unexpected server error
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a2
+      tags:
+        - Class Schedules
+      summary: GET /api/v1/class-schedules
+      description: "**Required role:** CUSTODIAN, INSTRUCTOR"
+      security:
+        - bearerAuth: []
+    post:
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - lab_id
+                - instructor_id
+                - subject_id
+                - section_id
+                - day_of_week
+                - start_time
+                - end_time
+                - user_ids
+              properties:
+                lab_id:
+                  format: uuid
+                  type: string
+                instructor_id:
+                  format: uuid
+                  type: string
+                subject_id:
+                  format: uuid
+                  type: string
+                section_id:
+                  format: uuid
+                  type: string
+                day_of_week:
+                  minimum: 0
+                  maximum: 6
+                  type: integer
+                start_time:
+                  pattern: ^([01]\d|2[0-3]):[0-5]\d(:[0-5]\d)?$
+                  type: string
+                end_time:
+                  pattern: ^([01]\d|2[0-3]):[0-5]\d(:[0-5]\d)?$
+                  type: string
+                user_ids:
+                  maxItems: 500
+                  type: array
+                  items:
+                    format: uuid
+                    type: string
+      responses:
+        "201":
+          description: Created (includes Location header)
+          content:
+            application/json:
+              schema:
+                type: object
+        "400":
+          description: Invalid input / schema validation failed
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a3
+        "401":
+          description: Missing, invalid, or expired credentials
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a1
+        "403":
+          description: Authenticated user lacks required role or ownership
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a4
+        "404":
+          description: Resource not found
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a6
+        "500":
+          description: Unexpected server error
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a2
+      tags:
+        - Class Schedules
+      summary: POST /api/v1/class-schedules
+      description: "**Required role:** CUSTODIAN, INSTRUCTOR"
+      security:
+        - bearerAuth: []
+  /api/v1/class-schedules/{id}:
+    get:
+      parameters:
+        - schema:
+            format: uuid
+            type: string
+          in: path
+          name: id
+          required: true
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+        "400":
+          description: Invalid input / schema validation failed
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a3
+        "401":
+          description: Missing, invalid, or expired credentials
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a1
+        "403":
+          description: Authenticated user lacks required role or ownership
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a4
+        "404":
+          description: Resource not found
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a6
+        "500":
+          description: Unexpected server error
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a2
+      tags:
+        - Class Schedules
+      summary: GET /api/v1/class-schedules/{id}
+      description: "**Required role:** CUSTODIAN, INSTRUCTOR"
+      security:
+        - bearerAuth: []
+    patch:
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - lab_id
+                - instructor_id
+                - subject_id
+                - section_id
+                - day_of_week
+                - start_time
+                - end_time
+              properties:
+                lab_id:
+                  format: uuid
+                  type: string
+                instructor_id:
+                  format: uuid
+                  type: string
+                subject_id:
+                  format: uuid
+                  type: string
+                section_id:
+                  format: uuid
+                  type: string
+                day_of_week:
+                  minimum: 0
+                  maximum: 6
+                  type: integer
+                start_time:
+                  pattern: ^([01]\d|2[0-3]):[0-5]\d(:[0-5]\d)?$
+                  type: string
+                end_time:
+                  pattern: ^([01]\d|2[0-3]):[0-5]\d(:[0-5]\d)?$
+                  type: string
+      parameters:
+        - schema:
+            format: uuid
+            type: string
+          in: path
+          name: id
+          required: true
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+        "400":
+          description: Invalid input / schema validation failed
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a3
+        "401":
+          description: Missing, invalid, or expired credentials
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a1
+        "403":
+          description: Authenticated user lacks required role or ownership
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a4
+        "404":
+          description: Resource not found
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a6
+        "500":
+          description: Unexpected server error
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a2
+      tags:
+        - Class Schedules
+      summary: PATCH /api/v1/class-schedules/{id}
+      description: "**Required role:** CUSTODIAN, INSTRUCTOR"
+      security:
+        - bearerAuth: []
+    delete:
+      parameters:
+        - schema:
+            format: uuid
+            type: string
+          in: path
+          name: id
+          required: true
+      responses:
+        "204":
+          description: Success (No Content)
+        "400":
+          description: Invalid input / schema validation failed
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a3
+        "401":
+          description: Missing, invalid, or expired credentials
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a1
+        "403":
+          description: Authenticated user lacks required role or ownership
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a4
+        "404":
+          description: Resource not found
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a6
+        "500":
+          description: Unexpected server error
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a2
+      tags:
+        - Class Schedules
+      summary: DELETE /api/v1/class-schedules/{id}
+      description: "**Required role:** CUSTODIAN, INSTRUCTOR"
+      security:
+        - bearerAuth: []
+  /api/v1/class-schedules/bulk:
+    post:
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - action
+                - ids
+              properties:
+                action:
+                  type: string
+                  enum:
+                    - delete
+                ids:
+                  minItems: 1
+                  maxItems: 100
+                  uniqueItems: true
+                  type: array
+                  items:
+                    format: uuid
+                    type: string
+      responses:
+        "201":
+          description: Created (includes Location header)
+          content:
+            application/json:
+              schema:
+                type: object
+        "400":
+          description: Invalid input / schema validation failed
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a3
+        "401":
+          description: Missing, invalid, or expired credentials
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a1
+        "403":
+          description: Authenticated user lacks required role or ownership
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a4
+        "404":
+          description: Resource not found
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a6
+        "500":
+          description: Unexpected server error
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a2
+      tags:
+        - Class Schedules
+      summary: POST /api/v1/class-schedules/bulk
+      description: "**Required role:** CUSTODIAN, INSTRUCTOR"
+      security:
+        - bearerAuth: []
+  /api/v1/class-schedules/{id}/roster:
+    get:
+      parameters:
+        - schema:
+            format: uuid
+            type: string
+          in: path
+          name: id
+          required: true
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+        "400":
+          description: Invalid input / schema validation failed
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a3
+        "401":
+          description: Missing, invalid, or expired credentials
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a1
+        "403":
+          description: Authenticated user lacks required role or ownership
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a4
+        "404":
+          description: Resource not found
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a6
+        "500":
+          description: Unexpected server error
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a2
+      tags:
+        - Class Schedules
+      summary: GET /api/v1/class-schedules/{id}/roster
+      description: "**Required role:** CUSTODIAN, INSTRUCTOR"
+      security:
+        - bearerAuth: []
+    put:
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - user_ids
+              properties:
+                user_ids:
+                  maxItems: 500
+                  type: array
+                  items:
+                    format: uuid
+                    type: string
+      parameters:
+        - schema:
+            format: uuid
+            type: string
+          in: path
+          name: id
+          required: true
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+        "400":
+          description: Invalid input / schema validation failed
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a3
+        "401":
+          description: Missing, invalid, or expired credentials
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a1
+        "403":
+          description: Authenticated user lacks required role or ownership
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a4
+        "404":
+          description: Resource not found
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a6
+        "500":
+          description: Unexpected server error
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a2
+      tags:
+        - Class Schedules
+      summary: PUT /api/v1/class-schedules/{id}/roster
+      description: "**Required role:** CUSTODIAN, INSTRUCTOR"
+      security:
+        - bearerAuth: []
+  /api/v1/class-schedules/{id}/absences:
+    get:
+      parameters:
+        - schema:
+            format: date
+            type: string
+          in: query
+          name: date
+          required: false
+        - schema:
+            format: uuid
+            type: string
+          in: path
+          name: id
+          required: true
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+        "400":
+          description: Invalid input / schema validation failed
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a3
+        "401":
+          description: Missing, invalid, or expired credentials
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a1
+        "403":
+          description: Authenticated user lacks required role or ownership
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a4
+        "404":
+          description: Resource not found
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a6
+        "500":
+          description: Unexpected server error
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a2
+      tags:
+        - Class Schedules
+      summary: GET /api/v1/class-schedules/{id}/absences
+      description: "**Required role:** CUSTODIAN, INSTRUCTOR"
+      security:
+        - bearerAuth: []
+  /api/v1/class-schedules/{id}/attendance-sheet:
+    get:
+      parameters:
+        - schema:
+            format: uuid
+            type: string
+          in: path
+          name: id
+          required: true
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+        "400":
+          description: Invalid input / schema validation failed
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a3
+        "401":
+          description: Missing, invalid, or expired credentials
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a1
+        "403":
+          description: Authenticated user lacks required role or ownership
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a4
+        "404":
+          description: Resource not found
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a6
+        "500":
+          description: Unexpected server error
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a2
+      tags:
+        - Class Schedules
+      summary: GET /api/v1/class-schedules/{id}/attendance-sheet
+      description: "**Required role:** CUSTODIAN, INSTRUCTOR"
+      security:
+        - bearerAuth: []
+  /api/v1/subjects:
+    get:
+      parameters:
+        - schema:
+            minimum: 1
+            type: integer
+          in: query
+          name: page
+          required: false
+        - schema:
+            minimum: 1
+            maximum: 200
+            default: 50
+            type: integer
+          in: query
+          name: limit
+          required: true
+        - schema:
+            minimum: 0
+            default: 0
+            type: integer
+          in: query
+          name: offset
+          required: true
+        - schema:
+            maxLength: 100
+            type: string
+          in: query
+          name: q
+          required: false
+        - schema:
+            type: string
+            enum:
+              - code
+              - title
+              - schedule_count
+              - -code
+              - -title
+              - -schedule_count
+          in: query
+          name: sort
+          required: false
+        - schema:
+            anyOf:
+              - type: string
+                enum:
+                  - asc
+              - type: string
+                enum:
+                  - desc
+          in: query
+          name: order
+          required: false
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+        "400":
+          description: Invalid input / schema validation failed
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a3
+        "401":
+          description: Missing, invalid, or expired credentials
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a1
+        "403":
+          description: Authenticated user lacks required role or ownership
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a4
+        "404":
+          description: Resource not found
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a6
+        "500":
+          description: Unexpected server error
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a2
+      tags:
+        - Catalog
+      summary: GET /api/v1/subjects
+      description: "**Required role:** CUSTODIAN"
+      security:
+        - bearerAuth: []
+    post:
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - code
+                - title
+              properties:
+                code:
+                  minLength: 1
+                  maxLength: 50
+                  type: string
+                title:
+                  minLength: 1
+                  maxLength: 150
+                  type: string
+      responses:
+        "201":
+          description: Created (includes Location header)
+          content:
+            application/json:
+              schema:
+                type: object
+        "400":
+          description: Invalid input / schema validation failed
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a3
+        "401":
+          description: Missing, invalid, or expired credentials
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a1
+        "403":
+          description: Authenticated user lacks required role or ownership
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a4
+        "404":
+          description: Resource not found
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a6
+        "500":
+          description: Unexpected server error
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a2
+      tags:
+        - Catalog
+      summary: POST /api/v1/subjects
+      description: "**Required role:** CUSTODIAN"
+      security:
+        - bearerAuth: []
+  /api/v1/subjects/{id}:
+    get:
+      parameters:
+        - schema:
+            format: uuid
+            type: string
+          in: path
+          name: id
+          required: true
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+        "400":
+          description: Invalid input / schema validation failed
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a3
+        "401":
+          description: Missing, invalid, or expired credentials
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a1
+        "403":
+          description: Authenticated user lacks required role or ownership
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a4
+        "404":
+          description: Resource not found
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a6
+        "500":
+          description: Unexpected server error
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a2
+      tags:
+        - Catalog
+      summary: GET /api/v1/subjects/{id}
+      description: "**Required role:** CUSTODIAN"
+      security:
+        - bearerAuth: []
+    patch:
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                code:
+                  minLength: 1
+                  maxLength: 50
+                  type: string
+                title:
+                  minLength: 1
+                  maxLength: 150
+                  type: string
+      parameters:
+        - schema:
+            format: uuid
+            type: string
+          in: path
+          name: id
+          required: true
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+        "400":
+          description: Invalid input / schema validation failed
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a3
+        "401":
+          description: Missing, invalid, or expired credentials
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a1
+        "403":
+          description: Authenticated user lacks required role or ownership
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a4
+        "404":
+          description: Resource not found
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a6
+        "500":
+          description: Unexpected server error
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a2
+      tags:
+        - Catalog
+      summary: PATCH /api/v1/subjects/{id}
+      description: "**Required role:** CUSTODIAN"
+      security:
+        - bearerAuth: []
+    delete:
+      parameters:
+        - schema:
+            format: uuid
+            type: string
+          in: path
+          name: id
+          required: true
+      responses:
+        "204":
+          description: Success (No Content)
+        "400":
+          description: Invalid input / schema validation failed
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a3
+        "401":
+          description: Missing, invalid, or expired credentials
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a1
+        "403":
+          description: Authenticated user lacks required role or ownership
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a4
+        "404":
+          description: Resource not found
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a6
+        "500":
+          description: Unexpected server error
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a2
+      tags:
+        - Catalog
+      summary: DELETE /api/v1/subjects/{id}
+      description: "**Required role:** CUSTODIAN"
+      security:
+        - bearerAuth: []
+  /api/v1/subjects/bulk:
+    post:
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - action
+                - ids
+              properties:
+                action:
+                  type: string
+                  enum:
+                    - delete
+                ids:
+                  minItems: 1
+                  maxItems: 100
+                  uniqueItems: true
+                  type: array
+                  items:
+                    format: uuid
+                    type: string
+      responses:
+        "201":
+          description: Created (includes Location header)
+          content:
+            application/json:
+              schema:
+                type: object
+        "400":
+          description: Invalid input / schema validation failed
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a3
+        "401":
+          description: Missing, invalid, or expired credentials
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a1
+        "403":
+          description: Authenticated user lacks required role or ownership
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a4
+        "404":
+          description: Resource not found
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a6
+        "500":
+          description: Unexpected server error
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a2
+      tags:
+        - Catalog
+      summary: POST /api/v1/subjects/bulk
+      description: "**Required role:** CUSTODIAN"
+      security:
+        - bearerAuth: []
+  /api/v1/subjects/import:
+    post:
+      responses:
+        "201":
+          description: Created (includes Location header)
+          content:
+            application/json:
+              schema:
+                type: object
+        "400":
+          description: Invalid input / schema validation failed
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a3
+        "401":
+          description: Missing, invalid, or expired credentials
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a1
+        "403":
+          description: Authenticated user lacks required role or ownership
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a4
+        "404":
+          description: Resource not found
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a6
+        "500":
+          description: Unexpected server error
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a2
+      tags:
+        - Catalog
+      summary: POST /api/v1/subjects/import
+      description: "**Required role:** CUSTODIAN"
+      security:
+        - bearerAuth: []
+  /api/v1/sections:
+    get:
+      parameters:
+        - schema:
+            minimum: 1
+            type: integer
+          in: query
+          name: page
+          required: false
+        - schema:
+            minimum: 1
+            maximum: 200
+            default: 50
+            type: integer
+          in: query
+          name: limit
+          required: true
+        - schema:
+            minimum: 0
+            default: 0
+            type: integer
+          in: query
+          name: offset
+          required: true
+        - schema:
+            maxLength: 100
+            type: string
+          in: query
+          name: q
+          required: false
+        - schema:
+            type: string
+            enum:
+              - name
+              - schedule_count
+              - -name
+              - -schedule_count
+          in: query
+          name: sort
+          required: false
+        - schema:
+            anyOf:
+              - type: string
+                enum:
+                  - asc
+              - type: string
+                enum:
+                  - desc
+          in: query
+          name: order
+          required: false
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+        "400":
+          description: Invalid input / schema validation failed
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a3
+        "401":
+          description: Missing, invalid, or expired credentials
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a1
+        "403":
+          description: Authenticated user lacks required role or ownership
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a4
+        "404":
+          description: Resource not found
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a6
+        "500":
+          description: Unexpected server error
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a2
+      tags:
+        - Catalog
+      summary: GET /api/v1/sections
+      description: "**Required role:** CUSTODIAN"
+      security:
+        - bearerAuth: []
+    post:
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - name
+              properties:
+                name:
+                  minLength: 1
+                  maxLength: 50
+                  type: string
+      responses:
+        "201":
+          description: Created (includes Location header)
+          content:
+            application/json:
+              schema:
+                type: object
+        "400":
+          description: Invalid input / schema validation failed
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a3
+        "401":
+          description: Missing, invalid, or expired credentials
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a1
+        "403":
+          description: Authenticated user lacks required role or ownership
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a4
+        "404":
+          description: Resource not found
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a6
+        "500":
+          description: Unexpected server error
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a2
+      tags:
+        - Catalog
+      summary: POST /api/v1/sections
+      description: "**Required role:** CUSTODIAN"
+      security:
+        - bearerAuth: []
+  /api/v1/sections/{id}:
+    get:
+      parameters:
+        - schema:
+            format: uuid
+            type: string
+          in: path
+          name: id
+          required: true
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+        "400":
+          description: Invalid input / schema validation failed
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a3
+        "401":
+          description: Missing, invalid, or expired credentials
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a1
+        "403":
+          description: Authenticated user lacks required role or ownership
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a4
+        "404":
+          description: Resource not found
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a6
+        "500":
+          description: Unexpected server error
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a2
+      tags:
+        - Catalog
+      summary: GET /api/v1/sections/{id}
+      description: "**Required role:** CUSTODIAN"
+      security:
+        - bearerAuth: []
+    patch:
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name:
+                  minLength: 1
+                  maxLength: 50
+                  type: string
+      parameters:
+        - schema:
+            format: uuid
+            type: string
+          in: path
+          name: id
+          required: true
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+        "400":
+          description: Invalid input / schema validation failed
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a3
+        "401":
+          description: Missing, invalid, or expired credentials
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a1
+        "403":
+          description: Authenticated user lacks required role or ownership
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a4
+        "404":
+          description: Resource not found
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a6
+        "500":
+          description: Unexpected server error
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a2
+      tags:
+        - Catalog
+      summary: PATCH /api/v1/sections/{id}
+      description: "**Required role:** CUSTODIAN"
+      security:
+        - bearerAuth: []
+    delete:
+      parameters:
+        - schema:
+            format: uuid
+            type: string
+          in: path
+          name: id
+          required: true
+      responses:
+        "204":
+          description: Success (No Content)
+        "400":
+          description: Invalid input / schema validation failed
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a3
+        "401":
+          description: Missing, invalid, or expired credentials
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a1
+        "403":
+          description: Authenticated user lacks required role or ownership
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a4
+        "404":
+          description: Resource not found
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a6
+        "500":
+          description: Unexpected server error
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a2
+      tags:
+        - Catalog
+      summary: DELETE /api/v1/sections/{id}
+      description: "**Required role:** CUSTODIAN"
+      security:
+        - bearerAuth: []
+  /api/v1/sections/bulk:
+    post:
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - action
+                - ids
+              properties:
+                action:
+                  type: string
+                  enum:
+                    - delete
+                ids:
+                  minItems: 1
+                  maxItems: 100
+                  uniqueItems: true
+                  type: array
+                  items:
+                    format: uuid
+                    type: string
+      responses:
+        "201":
+          description: Created (includes Location header)
+          content:
+            application/json:
+              schema:
+                type: object
+        "400":
+          description: Invalid input / schema validation failed
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a3
+        "401":
+          description: Missing, invalid, or expired credentials
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a1
+        "403":
+          description: Authenticated user lacks required role or ownership
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a4
+        "404":
+          description: Resource not found
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a6
+        "500":
+          description: Unexpected server error
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a2
+      tags:
+        - Catalog
+      summary: POST /api/v1/sections/bulk
+      description: "**Required role:** CUSTODIAN"
+      security:
+        - bearerAuth: []
+  /api/v1/sections/import:
+    post:
+      responses:
+        "201":
+          description: Created (includes Location header)
+          content:
+            application/json:
+              schema:
+                type: object
+        "400":
+          description: Invalid input / schema validation failed
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a3
+        "401":
+          description: Missing, invalid, or expired credentials
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a1
+        "403":
+          description: Authenticated user lacks required role or ownership
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a4
+        "404":
+          description: Resource not found
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a6
+        "500":
+          description: Unexpected server error
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a2
+      tags:
+        - Catalog
+      summary: POST /api/v1/sections/import
+      description: "**Required role:** CUSTODIAN"
+      security:
+        - bearerAuth: []
+  /api/v1/sections/{id}/students:
+    get:
+      parameters:
+        - schema:
+            format: uuid
+            type: string
+          in: path
+          name: id
+          required: true
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+        "400":
+          description: Invalid input / schema validation failed
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a3
+        "401":
+          description: Missing, invalid, or expired credentials
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a1
+        "403":
+          description: Authenticated user lacks required role or ownership
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a4
+        "404":
+          description: Resource not found
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a6
+        "500":
+          description: Unexpected server error
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a2
+      tags:
+        - Catalog
+      summary: GET /api/v1/sections/{id}/students
+      description: "**Required role:** CUSTODIAN"
+      security:
+        - bearerAuth: []
+    put:
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - user_ids
+              properties:
+                user_ids:
+                  maxItems: 500
+                  type: array
+                  items:
+                    format: uuid
+                    type: string
+      parameters:
+        - schema:
+            format: uuid
+            type: string
+          in: path
+          name: id
+          required: true
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+        "400":
+          description: Invalid input / schema validation failed
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a3
+        "401":
+          description: Missing, invalid, or expired credentials
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a1
+        "403":
+          description: Authenticated user lacks required role or ownership
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a4
+        "404":
+          description: Resource not found
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a6
+        "500":
+          description: Unexpected server error
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a2
+      tags:
+        - Catalog
+      summary: PUT /api/v1/sections/{id}/students
+      description: "**Required role:** CUSTODIAN"
+      security:
+        - bearerAuth: []
+  /api/v1/room-use-requests/options:
+    get:
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+        "400":
+          description: Invalid input / schema validation failed
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a3
+        "401":
+          description: Missing, invalid, or expired credentials
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a1
+        "403":
+          description: Authenticated user lacks required role or ownership
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a4
+        "404":
+          description: Resource not found
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a6
+        "500":
+          description: Unexpected server error
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a2
+      tags:
+        - Room Use Requests
+      summary: GET /api/v1/room-use-requests/options
+      description: "**Required role:** STUDENT, INSTRUCTOR, CUSTODIAN"
+      security:
+        - bearerAuth: []
+  /api/v1/room-use-requests:
+    get:
+      parameters:
+        - schema:
+            anyOf:
+              - anyOf:
+                  - type: string
+                    enum:
+                      - PENDING_ENDORSEMENT
+                  - type: string
+                    enum:
+                      - PENDING_CUSTODIAN_APPROVAL
+                  - type: string
+                    enum:
+                      - APPROVED
+                  - type: string
+                    enum:
+                      - REJECTED
+                  - type: string
+                    enum:
+                      - CANCELLED
+              - type: array
+                items:
+                  anyOf:
+                    - type: string
+                      enum:
+                        - PENDING_ENDORSEMENT
+                    - type: string
+                      enum:
+                        - PENDING_CUSTODIAN_APPROVAL
+                    - type: string
+                      enum:
+                        - APPROVED
+                    - type: string
+                      enum:
+                        - REJECTED
+                    - type: string
+                      enum:
+                        - CANCELLED
+          in: query
+          name: status
+          required: false
+        - schema:
+            format: uuid
+            type: string
+          in: query
+          name: lab_id
+          required: false
+        - schema:
+            pattern: ^\d{4}-\d{2}-\d{2}$
+            type: string
+          in: query
+          name: from
+          required: false
+        - schema:
+            pattern: ^\d{4}-\d{2}-\d{2}$
+            type: string
+          in: query
+          name: to
+          required: false
+        - schema:
+            type: boolean
+          in: query
+          name: mine
+          required: false
+        - schema:
+            minimum: 1
+            type: integer
+          in: query
+          name: page
+          required: false
+        - schema:
+            minimum: 1
+            maximum: 200
+            type: integer
+          in: query
+          name: limit
+          required: false
+        - schema:
+            minimum: 0
+            type: integer
+          in: query
+          name: offset
+          required: false
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+        "400":
+          description: Invalid input / schema validation failed
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a3
+        "401":
+          description: Missing, invalid, or expired credentials
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a1
+        "403":
+          description: Authenticated user lacks required role or ownership
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a4
+        "404":
+          description: Resource not found
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a6
+        "500":
+          description: Unexpected server error
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a2
+      tags:
+        - Room Use Requests
+      summary: GET /api/v1/room-use-requests
+      description: "**Required role:** STUDENT, INSTRUCTOR, CUSTODIAN"
+      security:
+        - bearerAuth: []
+    post:
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - lab_id
+                - request_date
+                - start_time
+                - end_time
+                - purpose
+              properties:
+                lab_id:
+                  format: uuid
+                  type: string
+                request_date:
+                  pattern: ^\d{4}-\d{2}-\d{2}$
+                  type: string
+                start_time:
+                  pattern: ^\d{2}:\d{2}(:\d{2})?$
+                  type: string
+                end_time:
+                  pattern: ^\d{2}:\d{2}(:\d{2})?$
+                  type: string
+                purpose:
+                  minLength: 1
+                  maxLength: 1000
+                  type: string
+                endorser_id:
+                  format: uuid
+                  type: string
+                  nullable: true
+      responses:
+        "201":
+          description: Created (includes Location header)
+          content:
+            application/json:
+              schema:
+                type: object
+        "400":
+          description: Invalid input / schema validation failed
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a3
+        "401":
+          description: Missing, invalid, or expired credentials
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a1
+        "403":
+          description: Authenticated user lacks required role or ownership
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a4
+        "404":
+          description: Resource not found
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a6
+        "500":
+          description: Unexpected server error
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a2
+      tags:
+        - Room Use Requests
+      summary: POST /api/v1/room-use-requests
+      description: "**Required role:** STUDENT, INSTRUCTOR, CUSTODIAN"
+      security:
+        - bearerAuth: []
+  /api/v1/room-use-requests/{id}:
+    get:
+      parameters:
+        - schema:
+            format: uuid
+            type: string
+          in: path
+          name: id
+          required: true
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+        "400":
+          description: Invalid input / schema validation failed
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a3
+        "401":
+          description: Missing, invalid, or expired credentials
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a1
+        "403":
+          description: Authenticated user lacks required role or ownership
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a4
+        "404":
+          description: Resource not found
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a6
+        "500":
+          description: Unexpected server error
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a2
+      tags:
+        - Room Use Requests
+      summary: GET /api/v1/room-use-requests/{id}
+      description: "**Required role:** STUDENT, INSTRUCTOR, CUSTODIAN"
+      security:
+        - bearerAuth: []
+  /api/v1/room-use-requests/{id}/endorse:
+    post:
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - decision
+              properties:
+                decision:
+                  anyOf:
+                    - type: string
+                      enum:
+                        - ENDORSE
+                    - type: string
+                      enum:
+                        - DECLINE
+                remark:
+                  maxLength: 1000
+                  type: string
+      parameters:
+        - schema:
+            format: uuid
+            type: string
+          in: path
+          name: id
+          required: true
+      responses:
+        "201":
+          description: Created (includes Location header)
+          content:
+            application/json:
+              schema:
+                type: object
+        "400":
+          description: Invalid input / schema validation failed
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a3
+        "401":
+          description: Missing, invalid, or expired credentials
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a1
+        "403":
+          description: Authenticated user lacks required role or ownership
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a4
+        "404":
+          description: Resource not found
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a6
+        "500":
+          description: Unexpected server error
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a2
+      tags:
+        - Room Use Requests
+      summary: POST /api/v1/room-use-requests/{id}/endorse
+      description: "**Required role:** STUDENT, INSTRUCTOR, CUSTODIAN"
+      security:
+        - bearerAuth: []
+  /api/v1/room-use-requests/{id}/review:
+    post:
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - decision
+              properties:
+                decision:
+                  anyOf:
+                    - type: string
+                      enum:
+                        - APPROVE
+                    - type: string
+                      enum:
+                        - REJECT
+                remark:
+                  maxLength: 1000
+                  type: string
+      parameters:
+        - schema:
+            format: uuid
+            type: string
+          in: path
+          name: id
+          required: true
+      responses:
+        "201":
+          description: Created (includes Location header)
+          content:
+            application/json:
+              schema:
+                type: object
+        "400":
+          description: Invalid input / schema validation failed
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a3
+        "401":
+          description: Missing, invalid, or expired credentials
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a1
+        "403":
+          description: Authenticated user lacks required role or ownership
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a4
+        "404":
+          description: Resource not found
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a6
+        "500":
+          description: Unexpected server error
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a2
+      tags:
+        - Room Use Requests
+      summary: POST /api/v1/room-use-requests/{id}/review
+      description: "**Required role:** STUDENT, INSTRUCTOR, CUSTODIAN"
+      security:
+        - bearerAuth: []
+  /api/v1/room-use-requests/{id}/cancel:
+    post:
+      parameters:
+        - schema:
+            format: uuid
+            type: string
+          in: path
+          name: id
+          required: true
+      responses:
+        "201":
+          description: Created (includes Location header)
+          content:
+            application/json:
+              schema:
+                type: object
+        "400":
+          description: Invalid input / schema validation failed
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a3
+        "401":
+          description: Missing, invalid, or expired credentials
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a1
+        "403":
+          description: Authenticated user lacks required role or ownership
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a4
+        "404":
+          description: Resource not found
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a6
+        "500":
+          description: Unexpected server error
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a2
+      tags:
+        - Room Use Requests
+      summary: POST /api/v1/room-use-requests/{id}/cancel
+      description: "**Required role:** STUDENT, INSTRUCTOR, CUSTODIAN"
+      security:
+        - bearerAuth: []
+  /api/v1/me/classes:
+    get:
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+        "400":
+          description: Invalid input / schema validation failed
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a3
+        "401":
+          description: Missing, invalid, or expired credentials
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a1
+        "403":
+          description: Authenticated user lacks required role or ownership
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a4
+        "404":
+          description: Resource not found
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a6
+        "500":
+          description: Unexpected server error
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a2
+      tags:
+        - Attendance Sessions
+      summary: GET /api/v1/me/classes
+      description: "**Required role:** STUDENT"
+      security:
+        - bearerAuth: []
+  /api/v1/me/attendance-calendar:
+    get:
+      parameters:
+        - schema:
+            pattern: ^\d{4}-(0[1-9]|1[0-2])$
+            type: string
+          in: query
+          name: month
+          required: true
+        - schema:
+            format: uuid
+            type: string
+          in: query
+          name: schedule_id
+          required: false
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+        "400":
+          description: Invalid input / schema validation failed
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a3
+        "401":
+          description: Missing, invalid, or expired credentials
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a1
+        "403":
+          description: Authenticated user lacks required role or ownership
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a4
+        "404":
+          description: Resource not found
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a6
+        "500":
+          description: Unexpected server error
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a2
+      tags:
+        - Attendance Sessions
+      summary: GET /api/v1/me/attendance-calendar
+      description: "**Required role:** STUDENT"
+      security:
+        - bearerAuth: []
+  /api/v1/attendance-sessions:
+    get:
+      parameters:
+        - schema:
+            minimum: 1
+            type: integer
+          in: query
+          name: page
+          required: false
+        - schema:
+            minimum: 1
+            maximum: 200
+            default: 50
+            type: integer
+          in: query
+          name: limit
+          required: true
+        - schema:
+            minimum: 0
+            default: 0
+            type: integer
+          in: query
+          name: offset
+          required: true
+        - schema:
+            type: boolean
+          in: query
+          name: me
+          required: false
+        - schema:
+            type: boolean
+          in: query
+          name: active
+          required: false
+        - schema:
+            anyOf:
+              - format: uuid
+                type: string
+              - type: string
+                enum:
+                  - all
+          in: query
+          name: semester_id
+          required: false
+        - schema:
+            format: uuid
+            type: string
+          in: query
+          name: workstation_id
+          required: false
+        - schema:
+            format: uuid
+            type: string
+          in: query
+          name: schedule_id
+          required: false
+        - schema:
+            format: date
+            type: string
+          in: query
+          name: from
+          required: false
+        - schema:
+            format: date
+            type: string
+          in: query
+          name: to
+          required: false
+        - schema:
+            type: array
+            items:
+              type: string
+              enum:
+                - NONE
+                - PENDING_REVIEW
+                - APPROVED
+                - REJECTED
+          in: query
+          name: review_status
+          required: false
+        - schema:
+            type: array
+            items:
+              type: string
+              enum:
+                - PENDING_SEAT
+                - OCCUPIED
+                - AWAITING_TIMEOUT
+                - COMPLETED
+                - UNVERIFIED_EXIT
+                - EXPIRED
+          in: query
+          name: status
+          required: false
+        - schema:
+            type: array
+            items:
+              type: string
+              enum:
+                - PRESENT
+                - LATE
+                - ABSENT
+          in: query
+          name: result
+          required: false
+        - schema:
+            type: boolean
+          in: query
+          name: has_workstation
+          required: false
+        - schema:
+            type: string
+            enum:
+              - time_in
+              - time_out
+              - student
+              - pc_number
+              - subject
+              - status
+              - result
+              - review_status
+              - -time_in
+              - -time_out
+              - -student
+              - -pc_number
+              - -subject
+              - -status
+              - -result
+              - -review_status
+          in: query
+          name: sort
+          required: false
+        - schema:
+            anyOf:
+              - type: string
+                enum:
+                  - asc
+              - type: string
+                enum:
+                  - desc
+          in: query
+          name: order
+          required: false
+        - schema:
+            type: string
+            enum:
+              - csv
+          in: query
+          name: export
+          required: false
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+        "400":
+          description: Invalid input / schema validation failed
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a3
+        "401":
+          description: Missing, invalid, or expired credentials
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a1
+        "403":
+          description: Authenticated user lacks required role or ownership
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a4
+        "500":
+          description: Unexpected server error
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a2
+      tags:
+        - Attendance Sessions
+      summary: List attendance sessions (role-scoped, paginated) or export CSV
+        (?export=csv)
+      description: "**Required role:** STUDENT, INSTRUCTOR, CUSTODIAN"
+      security:
+        - bearerAuth: []
+  /api/v1/attendance-sessions/{id}:
+    get:
+      parameters:
+        - schema:
+            format: uuid
+            type: string
+          in: path
+          name: id
+          required: true
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+        "400":
+          description: Invalid input / schema validation failed
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a3
+        "401":
+          description: Missing, invalid, or expired credentials
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a1
+        "403":
+          description: Authenticated user lacks required role or ownership
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a4
+        "404":
+          description: Resource not found
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a6
+        "500":
+          description: Unexpected server error
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a2
+      tags:
+        - Attendance Sessions
+      summary: Get a single attendance session by ID (role- and ownership-scoped)
+      description: "**Required role:** STUDENT, INSTRUCTOR, CUSTODIAN"
+      security:
+        - bearerAuth: []
+    patch:
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - action
+              properties:
+                action:
+                  anyOf:
+                    - type: string
+                      enum:
+                        - claim_seat
+                    - type: string
+                      enum:
+                        - remote_timeout
+                    - type: string
+                      enum:
+                        - instructor_review
+                    - type: string
+                      enum:
+                        - set_result
+                    - type: string
+                      enum:
+                        - manual_seat
+                    - type: string
+                      enum:
+                        - manual_checkout
+                    - type: string
+                      enum:
+                        - reassign_pc
+                qr_token:
+                  minLength: 1
+                  maxLength: 64
+                  type: string
+                lat:
+                  minimum: -90
+                  maximum: 90
+                  type: number
+                lng:
+                  minimum: -180
+                  maximum: 180
+                  type: number
+                accuracy_m:
+                  minimum: 0
+                  maximum: 100000
+                  type: number
+                workstation_id:
+                  format: uuid
+                  type: string
+                mark_previous_maintenance:
+                  type: boolean
+                review_status:
+                  anyOf:
+                    - type: string
+                      enum:
+                        - APPROVED
+                    - type: string
+                      enum:
+                        - REJECTED
+                result:
+                  anyOf:
+                    - type: string
+                      enum:
+                        - PRESENT
+                    - type: string
+                      enum:
+                        - LATE
+                    - type: string
+                      enum:
+                        - ABSENT
+            example:
+              action: claim_seat
+              qr_token: token-pc-1
+              lat: 7.8596
+              lng: 125.0515
+              accuracy_m: 12.5
+      parameters:
+        - schema:
+            format: uuid
+            type: string
+          in: path
+          name: id
+          required: true
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+        "400":
+          description: Invalid input / schema validation failed
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a3
+        "401":
+          description: Missing, invalid, or expired credentials
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a1
+        "403":
+          description: Authenticated user lacks required role or ownership
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a4
+        "404":
+          description: Resource not found
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a6
+        "409":
+          description: State or uniqueness conflict
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a7
+        "422":
+          description: Business-rule validation failed
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a5
+        "500":
+          description: Unexpected server error
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a2
+      tags:
+        - Attendance Sessions
+      summary: "Perform session action: claim_seat, remote_timeout, instructor_review,
+        set_result, manual_seat, manual_checkout, or reassign_pc"
+      description: "**Required role:** STUDENT (claim_seat, remote_timeout),
+        INSTRUCTOR (review, set_result, fallbacks), CUSTODIAN (review,
+        fallbacks)"
+      security:
+        - bearerAuth: []
+  /api/v1/attendance-sessions/manual:
+    post:
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - schedule_id
+                - user_id
+              properties:
+                schedule_id:
+                  format: uuid
+                  type: string
+                user_id:
+                  format: uuid
+                  type: string
+                workstation_id:
+                  format: uuid
+                  type: string
+                  nullable: true
+            example:
+              schedule_id: 00000000-0000-0000-0000-000000000001
+              user_id: 00000000-0000-0000-0000-000000000002
+      responses:
+        "201":
+          description: Created (includes Location header)
+          content:
+            application/json:
+              schema:
+                type: object
+        "400":
+          description: Invalid input / schema validation failed
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a3
+        "401":
+          description: Missing, invalid, or expired credentials
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a1
+        "403":
+          description: Authenticated user lacks required role or ownership
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a4
+        "404":
+          description: Resource not found
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a6
+        "409":
+          description: State or uniqueness conflict
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a7
+        "422":
+          description: Business-rule validation failed
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a5
+        "500":
+          description: Unexpected server error
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a2
+      tags:
+        - Attendance Sessions
+      summary: 1-step manual check-in fallback with optional PC assignment
+      description: "**Required role:** INSTRUCTOR, CUSTODIAN"
+      security:
+        - bearerAuth: []
+  /api/v1/attendance-sessions/bulk:
+    post:
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - action
+                - ids
+              properties:
+                action:
+                  anyOf:
+                    - type: string
+                      enum:
+                        - instructor_review
+                    - type: string
+                      enum:
+                        - set_result
+                ids:
+                  minItems: 1
+                  maxItems: 100
+                  uniqueItems: true
+                  type: array
+                  items:
+                    format: uuid
+                    type: string
+                review_status:
+                  type: string
+                  enum:
+                    - APPROVED
+                    - REJECTED
+                result:
+                  type: string
+                  enum:
+                    - PRESENT
+                    - LATE
+                    - ABSENT
+      responses:
+        "201":
+          description: Created (includes Location header)
+          content:
+            application/json:
+              schema:
+                type: object
+        "400":
+          description: Invalid input / schema validation failed
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a3
+        "401":
+          description: Missing, invalid, or expired credentials
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a1
+        "403":
+          description: Authenticated user lacks required role or ownership
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a4
+        "404":
+          description: Resource not found
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a6
+        "500":
+          description: Unexpected server error
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a2
+      tags:
+        - Attendance Sessions
+      summary: POST /api/v1/attendance-sessions/bulk
+      description: "**Required role:** CUSTODIAN"
+      security:
+        - bearerAuth: []
+  /api/v1/iot/telemetry:
+    post:
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - kiosk_id
+                - is_offline_batch
+                - scans
+              properties:
+                kiosk_id:
+                  minLength: 1
+                  maxLength: 50
+                  type: string
+                is_offline_batch:
+                  type: boolean
+                scans:
+                  maxItems: 1000
+                  type: array
+                  items:
+                    type: object
+                    required:
+                      - rfid_uid
+                      - recorded_at_ms
+                    properties:
+                      rfid_uid:
+                        maxLength: 64
+                        type: string
+                      recorded_at_ms:
+                        minimum: 0
+                        maximum: 8640000000000000
+                        type: integer
+            example:
+              kiosk_id: kiosk-lab25
+              is_offline_batch: true
+              scans:
+                - rfid_uid: 04A1B2C3
+                  recorded_at_ms: 1794787200000
+      responses:
+        "201":
+          description: Created (includes Location header)
+          content:
+            application/json:
+              schema:
+                type: object
+              example:
+                results:
+                  - status: CHECKED_IN
+                    student_name: Reyes, A.
+                    lcd_line_1: CHECKED IN
+                    lcd_line_2: Reyes, A.
+                    beep_pattern: SHORT_DOUBLE
+        "400":
+          description: Invalid input / schema validation failed
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a3
+        "401":
+          description: Missing, invalid, or expired credentials
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a1
+        "500":
+          description: Unexpected server error
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a2
+      tags:
+        - IoT Telemetry & Live
+      summary: Ingest offline LittleFS scan batch or live simulated RFID taps from an
+        ESP32 kiosk
+      description: "**Required role:** Edge Kiosk (X-Kiosk-Secret)"
+      security:
+        - kioskSecret: []
+  /api/v1/admin/audit-logs:
+    get:
+      parameters:
+        - schema:
+            minimum: 1
+            type: integer
+          in: query
+          name: page
+          required: false
+        - schema:
+            minimum: 1
+            maximum: 200
+            default: 50
+            type: integer
+          in: query
+          name: limit
+          required: true
+        - schema:
+            minimum: 0
+            default: 0
+            type: integer
+          in: query
+          name: offset
+          required: true
+        - schema:
+            format: uuid
+            type: string
+          in: query
+          name: actor_id
+          required: false
+        - schema:
+            anyOf:
+              - type: string
+                enum:
+                  - LOGIN_SUCCEEDED
+                  - LOGIN_FAILED
+                  - PASSWORD_CHANGED
+                  - PASSWORD_RESET
+                  - USER_CREATED
+                  - USER_UPDATED
+                  - USER_ACTIVATED
+                  - USER_DEACTIVATED
+                  - USER_DELETED
+                  - USERS_IMPORTED
+                  - RFID_BOUND
+                  - RFID_UNBOUND
+                  - RFID_BLOCKED
+                  - RFID_UNBLOCKED
+                  - BATCH_CREATED
+                  - BATCH_UPDATED
+                  - BATCH_DELETED
+                  - BATCH_SCHEDULES_ENROLLED
+                  - KIOSK_CREATED
+                  - KIOSK_RENAMED
+                  - KIOSK_DELETED
+                  - LAB_CREATED
+                  - LAB_UPDATED
+                  - LAB_DELETED
+                  - LABS_IMPORTED
+                  - WORKSTATION_CREATED
+                  - WORKSTATION_UPDATED
+                  - WORKSTATION_DELETED
+                  - QR_ROTATED
+                  - SEMESTER_ADVANCED
+                  - SCHEDULE_CREATED
+                  - SCHEDULE_UPDATED
+                  - SCHEDULE_DELETED
+                  - ROSTER_REPLACED
+                  - SUBJECT_CREATED
+                  - SUBJECT_UPDATED
+                  - SUBJECT_DELETED
+                  - SUBJECTS_IMPORTED
+                  - SECTION_CREATED
+                  - SECTION_UPDATED
+                  - SECTION_DELETED
+                  - SECTIONS_IMPORTED
+                  - SECTION_MEMBERS_REPLACED
+                  - ROOM_REQUEST_CREATED
+                  - ROOM_REQUEST_ENDORSED
+                  - ROOM_REQUEST_REVIEWED
+                  - ROOM_REQUEST_CANCELLED
+                  - SESSION_REVIEWED
+                  - RESULT_OVERRIDDEN
+                  - BACKUP_CREATED
+                  - BACKUP_DOWNLOADED
+                  - RESTORE_PERFORMED
+              - type: array
+                items:
+                  type: string
+                  enum:
+                    - LOGIN_SUCCEEDED
+                    - LOGIN_FAILED
+                    - PASSWORD_CHANGED
+                    - PASSWORD_RESET
+                    - USER_CREATED
+                    - USER_UPDATED
+                    - USER_ACTIVATED
+                    - USER_DEACTIVATED
+                    - USER_DELETED
+                    - USERS_IMPORTED
+                    - RFID_BOUND
+                    - RFID_UNBOUND
+                    - RFID_BLOCKED
+                    - RFID_UNBLOCKED
+                    - BATCH_CREATED
+                    - BATCH_UPDATED
+                    - BATCH_DELETED
+                    - BATCH_SCHEDULES_ENROLLED
+                    - KIOSK_CREATED
+                    - KIOSK_RENAMED
+                    - KIOSK_DELETED
+                    - LAB_CREATED
+                    - LAB_UPDATED
+                    - LAB_DELETED
+                    - LABS_IMPORTED
+                    - WORKSTATION_CREATED
+                    - WORKSTATION_UPDATED
+                    - WORKSTATION_DELETED
+                    - QR_ROTATED
+                    - SEMESTER_ADVANCED
+                    - SCHEDULE_CREATED
+                    - SCHEDULE_UPDATED
+                    - SCHEDULE_DELETED
+                    - ROSTER_REPLACED
+                    - SUBJECT_CREATED
+                    - SUBJECT_UPDATED
+                    - SUBJECT_DELETED
+                    - SUBJECTS_IMPORTED
+                    - SECTION_CREATED
+                    - SECTION_UPDATED
+                    - SECTION_DELETED
+                    - SECTIONS_IMPORTED
+                    - SECTION_MEMBERS_REPLACED
+                    - ROOM_REQUEST_CREATED
+                    - ROOM_REQUEST_ENDORSED
+                    - ROOM_REQUEST_REVIEWED
+                    - ROOM_REQUEST_CANCELLED
+                    - SESSION_REVIEWED
+                    - RESULT_OVERRIDDEN
+                    - BACKUP_CREATED
+                    - BACKUP_DOWNLOADED
+                    - RESTORE_PERFORMED
+          in: query
+          name: action
+          required: false
+        - schema:
+            type: string
+            enum:
+              - user
+              - kiosk
+              - laboratory
+              - workstation
+              - semester
+              - schedule
+              - subject
+              - section
+              - enrollment_batch
+              - room_use_request
+              - attendance_session
+              - backup
+          in: query
+          name: target_type
+          required: false
+        - schema:
+            minLength: 1
+            maxLength: 64
+            type: string
+          in: query
+          name: target_id
+          required: false
+        - schema:
+            minLength: 10
+            maxLength: 40
+            type: string
+          in: query
+          name: from
+          required: false
+        - schema:
+            minLength: 10
+            maxLength: 40
+            type: string
+          in: query
+          name: to
+          required: false
+        - schema:
+            type: string
+            enum:
+              - csv
+          in: query
+          name: export
+          required: false
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+        "400":
+          description: Invalid input / schema validation failed
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a3
+        "401":
+          description: Missing, invalid, or expired credentials
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a1
+        "403":
+          description: Authenticated user lacks required role or ownership
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a4
+        "500":
+          description: Unexpected server error
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a2
+      tags:
+        - Admin
+      summary: List or export (?export=csv) append-only audit log entries
+      description: "**Required role:** ADMIN"
+      security:
+        - bearerAuth: []
+  /api/v1/admin/audit-logs/actors:
+    get:
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+        "400":
+          description: Invalid input / schema validation failed
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a3
+        "401":
+          description: Missing, invalid, or expired credentials
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a1
+        "403":
+          description: Authenticated user lacks required role or ownership
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a4
+        "404":
+          description: Resource not found
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a6
+        "500":
+          description: Unexpected server error
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a2
+      tags:
+        - Admin
+      summary: GET /api/v1/admin/audit-logs/actors
+      description: "**Required role:** ADMIN"
+      security:
+        - bearerAuth: []
+  /api/v1/admin/system:
+    get:
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+        "401":
+          description: Missing, invalid, or expired credentials
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a1
+        "403":
+          description: Authenticated user lacks required role or ownership
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a4
+        "500":
+          description: Unexpected server error
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a2
+      tags:
+        - Admin
+      summary: Live system health snapshot (DB latency, MQTT, ticker, WebSocket count,
+        kiosks, backups)
+      description: "**Required role:** ADMIN"
+      security:
+        - bearerAuth: []
+  /api/v1/admin/backups:
+    get:
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+        "401":
+          description: Missing, invalid, or expired credentials
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a1
+        "403":
+          description: Authenticated user lacks required role or ownership
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a4
+        "500":
+          description: Unexpected server error
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a2
+      tags:
+        - Admin
+      summary: List encrypted database backups and backup scheduler status
+      description: "**Required role:** ADMIN"
+      security:
+        - bearerAuth: []
+    post:
+      responses:
+        "201":
+          description: Created (includes Location header)
+          content:
+            application/json:
+              schema:
+                type: object
+        "401":
+          description: Missing, invalid, or expired credentials
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a1
+        "403":
+          description: Authenticated user lacks required role or ownership
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a4
+        "409":
+          description: State or uniqueness conflict
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a7
+        "500":
+          description: Unexpected server error
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a2
+      tags:
+        - Admin
+      summary: Trigger an immediate encrypted manual database backup
+      description: "**Required role:** ADMIN"
+      security:
+        - bearerAuth: []
+  /api/v1/admin/backups/{name}/download:
+    get:
+      parameters:
+        - schema:
+            maxLength: 64
+            type: string
+          in: path
+          name: name
+          required: true
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+        "400":
+          description: Invalid input / schema validation failed
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a3
+        "401":
+          description: Missing, invalid, or expired credentials
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a1
+        "403":
+          description: Authenticated user lacks required role or ownership
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a4
+        "404":
+          description: Resource not found
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a6
+        "500":
+          description: Unexpected server error
+          content:
+            application/json:
+              schema:
+                type: object
+              example: *a2
+      tags:
+        - Admin
+      summary: GET /api/v1/admin/backups/{name}/download
+      description: "**Required role:** ADMIN"
+      security:
+        - bearerAuth: []

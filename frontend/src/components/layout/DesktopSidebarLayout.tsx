@@ -473,7 +473,7 @@ const SidebarShell: React.FC<DesktopSidebarLayoutProps> = ({
       {/* Main Workspace Frame */}
       <div className="flex-1 flex flex-col min-w-0 min-h-0 h-full overflow-clip">
         {/* Pinned Top Control Bar */}
-        <header className="h-16 bg-surface border-b border-hairline px-4 sm:px-6 flex items-center justify-between gap-3 shrink-0 shadow-xs z-20">
+        <header className="h-16 bg-surface border-b border-hairline px-3 sm:px-6 flex items-center justify-between gap-2 sm:gap-3 shrink-0 shadow-xs z-20">
           <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
             {/* Mobile Drawer Trigger */}
             <Button
@@ -520,7 +520,7 @@ const SidebarShell: React.FC<DesktopSidebarLayoutProps> = ({
                     if (val) setSelectedLabId(val);
                   }}
                 >
-                  <SelectTrigger className="h-9 min-w-0 w-44 sm:w-52 bg-surface-low border-outline hover:border-ink-muted text-xs font-semibold text-ink">
+                  <SelectTrigger className="h-9 min-w-0 w-32 sm:w-52 bg-surface-low border-outline hover:border-ink-muted text-xs font-semibold text-ink">
                     <SelectValue placeholder="Select Laboratory" />
                   </SelectTrigger>
                   <SelectContent>
